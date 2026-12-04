@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     or_model: str = "google/gemma-4-31b-it:free"
     db_path: str = "../data/nashboard.db"
-    news_prompt_path: str = "../news.prompt"
+    news_prompt_path: str = "../prompts/news.prompt"
     static_dir: str = "../frontend/dist"
     heatmap_refresh_hours: int = 6
     index_cache_ttl_seconds: int = 900
@@ -35,8 +35,11 @@ class Settings(BaseSettings):
         p = Path(self.news_prompt_path)
         if p.exists():
             return p.resolve()
-        fallback = Path(__file__).resolve().parents[2] / "news.prompt"
-        return fallback
+        root = Path(__file__).resolve().parents[2]
+        prompts_candidate = root / "prompts" / "news.prompt"
+        if prompts_candidate.exists():
+            return prompts_candidate
+        return root / "news.prompt"
 
     @property
     def resolved_static_dir(self) -> Path:

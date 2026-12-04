@@ -20,14 +20,14 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     PYTHONUNBUFFERED=1 \
     DB_PATH=/app/data/nashboard.db \
-    NEWS_PROMPT_PATH=/app/news.prompt \
+    NEWS_PROMPT_PATH=/app/prompts/news.prompt \
     STATIC_DIR=/app/static
 
 COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY backend/app ./app
-COPY news.prompt /app/news.prompt
+COPY prompts /app/prompts
 COPY --from=frontend-builder /frontend/dist /app/static
 
 RUN mkdir -p /app/data

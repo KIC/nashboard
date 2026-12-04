@@ -8,11 +8,11 @@ services:
       - .env
     environment:
       - DB_PATH=/app/data/nashboard.db
-      - NEWS_PROMPT_PATH=/app/news.prompt
+      - NEWS_PROMPT_PATH=/app/prompts/news.prompt
       - STATIC_DIR=/app/static
     volumes:
       - nashboard_data:/app/data
-      - ./news.prompt:/app/news.prompt:ro
+      - ./prompts:/app/prompts:ro
     restart: unless-stopped
 
 volumes:

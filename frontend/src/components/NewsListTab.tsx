@@ -180,7 +180,7 @@ export default function NewsListTab({
           </div>
 
           <p className="text-[11px] text-slate-500 leading-relaxed">
-            Uses <code className="text-slate-300">news.prompt</code> with{" "}
+            Uses <code className="text-slate-300">prompts/news.prompt</code> with{" "}
             <code className="text-slate-300">[DATE]</code> substituted and
             OpenRouter&apos;s{" "}
             <code className="text-sky-400">openrouter:web_search</code> server
@@ -257,7 +257,7 @@ export default function NewsListTab({
             </h2>
             <p className="text-sm text-slate-400 max-w-md mx-auto">
               Select a date and click <strong>Get Briefing</strong> to collect today&apos;s
-              calm, web-verified briefing using <code className="text-slate-300">news.prompt</code>.
+              calm, web-verified briefing using <code className="text-slate-300">prompts/news.prompt</code>.
             </p>
           </div>
         ) : (

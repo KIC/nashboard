@@ -43,6 +43,8 @@ docker compose up --build -d
 ```
 Open http://localhost:8000.
 
+> **Prompt management:** `prompts/news.prompt` is bind-mounted into the container via `./prompts:/app/prompts:ro`, so edits on your host take effect immediately when you click **Refresh** in the **News as List** tab without rebuilding or restarting Docker.
+
 ### Local Development
 Backend:
 ```bash
