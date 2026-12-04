@@ -1,0 +1,93 @@
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS briefings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    briefing_date TEXT NOT NULL,
+    model TEXT NOT NULL,
+    prompt_rendered TEXT NOT NULL,
+    content_markdown TEXT NOT NULL,
+    citations_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(briefing_date, model)
+);
+
+CREATE TABLE IF NOT EXISTS heatmap_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    collected_at TEXT NOT NULL,
+    outlet_count INTEGER NOT NULL,
+    failed_outlets_json TEXT NOT NULL,
+    headline_count INTEGER NOT NULL,
+    model TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS headlines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    snapshot_id INTEGER NOT NULL,
+    region TEXT NOT NULL,
+    outlet_id TEXT NOT NULL,
+    outlet_name TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    published_at TEXT NOT NULL,
+    published_day TEXT NOT NULL,
+    UNIQUE(outlet_id, url),
+    FOREIGN KEY(snapshot_id) REFERENCES heatmap_snapshots(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS topic_mentions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    snapshot_id INTEGER NOT NULL,
+    headline_id INTEGER NOT NULL,
+    topic_slug TEXT NOT NULL,
+    topic_label TEXT NOT NULL,
+    region TEXT NOT NULL,
+    outlet_id TEXT NOT NULL,
+    outlet_name TEXT NOT NULL,
+    sentiment REAL NOT NULL,
+    framing_note TEXT NOT NULL,
+    published_day TEXT NOT NULL,
+    UNIQUE(headline_id, topic_slug),
+    FOREIGN KEY(snapshot_id) REFERENCES heatmap_snapshots(id) ON DELETE CASCADE,
+    FOREIGN KEY(headline_id) REFERENCES headlines(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_topic_mentions_day ON topic_mentions(published_day);
+CREATE INDEX IF NOT EXISTS idx_topic_mentions_slug ON topic_mentions(topic_slug);
+CREATE INDEX IF NOT EXISTS idx_topic_mentions_region ON topic_mentions(region);
+
+CREATE TABLE IF NOT EXISTS index_cache (
+    cache_key TEXT PRIMARY KEY,
+    fetched_at REAL NOT NULL,
+    payload_json TEXT NOT NULL
+);
+"""
+
+
+def init_db(db_path: Path) -> None:
+    """Create parent directory and initialize SQLite schema."""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_path, timeout=30.0) as conn:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        conn.executescript(SCHEMA_SQL)
+        conn.commit()
+
+
+@contextmanager
+def get_conn(db_path: Path) -> Iterator[sqlite3.Connection]:
+    """Yield a SQLite connection configured with row_factory and WAL mode."""
+    conn = sqlite3.connect(db_path, timeout=30.0, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON;")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()

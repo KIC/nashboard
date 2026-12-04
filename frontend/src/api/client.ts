@@ -1,0 +1,113 @@
+import type {
+  BriefingResponse,
+  BriefingSummary,
+  HealthResponse,
+  HeatmapHistoryResponse,
+  HeatmapMatrixResponse,
+  IndexHistoryResponse,
+  IndexQuote,
+  OutletInfo,
+  SnapshotSummary,
+} from "../types";
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...init,
+  });
+  if (!resp.ok) {
+    let message = `HTTP ${resp.status}`;
+    try {
+      const errBody = await resp.json();
+      if (errBody?.detail) {
+        message = String(errBody.detail);
+      }
+    } catch {
+      const text = await resp.text();
+      if (text) message = text;
+    }
+    throw new Error(message);
+  }
+  return resp.json() as Promise<T>;
+}
+
+export const api = {
+  health: () => requestJson<HealthResponse>("/api/health"),
+
+  // Tab 1: News as List
+  listBriefings: () => requestJson<BriefingSummary[]>("/api/news/briefings"),
+  getBriefing: (date: string, model?: string) => {
+    const qs = model ? `?model=${encodeURIComponent(model)}` : "";
+    return requestJson<BriefingResponse>(`/api/news/briefings/${encodeURIComponent(date)}${qs}`);
+  },
+  generateBriefing: (payload: { date?: string; model?: string; force?: boolean }) =>
+    requestJson<BriefingResponse>("/api/news/generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // Tab 2: Heatmap
+  listOutlets: () => requestJson<OutletInfo[]>("/api/heatmap/outlets"),
+  listSnapshots: () => requestJson<SnapshotSummary[]>("/api/heatmap/snapshots"),
+  collectHeatmap: (model?: string) =>
+    requestJson<SnapshotSummary>("/api/heatmap/collect", {
+      method: "POST",
+      body: JSON.stringify(model ? { model } : {}),
+    }),
+  getHeatmapMatrix: (params: {
+    timeframe_days: number;
+    group_by: "region" | "outlet";
+    sort_by: "coverage" | "disagreement" | "sentiment";
+  }) => {
+    const qs = new URLSearchParams({
+      timeframe_days: String(params.timeframe_days),
+      group_by: params.group_by,
+      sort_by: params.sort_by,
+    });
+    return requestJson<HeatmapMatrixResponse>(`/api/heatmap/matrix?${qs.toString()}`);
+  },
+  getHeatmapHistory: (params: {
+    timeframe_days: number;
+    window_days: number;
+    region: string;
+    topics?: string[];
+  }) => {
+    const qs = new URLSearchParams({
+      timeframe_days: String(params.timeframe_days),
+      window_days: String(params.window_days),
+      region: params.region,
+    });
+    if (params.topics && params.topics.length > 0) {
+      qs.set("topics", params.topics.join(","));
+    }
+    return requestJson<HeatmapHistoryResponse>(`/api/heatmap/history?${qs.toString()}`);
+  },
+
+  // Tab 3: Indices
+  listIndices: () => requestJson<IndexQuote[]>("/api/indices/list"),
+  getIndexHistory: (params: {
+    symbol: string;
+    period: string;
+    interval: string;
+    percentile: number;
+    return_mode: "close_to_close" | "open_to_close";
+    tenkan: number;
+    kijun: number;
+    senkou_b: number;
+    displacement: number;
+  }) => {
+    const qs = new URLSearchParams({
+      period: params.period,
+      interval: params.interval,
+      percentile: String(params.percentile),
+      return_mode: params.return_mode,
+      tenkan: String(params.tenkan),
+      kijun: String(params.kijun),
+      senkou_b: String(params.senkou_b),
+      displacement: String(params.displacement),
+    });
+    return requestJson<IndexHistoryResponse>(
+      `/api/indices/${encodeURIComponent(params.symbol)}/history?${qs.toString()}`
+    );
+  },
+};

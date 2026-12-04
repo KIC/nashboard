@@ -1,0 +1,102 @@
+from datetime import date
+from pathlib import Path
+
+from app.db import get_conn, init_db
+from app.services.heatmap import compute_heatmap_history, compute_heatmap_matrix
+
+
+def _seed_heatmap_db(db_path: Path) -> None:
+    init_db(db_path)
+    with get_conn(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO heatmap_snapshots (collected_at, outlet_count, failed_outlets_json, headline_count, model)
+            VALUES ('2026-12-04T09:00:00Z', 4, '[]', 5, 'test-model')
+            """
+        )
+        snap_id = cur.lastrowid
+
+        rows = [
+            # USA outlets disagree strongly on economy on Dec 4
+            ("USA", "cnn", "CNN", "Economy surges on strong hiring", "https://cnn.com/1", "2026-12-04T08:00:00Z", "2026-12-04", "us-economy", "US Economy", 0.7),
+            ("USA", "fox", "Fox News", "Inflation fears weigh on consumers", "https://fox.com/1", "2026-12-04T08:30:00Z", "2026-12-04", "us-economy", "US Economy", -0.6),
+            # Europe outlet positive on Dec 3
+            ("Europe", "bbc", "BBC News", "EU markets steady after rate pause", "https://bbc.com/1", "2026-12-03T10:00:00Z", "2026-12-03", "us-economy", "US Economy", 0.4),
+            # Asia outlet on Dec 2 (inside 3d? Dec 4 - 2 days = Dec 2)
+            ("Asia", "nhk", "NHK World", "Japan exports rebound in Q4", "https://nhk.jp/1", "2026-12-02T10:00:00Z", "2026-12-02", "us-economy", "US Economy", 0.8),
+            # Older mention from 20 days ago (outside 7d window)
+            ("Rest", "aljazeera", "Al Jazeera", "Global trade talks stall", "https://aj.com/1", "2026-11-10T10:00:00Z", "2026-11-10", "old-trade", "Old Trade", -0.5),
+        ]
+
+        for region, oid, oname, title, url, pat, pday, slug, label, sent in rows:
+            hcur = conn.execute(
+                """
+                INSERT INTO headlines (snapshot_id, region, outlet_id, outlet_name, title, url, published_at, published_day)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (snap_id, region, oid, oname, title, url, pat, pday),
+            )
+            hid = hcur.lastrowid
+            conn.execute(
+                """
+                INSERT INTO topic_mentions (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (snap_id, hid, slug, label, region, oid, oname, sent, "note", pday),
+            )
+
+
+def test_matrix_disagreement_and_timeframe_filtering(tmp_path: Path):
+    db_path = tmp_path / "heatmap.db"
+    _seed_heatmap_db(db_path)
+
+    ref = date(2026, 12, 4)
+    matrix_7d = compute_heatmap_matrix(
+        db_path, timeframe_days=7, group_by="region", sort_by="coverage", reference_day=ref
+    )
+
+    # old-trade (Nov 10) must be filtered out of 7d window
+    slugs = [t.topic_slug for t in matrix_7d.topics]
+    assert slugs == ["us-economy"]
+
+    usa_cell = matrix_7d.topics[0].cells["USA"]
+    assert usa_cell.outlet_count == 2
+    assert usa_cell.min_sentiment == -0.6
+    assert usa_cell.max_sentiment == 0.7
+    assert usa_cell.spread == 1.3
+    assert usa_cell.mean_sentiment == 0.05
+    assert usa_cell.has_disagreement is True
+
+    # All-time includes old-trade
+    matrix_all = compute_heatmap_matrix(
+        db_path, timeframe_days=0, group_by="region", sort_by="coverage", reference_day=ref
+    )
+    assert len(matrix_all.topics) == 2
+
+
+def test_history_moving_average_window(tmp_path: Path):
+    db_path = tmp_path / "heatmap_ma.db"
+    _seed_heatmap_db(db_path)
+
+    ref = date(2026, 12, 4)
+    hist_w3 = compute_heatmap_history(
+        db_path, timeframe_days=7, window_days=3, region="ALL", reference_day=ref
+    )
+
+    assert hist_w3.days == ["2026-12-02", "2026-12-03", "2026-12-04"]
+    series = hist_w3.topic_series[0]
+    assert series.key == "us-economy"
+
+    # Over 3-day window [Dec 2, Dec 3, Dec 4]: values = [0.8, 0.4, 0.7, -0.6] -> mean = 1.3 / 4 = 0.325
+    last_pt = series.points[-1]
+    assert last_pt.day == "2026-12-04"
+    assert last_pt.raw_sentiment == 0.05
+    assert last_pt.ma_sentiment == 0.325
+    assert last_pt.raw_volume == 2
+    assert last_pt.ma_volume == round(4 / 3, 2)
+
+    # With window_days=1, ma_sentiment == raw_sentiment
+    hist_w1 = compute_heatmap_history(
+        db_path, timeframe_days=7, window_days=1, region="ALL", reference_day=ref
+    )
+    assert hist_w1.topic_series[0].points[-1].ma_sentiment == 0.05

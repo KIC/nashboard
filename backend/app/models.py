@@ -1,0 +1,225 @@
+from typing import Literal
+
+from pydantic import BaseModel
+
+
+class HealthResponse(BaseModel):
+    status: str
+    openrouter_configured: bool
+    default_model: str
+
+
+# --- News as List ---
+
+class Citation(BaseModel):
+    url: str
+    title: str = ""
+    snippet: str = ""
+
+
+class BriefingSummary(BaseModel):
+    id: int
+    briefing_date: str
+    model: str
+    created_at: str
+    citation_count: int
+
+
+class BriefingResponse(BaseModel):
+    id: int | None = None
+    briefing_date: str
+    model: str
+    prompt_rendered: str
+    content_markdown: str
+    citations: list[Citation]
+    created_at: str
+    cached: bool = False
+
+
+class GenerateBriefingRequest(BaseModel):
+    date: str | None = None
+    model: str | None = None
+    force: bool = False
+
+
+# --- Heatmap ---
+
+class OutletInfo(BaseModel):
+    id: str
+    name: str
+    region: Literal["USA", "Europe", "Asia", "Rest"]
+    country: str
+    rss_url: str
+    homepage_url: str
+
+
+class SnapshotSummary(BaseModel):
+    id: int
+    collected_at: str
+    outlet_count: int
+    failed_outlets: list[str]
+    headline_count: int
+    model: str
+
+
+class CollectHeatmapRequest(BaseModel):
+    model: str | None = None
+
+
+class ArticleMention(BaseModel):
+    headline_id: int
+    outlet_id: str
+    outlet_name: str
+    region: str
+    title: str
+    url: str
+    sentiment: float
+    framing_note: str
+    published_at: str
+    published_day: str
+
+
+class HeatmapCell(BaseModel):
+    topic_slug: str
+    topic_label: str
+    column_key: str
+    column_label: str
+    mean_sentiment: float
+    min_sentiment: float
+    max_sentiment: float
+    spread: float
+    std_dev: float
+    mention_count: int
+    outlet_count: int
+    has_disagreement: bool
+    articles: list[ArticleMention]
+
+
+class HeatmapTopicRow(BaseModel):
+    topic_slug: str
+    topic_label: str
+    total_mentions: int
+    overall_sentiment: float
+    overall_spread: float
+    overall_std_dev: float
+    cells: dict[str, HeatmapCell]
+
+
+class HeatmapColumn(BaseModel):
+    key: str
+    label: str
+    region: str
+
+
+class HeatmapMatrixResponse(BaseModel):
+    timeframe_days: int
+    group_by: Literal["region", "outlet"]
+    sort_by: Literal["coverage", "disagreement", "sentiment"]
+    columns: list[HeatmapColumn]
+    topics: list[HeatmapTopicRow]
+    latest_snapshot: SnapshotSummary | None = None
+
+
+class HistorySeriesPoint(BaseModel):
+    day: str
+    raw_sentiment: float | None = None
+    ma_sentiment: float | None = None
+    raw_volume: int = 0
+    ma_volume: float | None = None
+    raw_spread: float | None = None
+    ma_spread: float | None = None
+
+
+class HistorySeries(BaseModel):
+    key: str
+    label: str
+    points: list[HistorySeriesPoint]
+
+
+class HeatmapHistoryResponse(BaseModel):
+    timeframe_days: int
+    window_days: int
+    region: str
+    days: list[str]
+    topic_series: list[HistorySeries]
+    region_series: list[HistorySeries]
+
+
+# --- Indices ---
+
+class IndexQuote(BaseModel):
+    symbol: str
+    name: str
+    region: Literal["Americas", "Europe", "Asia-Pacific"]
+    country: str
+    currency: str
+    last_close: float | None = None
+    prev_close: float | None = None
+    change_pct: float | None = None
+    last_date: str | None = None
+
+
+class CandleBar(BaseModel):
+    time: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    close_to_close_pct: float | None = None
+    open_to_close_pct: float | None = None
+
+
+class TimeValuePoint(BaseModel):
+    time: str
+    value: float
+
+
+class CloudPoint(BaseModel):
+    time: str
+    spanA: float
+    spanB: float
+
+
+class IchimokuPayload(BaseModel):
+    tenkan: int
+    kijun: int
+    senkou_b: int
+    displacement: int
+    tenkan_sen: list[TimeValuePoint]
+    kijun_sen: list[TimeValuePoint]
+    chikou_span: list[TimeValuePoint]
+    senkou_a: list[TimeValuePoint]
+    senkou_b_line: list[TimeValuePoint]
+    cloud: list[CloudPoint]
+
+
+class FlaggedUpBar(BaseModel):
+    time: str
+    return_pct: float
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+class UpBarStats(BaseModel):
+    percentile: float
+    return_mode: Literal["close_to_close", "open_to_close"]
+    threshold_pct: float | None = None
+    total_up_bars: int
+    flagged_count: int
+    flagged_bars: list[FlaggedUpBar]
+
+
+class IndexHistoryResponse(BaseModel):
+    symbol: str
+    name: str
+    region: str
+    currency: str
+    period: str
+    interval: str
+    bars: list[CandleBar]
+    ichimoku: IchimokuPayload
+    up_bars: UpBarStats

@@ -1,0 +1,28 @@
+[project]
+name = "nashboard-backend"
+version = "0.1.0"
+description = "Backend for The Nashboard personal news and market aggregator"
+requires-python = ">=3.12"
+dependencies = [
+    "apscheduler>=3.10.4",
+    "fastapi>=0.115.0",
+    "feedparser>=6.0.11",
+    "httpx>=0.28.0",
+    "numpy>=2.1.0",
+    "pandas>=2.2.0",
+    "pydantic-settings>=2.6.0",
+    "uvicorn[standard]>=0.32.0",
+    "yfinance>=0.2.50",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

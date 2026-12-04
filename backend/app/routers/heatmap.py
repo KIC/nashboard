@@ -1,0 +1,74 @@
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query
+
+from app.config import get_settings
+from app.models import (
+    CollectHeatmapRequest,
+    HeatmapHistoryResponse,
+    HeatmapMatrixResponse,
+    OutletInfo,
+    SnapshotSummary,
+)
+from app.services.heatmap import (
+    collect_snapshot,
+    compute_heatmap_history,
+    compute_heatmap_matrix,
+    list_snapshots,
+)
+from app.services.openrouter import OpenRouterError
+from app.services.outlets import WORLD_OUTLETS
+
+router = APIRouter(prefix="/api/heatmap", tags=["heatmap"])
+
+
+@router.get("/outlets", response_model=list[OutletInfo])
+def api_list_outlets():
+    return WORLD_OUTLETS
+
+
+@router.get("/snapshots", response_model=list[SnapshotSummary])
+def api_list_snapshots(limit: int = Query(default=25, ge=1, le=200)):
+    return list_snapshots(get_settings().resolved_db_path, limit=limit)
+
+
+@router.post("/collect", response_model=SnapshotSummary)
+async def api_collect_snapshot(req: CollectHeatmapRequest | None = None):
+    settings = get_settings()
+    try:
+        return await collect_snapshot(settings=settings, model=req.model if req else None)
+    except OpenRouterError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/matrix", response_model=HeatmapMatrixResponse)
+def api_heatmap_matrix(
+    timeframe_days: int = Query(default=7, ge=0, le=365),
+    group_by: Literal["region", "outlet"] = Query(default="region"),
+    sort_by: Literal["coverage", "disagreement", "sentiment"] = Query(default="coverage"),
+    min_mentions: int = Query(default=1, ge=1, le=50),
+):
+    return compute_heatmap_matrix(
+        db_path=get_settings().resolved_db_path,
+        timeframe_days=timeframe_days,
+        group_by=group_by,
+        sort_by=sort_by,
+        min_mentions=min_mentions,
+    )
+
+
+@router.get("/history", response_model=HeatmapHistoryResponse)
+def api_heatmap_history(
+    timeframe_days: int = Query(default=30, ge=0, le=365),
+    window_days: int = Query(default=3, ge=1, le=60),
+    region: str = Query(default="ALL"),
+    topics: str | None = Query(default=None, description="Comma-separated topic slugs"),
+):
+    topic_list = [t.strip() for t in topics.split(",") if t.strip()] if topics else None
+    return compute_heatmap_history(
+        db_path=get_settings().resolved_db_path,
+        timeframe_days=timeframe_days,
+        window_days=window_days,
+        region=region,
+        topic_slugs=topic_list,
+    )

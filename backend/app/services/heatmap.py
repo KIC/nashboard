@@ -1,0 +1,532 @@
+import asyncio
+import json
+import math
+from collections import defaultdict
+from datetime import UTC, date, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from typing import Any, Literal
+
+import feedparser
+import httpx
+
+from app.config import Settings
+from app.db import get_conn
+from app.models import (
+    ArticleMention,
+    HeatmapCell,
+    HeatmapColumn,
+    HeatmapHistoryResponse,
+    HeatmapMatrixResponse,
+    HeatmapTopicRow,
+    HistorySeries,
+    HistorySeriesPoint,
+    OutletInfo,
+    SnapshotSummary,
+)
+from app.services.openrouter import cluster_and_score_headlines
+from app.services.outlets import REGIONS, WORLD_OUTLETS
+
+
+def _parse_entry_datetime(entry: Any, fallback_dt: datetime) -> datetime:
+    for key in ("published_parsed", "updated_parsed"):
+        parsed_struct = entry.get(key)
+        if parsed_struct:
+            try:
+                return datetime(*parsed_struct[:6], tzinfo=UTC)
+            except (TypeError, ValueError):
+                pass
+    for key in ("published", "updated"):
+        raw = entry.get(key)
+        if raw:
+            try:
+                dt = parsedate_to_datetime(str(raw))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=UTC)
+                return dt.astimezone(UTC)
+            except (TypeError, ValueError):
+                pass
+    return fallback_dt
+
+
+async def _fetch_single_outlet(
+    client: httpx.AsyncClient,
+    outlet: OutletInfo,
+    max_items: int = 8,
+) -> tuple[str, list[dict[str, Any]], str | None]:
+    now_dt = datetime.now(UTC)
+    try:
+        resp = await client.get(
+            outlet.rss_url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; Nashboard/1.0)"},
+        )
+        resp.raise_for_status()
+        parsed = feedparser.parse(resp.text)
+        entries = getattr(parsed, "entries", []) or []
+        results: list[dict[str, Any]] = []
+        for entry in entries[:max_items]:
+            title = str(entry.get("title", "")).strip()
+            url = str(entry.get("link", "")).strip()
+            if not title or not url:
+                continue
+            dt = _parse_entry_datetime(entry, now_dt)
+            results.append(
+                {
+                    "region": outlet.region,
+                    "outlet_id": outlet.id,
+                    "outlet_name": outlet.name,
+                    "title": title[:260],
+                    "url": url,
+                    "published_at": dt.isoformat(),
+                    "published_day": dt.date().isoformat(),
+                }
+            )
+        if not results:
+            return outlet.id, [], "empty feed"
+        return outlet.id, results, None
+    except Exception as exc:  # noqa: BLE001
+        return outlet.id, [], str(exc)[:120]
+
+
+async def fetch_rss_headlines(
+    outlets: list[OutletInfo] | None = None,
+    max_per_outlet: int = 8,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    target_outlets = outlets or WORLD_OUTLETS
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+        tasks = [_fetch_single_outlet(client, o, max_items=max_per_outlet) for o in target_outlets]
+        results = await asyncio.gather(*tasks)
+
+    headlines: list[dict[str, Any]] = []
+    failed_outlets: list[str] = []
+    for outlet_id, items, err in results:
+        if err:
+            failed_outlets.append(outlet_id)
+        headlines.extend(items)
+    return headlines, failed_outlets
+
+
+async def collect_snapshot(
+    settings: Settings,
+    model: str | None = None,
+) -> SnapshotSummary:
+    target_model = (model or settings.or_model).strip()
+    raw_headlines, failed_outlets = await fetch_rss_headlines()
+    collected_at = datetime.now(UTC).isoformat()
+    db_path = settings.resolved_db_path
+
+    # Insert snapshot and deduplicated headlines
+    with get_conn(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO heatmap_snapshots (collected_at, outlet_count, failed_outlets_json, headline_count, model)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                collected_at,
+                len(WORLD_OUTLETS) - len(failed_outlets),
+                json.dumps(failed_outlets),
+                len(raw_headlines),
+                target_model,
+            ),
+        )
+        snapshot_id = int(cur.lastrowid)
+
+        for item in raw_headlines:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO headlines
+                    (snapshot_id, region, outlet_id, outlet_name, title, url, published_at, published_day)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot_id,
+                    item["region"],
+                    item["outlet_id"],
+                    item["outlet_name"],
+                    item["title"],
+                    item["url"],
+                    item["published_at"],
+                    item["published_day"],
+                ),
+            )
+
+        # Score headlines from this batch that do not yet have topic_mentions
+        pending_rows = conn.execute(
+            """
+            SELECT h.id, h.region, h.outlet_id, h.outlet_name, h.title, h.published_day
+            FROM headlines h
+            LEFT JOIN topic_mentions tm ON tm.headline_id = h.id
+            WHERE tm.id IS NULL
+            ORDER BY h.published_at DESC
+            LIMIT 160
+            """
+        ).fetchall()
+
+    pending = [dict(r) for r in pending_rows]
+    if pending:
+        # Process in chunks of up to 80 headlines for reliable structured JSON output
+        assignments: list[dict[str, Any]] = []
+        for idx in range(0, len(pending), 80):
+            chunk = pending[idx : idx + 80]
+            scored = await cluster_and_score_headlines(
+                api_key=settings.api_key,
+                headlines=chunk,
+                model=target_model,
+            )
+            assignments.extend(scored)
+
+        by_id = {h["id"]: h for h in pending}
+        with get_conn(db_path) as conn:
+            for item in assignments:
+                h = by_id.get(item["id"])
+                if not h:
+                    continue
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO topic_mentions
+                        (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snapshot_id,
+                        h["id"],
+                        item["topic_slug"],
+                        item["topic_label"],
+                        h["region"],
+                        h["outlet_id"],
+                        h["outlet_name"],
+                        item["sentiment"],
+                        item["framing_note"],
+                        h["published_day"],
+                    ),
+                )
+
+    return SnapshotSummary(
+        id=snapshot_id,
+        collected_at=collected_at,
+        outlet_count=len(WORLD_OUTLETS) - len(failed_outlets),
+        failed_outlets=failed_outlets,
+        headline_count=len(raw_headlines),
+        model=target_model,
+    )
+
+
+def list_snapshots(db_path: Path, limit: int = 25) -> list[SnapshotSummary]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM heatmap_snapshots ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [
+        SnapshotSummary(
+            id=r["id"],
+            collected_at=r["collected_at"],
+            outlet_count=r["outlet_count"],
+            failed_outlets=json.loads(r["failed_outlets_json"] or "[]"),
+            headline_count=r["headline_count"],
+            model=r["model"],
+        )
+        for r in rows
+    ]
+
+
+def _pop_std(values: list[float]) -> float:
+    if len(values) <= 1:
+        return 0.0
+    mean = sum(values) / len(values)
+    var = sum((v - mean) ** 2 for v in values) / len(values)
+    return math.sqrt(var)
+
+
+def _cutoff_day(timeframe_days: int, reference_day: date | None = None) -> str | None:
+    if timeframe_days <= 0:
+        return None
+    ref = reference_day or date.today()
+    return (ref - timedelta(days=timeframe_days - 1)).isoformat()
+
+
+def compute_heatmap_matrix(
+    db_path: Path,
+    timeframe_days: int = 7,
+    group_by: Literal["region", "outlet"] = "region",
+    sort_by: Literal["coverage", "disagreement", "sentiment"] = "coverage",
+    min_mentions: int = 1,
+    reference_day: date | None = None,
+) -> HeatmapMatrixResponse:
+    cutoff = _cutoff_day(timeframe_days, reference_day=reference_day)
+
+    with get_conn(db_path) as conn:
+        if cutoff:
+            rows = conn.execute(
+                """
+                SELECT tm.headline_id, tm.topic_slug, tm.topic_label, tm.region,
+                       tm.outlet_id, tm.outlet_name, tm.sentiment, tm.framing_note,
+                       tm.published_day, h.title, h.url, h.published_at
+                FROM topic_mentions tm
+                JOIN headlines h ON h.id = tm.headline_id
+                WHERE tm.published_day >= ?
+                ORDER BY h.published_at DESC
+                """,
+                (cutoff,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT tm.headline_id, tm.topic_slug, tm.topic_label, tm.region,
+                       tm.outlet_id, tm.outlet_name, tm.sentiment, tm.framing_note,
+                       tm.published_day, h.title, h.url, h.published_at
+                FROM topic_mentions tm
+                JOIN headlines h ON h.id = tm.headline_id
+                ORDER BY h.published_at DESC
+                """
+            ).fetchall()
+
+    snapshots = list_snapshots(db_path, limit=1)
+    latest_snapshot = snapshots[0] if snapshots else None
+
+    if group_by == "region":
+        columns = [HeatmapColumn(key=r, label=r, region=r) for r in REGIONS]
+    else:
+        seen_outlets = {r["outlet_id"] for r in rows}
+        columns = [
+            HeatmapColumn(key=o.id, label=o.name, region=o.region)
+            for o in WORLD_OUTLETS
+            if not seen_outlets or o.id in seen_outlets
+        ]
+
+    col_label_map = {c.key: c.label for c in columns}
+
+    # Group rows by topic_slug
+    by_topic: dict[str, list[Any]] = defaultdict(list)
+    topic_labels: dict[str, str] = {}
+    for r in rows:
+        slug = r["topic_slug"]
+        by_topic[slug].append(r)
+        topic_labels[slug] = r["topic_label"]
+
+    topic_rows: list[HeatmapTopicRow] = []
+    for slug, t_rows in by_topic.items():
+        if len(t_rows) < min_mentions:
+            continue
+
+        all_sentiments = [float(r["sentiment"]) for r in t_rows]
+        overall_mean = round(sum(all_sentiments) / len(all_sentiments), 3)
+        overall_spread = round(max(all_sentiments) - min(all_sentiments), 3)
+        overall_std = round(_pop_std(all_sentiments), 3)
+
+        by_col: dict[str, list[Any]] = defaultdict(list)
+        for r in t_rows:
+            col_key = r["region"] if group_by == "region" else r["outlet_id"]
+            by_col[col_key].append(r)
+
+        cells: dict[str, HeatmapCell] = {}
+        for col_key, c_rows in by_col.items():
+            sentiments = [float(r["sentiment"]) for r in c_rows]
+            mean_s = round(sum(sentiments) / len(sentiments), 3)
+            min_s = round(min(sentiments), 3)
+            max_s = round(max(sentiments), 3)
+            spread = round(max_s - min_s, 3)
+            std_dev = round(_pop_std(sentiments), 3)
+            outlet_count = len({r["outlet_id"] for r in c_rows})
+            has_disagreement = outlet_count >= 2 and (spread >= 0.45 or std_dev >= 0.25)
+
+            articles = [
+                ArticleMention(
+                    headline_id=r["headline_id"],
+                    outlet_id=r["outlet_id"],
+                    outlet_name=r["outlet_name"],
+                    region=r["region"],
+                    title=r["title"],
+                    url=r["url"],
+                    sentiment=round(float(r["sentiment"]), 3),
+                    framing_note=r["framing_note"],
+                    published_at=r["published_at"],
+                    published_day=r["published_day"],
+                )
+                for r in c_rows
+            ]
+
+            cells[col_key] = HeatmapCell(
+                topic_slug=slug,
+                topic_label=topic_labels[slug],
+                column_key=col_key,
+                column_label=col_label_map.get(col_key, col_key),
+                mean_sentiment=mean_s,
+                min_sentiment=min_s,
+                max_sentiment=max_s,
+                spread=spread,
+                std_dev=std_dev,
+                mention_count=len(c_rows),
+                outlet_count=outlet_count,
+                has_disagreement=has_disagreement,
+                articles=articles,
+            )
+
+        topic_rows.append(
+            HeatmapTopicRow(
+                topic_slug=slug,
+                topic_label=topic_labels[slug],
+                total_mentions=len(t_rows),
+                overall_sentiment=overall_mean,
+                overall_spread=overall_spread,
+                overall_std_dev=overall_std,
+                cells=cells,
+            )
+        )
+
+    if sort_by == "disagreement":
+        topic_rows.sort(key=lambda t: (t.overall_spread, t.overall_std_dev, t.total_mentions), reverse=True)
+    elif sort_by == "sentiment":
+        topic_rows.sort(key=lambda t: abs(t.overall_sentiment), reverse=True)
+    else:
+        topic_rows.sort(key=lambda t: (t.total_mentions, t.overall_spread), reverse=True)
+
+    return HeatmapMatrixResponse(
+        timeframe_days=timeframe_days,
+        group_by=group_by,
+        sort_by=sort_by,
+        columns=columns,
+        topics=topic_rows,
+        latest_snapshot=latest_snapshot,
+    )
+
+
+def _build_moving_series(
+    key: str,
+    label: str,
+    days: list[str],
+    daily_sentiments: dict[str, list[float]],
+    window_days: int,
+) -> HistorySeries:
+    points: list[HistorySeriesPoint] = []
+    window_n = max(1, window_days)
+
+    for idx, d in enumerate(days):
+        day_vals = daily_sentiments.get(d, [])
+        raw_sent = round(sum(day_vals) / len(day_vals), 3) if day_vals else None
+        raw_vol = len(day_vals)
+        raw_spread = round(max(day_vals) - min(day_vals), 3) if len(day_vals) >= 2 else (0.0 if day_vals else None)
+
+        start = max(0, idx - window_n + 1)
+        win_days = days[start : idx + 1]
+
+        win_vals: list[float] = []
+        for wd in win_days:
+            win_vals.extend(daily_sentiments.get(wd, []))
+
+        ma_sent = round(sum(win_vals) / len(win_vals), 3) if win_vals else None
+        ma_vol = round(len(win_vals) / len(win_days), 2)
+        ma_spread = round(max(win_vals) - min(win_vals), 3) if len(win_vals) >= 2 else (0.0 if win_vals else None)
+
+        points.append(
+            HistorySeriesPoint(
+                day=d,
+                raw_sentiment=raw_sent,
+                ma_sentiment=ma_sent,
+                raw_volume=raw_vol,
+                ma_volume=ma_vol,
+                raw_spread=raw_spread,
+                ma_spread=ma_spread,
+            )
+        )
+
+    return HistorySeries(key=key, label=label, points=points)
+
+
+def compute_heatmap_history(
+    db_path: Path,
+    timeframe_days: int = 30,
+    window_days: int = 3,
+    region: str = "ALL",
+    topic_slugs: list[str] | None = None,
+    reference_day: date | None = None,
+) -> HeatmapHistoryResponse:
+    cutoff = _cutoff_day(timeframe_days, reference_day=reference_day)
+
+    query = """
+        SELECT topic_slug, topic_label, region, sentiment, published_day
+        FROM topic_mentions
+        WHERE 1=1
+    """
+    params: list[Any] = []
+    if cutoff:
+        query += " AND published_day >= ?"
+        params.append(cutoff)
+    if region and region != "ALL":
+        query += " AND region = ?"
+        params.append(region)
+
+    with get_conn(db_path) as conn:
+        rows = conn.execute(query, params).fetchall()
+
+    if not rows:
+        return HeatmapHistoryResponse(
+            timeframe_days=timeframe_days,
+            window_days=window_days,
+            region=region,
+            days=[],
+            topic_series=[],
+            region_series=[],
+        )
+
+    all_days_present = sorted({r["published_day"] for r in rows})
+    start_d = date.fromisoformat(all_days_present[0])
+    end_d = date.fromisoformat(all_days_present[-1])
+    days: list[str] = []
+    cur = start_d
+    while cur <= end_d:
+        days.append(cur.isoformat())
+        cur += timedelta(days=1)
+
+    # Aggregate per topic and per region
+    topic_counts: dict[str, int] = defaultdict(int)
+    topic_labels: dict[str, str] = {}
+    topic_daily: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    region_daily: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+
+    for r in rows:
+        slug = r["topic_slug"]
+        topic_labels[slug] = r["topic_label"]
+        topic_counts[slug] += 1
+        topic_daily[slug][r["published_day"]].append(float(r["sentiment"]))
+        region_daily[r["region"]][r["published_day"]].append(float(r["sentiment"]))
+
+    if topic_slugs:
+        selected_slugs = [s for s in topic_slugs if s in topic_daily]
+    else:
+        selected_slugs = [
+            slug for slug, _ in sorted(topic_counts.items(), key=lambda kv: kv[1], reverse=True)[:8]
+        ]
+
+    topic_series = [
+        _build_moving_series(
+            key=slug,
+            label=topic_labels[slug],
+            days=days,
+            daily_sentiments=topic_daily[slug],
+            window_days=window_days,
+        )
+        for slug in selected_slugs
+    ]
+
+    region_series = [
+        _build_moving_series(
+            key=reg,
+            label=reg,
+            days=days,
+            daily_sentiments=region_daily[reg],
+            window_days=window_days,
+        )
+        for reg in REGIONS
+        if reg in region_daily
+    ]
+
+    return HeatmapHistoryResponse(
+        timeframe_days=timeframe_days,
+        window_days=window_days,
+        region=region,
+        days=days,
+        topic_series=topic_series,
+        region_series=region_series,
+    )

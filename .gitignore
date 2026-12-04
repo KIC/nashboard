@@ -1,0 +1,26 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Persistent runtime data & SQLite
+data/
+*.db
+*.db-*
+
+# Python / uv
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Node / pnpm / Vite / TypeScript
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Local tooling & OS
+.rtk/
+.DS_Store
+*.log

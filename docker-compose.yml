@@ -1,0 +1,19 @@
+services:
+  nashboard:
+    build: .
+    container_name: nashboard
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - DB_PATH=/app/data/nashboard.db
+      - NEWS_PROMPT_PATH=/app/news.prompt
+      - STATIC_DIR=/app/static
+    volumes:
+      - nashboard_data:/app/data
+      - ./news.prompt:/app/news.prompt:ro
+    restart: unless-stopped
+
+volumes:
+  nashboard_data:
