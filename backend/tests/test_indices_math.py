@@ -1,5 +1,7 @@
 import pandas as pd
+from fastapi.testclient import TestClient
 
+from app.main import app
 from app.services.indices import compute_ichimoku, compute_up_bars
 
 
@@ -67,3 +69,9 @@ def test_compute_ichimoku_displacements_and_cloud():
     # Cloud aligns Span A and Span B where both exist
     assert len(ichi.cloud) > 0
     assert ichi.cloud[-1].time == ichi.senkou_b_line[-1].time
+
+
+def test_unknown_index_symbol_returns_404():
+    client = TestClient(app)
+    resp = client.get("/api/indices/RANDOM_FAKE_TICKER/history")
+    assert resp.status_code == 404

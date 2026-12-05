@@ -1,11 +1,30 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.config import get_settings
-from app.models import BriefingResponse, BriefingSummary, GenerateBriefingRequest
+from app.config import get_settings, load_news_config
+from app.models import (
+    BriefingResponse,
+    BriefingSummary,
+    GenerateBriefingRequest,
+    NewsConfigResponse,
+)
+from app.security import require_admin_token
 from app.services.news_list import generate_briefing, get_briefing, list_briefings
 from app.services.openrouter import OpenRouterError
 
 router = APIRouter(prefix="/api/news", tags=["news"])
+
+
+@router.get("/config", response_model=NewsConfigResponse)
+def api_news_config():
+    settings = get_settings()
+    cfg = load_news_config(settings)
+    return NewsConfigResponse(
+        model=cfg.model,
+        refresh_hours=cfg.refresh_hours,
+        web_search_max_results=cfg.web_search_max_results,
+        web_search_max_total_results=cfg.web_search_max_total_results,
+        config_path=str(settings.resolved_news_config_path),
+    )
 
 
 @router.get("/briefings", response_model=list[BriefingSummary])
@@ -21,14 +40,17 @@ def api_get_briefing(briefing_date: str, model: str | None = Query(default=None)
     return briefing
 
 
-@router.post("/generate", response_model=BriefingResponse)
+@router.post(
+    "/generate",
+    response_model=BriefingResponse,
+    dependencies=[Depends(require_admin_token)],
+)
 async def api_generate_briefing(req: GenerateBriefingRequest):
     settings = get_settings()
     try:
         return await generate_briefing(
             settings=settings,
             briefing_date=req.date,
-            model=req.model,
             force=req.force,
         )
     except ValueError as exc:

@@ -38,8 +38,15 @@ class BriefingResponse(BaseModel):
 
 class GenerateBriefingRequest(BaseModel):
     date: str | None = None
-    model: str | None = None
     force: bool = False
+
+
+class NewsConfigResponse(BaseModel):
+    model: str
+    refresh_hours: int
+    web_search_max_results: int
+    web_search_max_total_results: int
+    config_path: str
 
 
 # --- Heatmap ---

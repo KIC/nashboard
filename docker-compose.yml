@@ -9,6 +9,7 @@ services:
     environment:
       - DB_PATH=/app/data/nashboard.db
       - NEWS_PROMPT_PATH=/app/prompts/news.prompt
+      - NEWS_CONFIG_PATH=/app/config/news.json
       - HEATMAP_CONFIG_PATH=/app/config/heatmap.json
       - STATIC_DIR=/app/static
     volumes:

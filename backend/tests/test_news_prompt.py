@@ -1,10 +1,13 @@
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app.config import Settings
+from app.config import Settings, load_news_config
 from app.db import init_db
+from app.main import app, is_briefing_stale
 from app.services.news_list import generate_briefing, render_news_prompt
 from app.services.openrouter import (
     OpenRouterError,
@@ -82,6 +85,7 @@ async def test_generate_briefing_persists_and_caches(tmp_path: Path):
         or_model="openai/gpt-4o-mini",
         db_path=str(db_path),
         news_prompt_path=str(prompt_file),
+        news_config_path=str(tmp_path / "missing_news.json"),
     )
 
     mock_response = {
@@ -311,3 +315,57 @@ async def test_cluster_headlines_strict_no_fallback_keeps_same_model():
     ]
     assert len(result) == 1
     assert result[0]["topic_slug"] == "global-markets"
+
+
+def test_load_news_config_reads_json_file(tmp_path: Path):
+    cfg_file = tmp_path / "news.json"
+    cfg_file.write_text(
+        '{"model": "nvidia/nemotron-3.5-super-vl:free", "refresh_hours": 6, "web_search_max_results": 4, "web_search_max_total_results": 32}',
+        encoding="utf-8",
+    )
+    settings = Settings(news_config_path=str(cfg_file))
+    cfg = load_news_config(settings)
+    assert cfg.model == "nvidia/nemotron-3.5-super-vl:free"
+    assert cfg.refresh_hours == 6
+    assert cfg.web_search_max_results == 4
+    assert cfg.web_search_max_total_results == 32
+
+
+@pytest.mark.asyncio
+async def test_is_briefing_stale(tmp_path: Path):
+    db_path = tmp_path / "stale_news.db"
+    init_db(db_path)
+    prompt_file = tmp_path / "news.prompt"
+    prompt_file.write_text("Briefing for [DATE]", encoding="utf-8")
+
+    assert is_briefing_stale(db_path, refresh_hours=6) is True
+
+    settings = Settings(
+        or_api_key="test-key-not-real",
+        db_path=str(db_path),
+        news_prompt_path=str(prompt_file),
+        news_config_path=str(tmp_path / "missing.json"),
+    )
+    mock_resp = {"choices": [{"message": {"content": "Calm news"}}]}
+    with patch("app.services.openrouter.call_openrouter", new=AsyncMock(return_value=mock_resp)):
+        created = await generate_briefing(settings, briefing_date="2026-12-05", force=True)
+
+    created_dt = datetime.fromisoformat(created.created_at)
+    assert is_briefing_stale(db_path, refresh_hours=6, now=created_dt + timedelta(hours=1)) is False
+    assert is_briefing_stale(db_path, refresh_hours=6, now=created_dt + timedelta(hours=7)) is True
+
+
+def test_public_mutation_endpoints_blocked_without_admin_token(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "sec.db"
+    init_db(db_path)
+    monkeypatch.setattr("app.security.get_settings", lambda: Settings(db_path=str(db_path), admin_api_token=""))
+
+    client = TestClient(app)
+    r1 = client.post("/api/news/generate", json={})
+    r2 = client.post("/api/heatmap/collect", json={})
+    assert r1.status_code == 403
+    assert r2.status_code == 403
+
+    monkeypatch.setattr("app.security.get_settings", lambda: Settings(db_path=str(db_path), admin_api_token="secret-123"))
+    r3 = client.post("/api/news/generate", json={}, headers={"X-Admin-Token": "wrong"})
+    assert r3.status_code == 403

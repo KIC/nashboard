@@ -4,7 +4,6 @@ import { api } from "./api/client";
 import HeatmapTab from "./components/HeatmapTab";
 import IndicesTab from "./components/IndicesTab";
 import NewsListTab from "./components/NewsListTab";
-import { DEFAULT_MODEL } from "./constants/models";
 import type { HealthResponse } from "./types";
 
 type TabId = "news" | "heatmap" | "indices";
@@ -21,7 +20,7 @@ export default function App() {
         setHealth({
           status: "offline",
           openrouter_configured: false,
-          default_model: DEFAULT_MODEL,
+          default_model: "nvidia/nemotron-3.5-super-vl:free",
         });
       });
   }, []);
@@ -97,17 +96,8 @@ export default function App() {
 
       {/* Main Content */}
       <div className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-6">
-        {activeTab === "news" && (
-          <NewsListTab
-            defaultModel={health?.default_model ?? DEFAULT_MODEL}
-            openrouterConfigured={health?.openrouter_configured ?? false}
-          />
-        )}
-        {activeTab === "heatmap" && (
-          <HeatmapTab
-            openrouterConfigured={health?.openrouter_configured ?? false}
-          />
-        )}
+        {activeTab === "news" && <NewsListTab />}
+        {activeTab === "heatmap" && <HeatmapTab />}
         {activeTab === "indices" && <IndicesTab />}
       </div>
     </div>

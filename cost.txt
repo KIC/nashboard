@@ -8,3 +8,6 @@
  ┃    google/gemini-2.5-flash-lite      │ $0.10 in / $0.40 out  │ 1M      │ Fast multilingual all-rounder — strong English + Spanish/Galician, zero :free 429 rate limits                                            │ Tab 1: ~$0.08/moTab 2: ~$0.30/mo
  ┃    qwen/qwen3.7-flash		        │ $0.03 in / $0.13 out  │ 1M      │ Best ultra-cheap Tab 2 Heatmap scorer — fast, great cross-regional multilingual headline clustering + JSON                               │ Tab 2: ~$0.10/mo
  ┃    deepseek/deepseek-v4.1-flash-1017 │ $0.02 in / $0.20 out  │ 1M      │ Ultra-cheap Tab 2 alternative — strong clustering & sentiment nuance                                                                     │ Tab 2: ~$0.13/mo
+
+
+Add 20$ to https://openrouter.ai/settings/credits

@@ -43,10 +43,28 @@ docker compose up --build -d
 ```
 Open http://localhost:8000.
 
-> **Bind mounts (prompt, heatmap config & database):**
-> - `prompts/news.prompt` (`./prompts:/app/prompts:ro`) — prompt edits apply immediately on **Refresh** without restarting Docker.
+> **Bind mounts (prompt, configs & database):**
+> - `prompts/news.prompt` (`./prompts:/app/prompts:ro`) — daily briefing prompt template.
+> - `config/news.json` (`./config:/app/config:ro`) — pins the daily briefing model, 6h refresh cadence, and web-search budget.
 > - `config/heatmap.json` (`./config:/app/config:ro`) — pins the Heatmap scoring model, refresh cadence, and max RSS age so longitudinal sentiment history stays consistent.
 > - `./data/nashboard.db` (`./data:/app/data`) — SQLite database stored on your host for easy backups.
+>
+> **Public-safe scheduled mode:** Both **News as List** and **Heatmap** run exclusively on their server schedules. Manual generation endpoints (`POST /api/news/generate`, `POST /api/heatmap/collect`) return `403` publicly unless `ADMIN_API_TOKEN` is set in `.env` and passed in the `X-Admin-Token` header.
+
+### Production (Prebuilt GHCR Image)
+Pushes to `master`/`main` or `v*` tags trigger [.github/workflows/docker-publish.yml](.github/workflows/docker-publish.yml), which runs backend and frontend checks and publishes `ghcr.io/kic/nashboard:latest` (plus branch, `sha-...`, and semver tags).
+
+On a production host with `.env` (`OR_API_KEY=...`), `prompts/`, `config/`, and `./data`, pull and start the prebuilt image without building locally:
+```bash
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+```
+
+Optional overrides (via shell environment or `.env`):
+- `PORT` (default `8000`) — host port mapped to container port `8000`
+- `NASHBOARD_IMAGE` (default `ghcr.io/kic/nashboard:latest`) — pin a specific version tag such as `ghcr.io/kic/nashboard:v1.0.0`
+
+> **First GHCR push note:** If GitHub creates the new package with private visibility by default, open **Packages → nashboard → Package settings → Change visibility → Public** once so `docker compose -f docker-compose.prod.yml pull` works unauthenticated.
 
 ### Local Development
 Backend:

@@ -1,0 +1,6 @@
+{
+  "model": "nvidia/nemotron-3.5-super-vl:free",
+  "refresh_hours": 6,
+  "web_search_max_results": 5,
+  "web_search_max_total_results": 40
+}

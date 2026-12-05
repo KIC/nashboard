@@ -10,11 +10,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.config import get_settings, load_heatmap_config
+from app.config import get_settings, load_heatmap_config, load_news_config
 from app.db import init_db
 from app.models import HealthResponse
 from app.routers import heatmap, indices, news
 from app.services.heatmap import collect_snapshot, list_snapshots
+from app.services.news_list import generate_briefing, latest_briefing_created_at
 
 logger = logging.getLogger("nashboard")
 
@@ -35,45 +36,93 @@ def is_snapshot_stale(
     return (ref_now - collected_dt) >= timedelta(hours=refresh_hours)
 
 
+def is_briefing_stale(
+    db_path: Path,
+    refresh_hours: int,
+    now: datetime | None = None,
+) -> bool:
+    """Return True when no briefing exists or the latest is older than refresh_hours."""
+    created_at = latest_briefing_created_at(db_path)
+    if not created_at:
+        return True
+    ref_now = now or datetime.now(UTC)
+    created_dt = datetime.fromisoformat(created_at)
+    if created_dt.tzinfo is None:
+        created_dt = created_dt.replace(tzinfo=UTC)
+    return (ref_now - created_dt) >= timedelta(hours=refresh_hours)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings = get_settings()
     init_db(settings.resolved_db_path)
 
     hm_cfg = load_heatmap_config(settings)
+    news_cfg = load_news_config(settings)
     scheduler: AsyncIOScheduler | None = None
-    if hm_cfg.refresh_hours > 0 and settings.api_key:
+
+    if settings.api_key and (hm_cfg.refresh_hours > 0 or news_cfg.refresh_hours > 0):
         scheduler = AsyncIOScheduler()
-
-        async def _scheduled_collect():
-            try:
-                await collect_snapshot(settings)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Scheduled heatmap collection failed: %s", exc)
-
-        stale = is_snapshot_stale(settings.resolved_db_path, hm_cfg.refresh_hours)
-        job_kwargs: dict[str, Any] = {
+        base_job_kwargs: dict[str, Any] = {
             "coalesce": True,
             "max_instances": 1,
             "misfire_grace_time": None,
         }
-        if stale:
-            job_kwargs["next_run_time"] = datetime.now(UTC) + timedelta(seconds=15)
 
-        scheduler.add_job(
-            _scheduled_collect,
-            "interval",
-            hours=hm_cfg.refresh_hours,
-            id="heatmap_periodic_collect",
-            **job_kwargs,
-        )
+        if hm_cfg.refresh_hours > 0:
+            async def _scheduled_collect():
+                try:
+                    await collect_snapshot(settings)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Scheduled heatmap collection failed: %s", exc)
+
+            hm_stale = is_snapshot_stale(settings.resolved_db_path, hm_cfg.refresh_hours)
+            hm_kwargs = dict(base_job_kwargs)
+            if hm_stale:
+                hm_kwargs["next_run_time"] = datetime.now(UTC) + timedelta(seconds=15)
+
+            scheduler.add_job(
+                _scheduled_collect,
+                "interval",
+                hours=hm_cfg.refresh_hours,
+                id="heatmap_periodic_collect",
+                **hm_kwargs,
+            )
+            logger.info(
+                "Heatmap scheduler enabled every %dh (model=%s, startup catch-up=%s)",
+                hm_cfg.refresh_hours,
+                hm_cfg.model,
+                hm_stale,
+            )
+
+        if news_cfg.refresh_hours > 0:
+            async def _scheduled_briefing():
+                try:
+                    today_iso = datetime.now(UTC).date().isoformat()
+                    await generate_briefing(settings, briefing_date=today_iso, force=True)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Scheduled news briefing failed: %s", exc)
+
+            news_stale = is_briefing_stale(settings.resolved_db_path, news_cfg.refresh_hours)
+            news_kwargs = dict(base_job_kwargs)
+            if news_stale:
+                news_kwargs["next_run_time"] = datetime.now(UTC) + timedelta(seconds=25)
+
+            scheduler.add_job(
+                _scheduled_briefing,
+                "interval",
+                hours=news_cfg.refresh_hours,
+                id="news_periodic_generate",
+                **news_kwargs,
+            )
+            logger.info(
+                "News briefing scheduler enabled every %dh (model=%s, startup catch-up=%s)",
+                news_cfg.refresh_hours,
+                news_cfg.model,
+                news_stale,
+            )
+
         scheduler.start()
-        logger.info(
-            "Heatmap scheduler enabled every %dh (model=%s, startup catch-up=%s)",
-            hm_cfg.refresh_hours,
-            hm_cfg.model,
-            stale,
-        )
 
     try:
         yield

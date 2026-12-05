@@ -14,6 +14,9 @@ RUN pnpm build
 FROM python:3.12-slim AS runtime
 WORKDIR /app
 
+LABEL org.opencontainers.image.source="https://github.com/KIC/nashboard" \
+      org.opencontainers.image.description="The Nashboard - News aggregation, sentiment heatmap, and world indices dashboard"
+
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
@@ -21,6 +24,7 @@ ENV UV_COMPILE_BYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DB_PATH=/app/data/nashboard.db \
     NEWS_PROMPT_PATH=/app/prompts/news.prompt \
+    NEWS_CONFIG_PATH=/app/config/news.json \
     HEATMAP_CONFIG_PATH=/app/config/heatmap.json \
     STATIC_DIR=/app/static
 

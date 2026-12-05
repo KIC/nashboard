@@ -1,5 +1,6 @@
 .env
 .git
+.github
 data
 backend/.venv
 backend/__pycache__

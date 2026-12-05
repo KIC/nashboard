@@ -7,6 +7,7 @@ import type {
   HeatmapMatrixResponse,
   IndexHistoryResponse,
   IndexQuote,
+  NewsConfigResponse,
   OutletInfo,
   SnapshotSummary,
 } from "../types";
@@ -35,27 +36,18 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => requestJson<HealthResponse>("/api/health"),
 
-  // Tab 1: News as List
+  // Tab 1: News as List (read-only scheduled archive)
+  getNewsConfig: () => requestJson<NewsConfigResponse>("/api/news/config"),
   listBriefings: () => requestJson<BriefingSummary[]>("/api/news/briefings"),
   getBriefing: (date: string, model?: string) => {
     const qs = model ? `?model=${encodeURIComponent(model)}` : "";
     return requestJson<BriefingResponse>(`/api/news/briefings/${encodeURIComponent(date)}${qs}`);
   },
-  generateBriefing: (payload: { date?: string; model?: string; force?: boolean }) =>
-    requestJson<BriefingResponse>("/api/news/generate", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
 
-  // Tab 2: Heatmap
+  // Tab 2: Heatmap (read-only scheduled archive)
   getHeatmapConfig: () => requestJson<HeatmapConfigResponse>("/api/heatmap/config"),
   listOutlets: () => requestJson<OutletInfo[]>("/api/heatmap/outlets"),
   listSnapshots: () => requestJson<SnapshotSummary[]>("/api/heatmap/snapshots"),
-  collectHeatmap: (rescore = false) =>
-    requestJson<SnapshotSummary>("/api/heatmap/collect", {
-      method: "POST",
-      body: JSON.stringify(rescore ? { rescore: true } : {}),
-    }),
   getHeatmapMatrix: (params: {
     timeframe_days: number;
     group_by: "region" | "outlet";

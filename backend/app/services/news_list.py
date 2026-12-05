@@ -2,7 +2,7 @@ import json
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from app.config import Settings
+from app.config import Settings, load_news_config
 from app.db import get_conn
 from app.models import BriefingResponse, BriefingSummary, Citation
 from app.services.openrouter import generate_web_search_briefing
@@ -65,6 +65,14 @@ def list_briefings(settings: Settings) -> list[BriefingSummary]:
     ]
 
 
+def latest_briefing_created_at(db_path: Path) -> str | None:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT created_at FROM briefings ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+    return str(row["created_at"]) if row else None
+
+
 def get_briefing(
     settings: Settings,
     briefing_date: str,
@@ -93,13 +101,13 @@ def get_briefing(
 async def generate_briefing(
     settings: Settings,
     briefing_date: str | None = None,
-    model: str | None = None,
     force: bool = False,
 ) -> BriefingResponse:
     target_date = briefing_date or date.today().isoformat()
     # Validate ISO date format cleanly
     date.fromisoformat(target_date)
-    target_model = (model or settings.or_model).strip()
+    news_cfg = load_news_config(settings)
+    target_model = news_cfg.model
 
     if not force:
         existing = get_briefing(settings, target_date, target_model)
@@ -111,8 +119,8 @@ async def generate_briefing(
         api_key=settings.api_key,
         prompt=rendered,
         model=target_model,
-        max_results=settings.or_web_search_max_results,
-        max_total_results=settings.or_web_search_max_total_results,
+        max_results=news_cfg.web_search_max_results,
+        max_total_results=news_cfg.web_search_max_total_results,
     )
     created_at = datetime.now(UTC).isoformat()
     citations_json = json.dumps([c.model_dump() for c in citations])

@@ -31,6 +31,14 @@ export interface BriefingResponse {
   cached: boolean;
 }
 
+export interface NewsConfigResponse {
+  model: string;
+  refresh_hours: number;
+  web_search_max_results: number;
+  web_search_max_total_results: number;
+  config_path: string;
+}
+
 // --- Heatmap ---
 
 export interface OutletInfo {

@@ -1,6 +1,6 @@
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.config import get_settings, load_heatmap_config
 from app.models import (
@@ -11,6 +11,7 @@ from app.models import (
     OutletInfo,
     SnapshotSummary,
 )
+from app.security import require_admin_token
 from app.services.heatmap import (
     collect_snapshot,
     compute_heatmap_history,
@@ -45,7 +46,11 @@ def api_list_snapshots(limit: int = Query(default=25, ge=1, le=200)):
     return list_snapshots(get_settings().resolved_db_path, limit=limit)
 
 
-@router.post("/collect", response_model=SnapshotSummary)
+@router.post(
+    "/collect",
+    response_model=SnapshotSummary,
+    dependencies=[Depends(require_admin_token)],
+)
 async def api_collect_snapshot(req: CollectHeatmapRequest | None = None):
     settings = get_settings()
     try:

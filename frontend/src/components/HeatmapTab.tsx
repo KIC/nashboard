@@ -1,21 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  CartesianGrid,
-  Legend,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import {
   Activity,
+  Clock,
   ExternalLink,
   Flame,
   LayoutGrid,
-  Loader2,
-  RefreshCw,
   SlidersHorizontal,
   Table2,
   Waves,
@@ -52,11 +41,7 @@ const LINE_COLORS = [
   "#f87171",
 ];
 
-interface HeatmapTabProps {
-  openrouterConfigured: boolean;
-}
-
-export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
+export default function HeatmapTab() {
   const [heatmapConfig, setHeatmapConfig] = useState<HeatmapConfigResponse | null>(null);
   const [viewMode, setViewMode] = useState<"treemap" | "table">("treemap");
   const [treemapGroup, setTreemapGroup] = useState<"region" | "global">("region");
@@ -67,12 +52,8 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
   const [minOutlets, setMinOutlets] = useState<1 | 2>(1);
   const [includeOther, setIncludeOther] = useState<boolean>(false);
   const [historyRegion, setHistoryRegion] = useState<string>("ALL");
-  const [historyChartType, setHistoryChartType] = useState<"stream" | "line">("stream");
   const [streamColorMode, setStreamColorMode] = useState<"sentiment" | "topic">("sentiment");
   const [historyMode, setHistoryMode] = useState<"topics" | "regions">("topics");
-  const [historyMetric, setHistoryMetric] = useState<"sentiment" | "volume" | "spread">(
-    "sentiment"
-  );
   const [selectedTopicSlugs, setSelectedTopicSlugs] = useState<string[]>([]);
 
   const [matrix, setMatrix] = useState<HeatmapMatrixResponse | null>(null);
@@ -80,7 +61,6 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
   const [activeCell, setActiveCell] = useState<HeatmapCell | null>(null);
 
   const [loading, setLoading] = useState<boolean>(true);
-  const [collecting, setCollecting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const effectiveGroupBy = viewMode === "treemap" ? "region" : groupBy;
@@ -131,19 +111,6 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
     selectedTopicSlugs,
   ]);
 
-  const handleCollect = async () => {
-    setError(null);
-    setCollecting(true);
-    try {
-      await api.collectHeatmap();
-      await loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Snapshot collection failed");
-    } finally {
-      setCollecting(false);
-    }
-  };
-
   const toggleTopicFocus = (slug: string) => {
     setSelectedTopicSlugs((prev) =>
       prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug].slice(0, 6)
@@ -154,25 +121,6 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
     if (!history) return [];
     return historyMode === "topics" ? history.topic_series : history.region_series;
   }, [history, historyMode]);
-
-  const chartData = useMemo(() => {
-    if (!history || history.days.length === 0) return [];
-    return history.days.map((day, idx) => {
-      const row: Record<string, string | number | null> = { day };
-      for (const s of activeSeriesList) {
-        const pt = s.points[idx];
-        if (!pt) continue;
-        if (historyMetric === "sentiment") {
-          row[s.key] = pt.ma_sentiment;
-        } else if (historyMetric === "volume") {
-          row[s.key] = pt.ma_volume;
-        } else {
-          row[s.key] = pt.ma_spread;
-        }
-      }
-      return row;
-    });
-  }, [history, activeSeriesList, historyMetric]);
 
   return (
     <div className="space-y-6">
@@ -319,7 +267,7 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
           )}
         </div>
 
-        {/* Collect button & status */}
+        {/* Schedule & snapshot status (read-only) */}
         <div className="flex flex-wrap items-center gap-3">
           {matrix?.latest_snapshot && (
             <div className="text-right text-[11px] text-slate-400 hidden sm:block">
@@ -338,26 +286,15 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
 
           {heatmapConfig && (
             <div
-              title="Pinned in config/heatmap.json to keep longitudinal sentiment history consistent"
-              className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1.5 text-[11px] text-slate-400"
+              title="Configured in config/heatmap.json"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0b0f19] px-3 py-1.5 text-[11px] text-slate-400"
             >
-              <span className="text-slate-500">Pinned model: </span>
+              <Clock className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Every {heatmapConfig.refresh_hours}h</span>
+              <span className="text-slate-700">·</span>
               <code className="text-sky-300 font-mono">{heatmapConfig.model}</code>
             </div>
           )}
-
-          <button
-            onClick={handleCollect}
-            disabled={collecting || !openrouterConfigured}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed px-3.5 py-2 text-xs font-semibold text-white transition"
-          >
-            {collecting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <RefreshCw className="h-4 w-4" />
-            )}
-            <span>{collecting ? "Collecting & Scoring..." : "Collect Live Snapshot"}</span>
-          </button>
         </div>
       </div>
 
@@ -439,9 +376,10 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
               No Heatmap Data for This Timeframe
             </h3>
             <p className="text-sm text-slate-400 max-w-md mx-auto">
-              Click <strong>Collect Live Snapshot</strong> to fetch front-page headlines
-              across USA, Europe, Asia, and Rest of World outlets and score their
-              topic sentiment & disagreement.
+              Snapshots are collected automatically every{" "}
+              {heatmapConfig?.refresh_hours ?? 6} hours across USA, Europe, Asia,
+              and Rest of World outlets. Try expanding the timeframe or check back
+              shortly.
             </p>
           </div>
         ) : viewMode === "treemap" ? (
@@ -567,11 +505,11 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
         )}
       </div>
 
-      {/* Historical Moving Average Chart */}
+      {/* Historical Moving Average Streamgraph */}
       <section className="rounded-xl border border-slate-800 bg-[#131722] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Activity className="h-4 w-4 text-sky-400" />
+            <Waves className="h-4 w-4 text-sky-400" />
             <h3 className="text-sm font-semibold text-slate-100">
               Historic Evolution ({windowDays}-Day Moving Average)
             </h3>
@@ -579,38 +517,13 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
-              <button
-                onClick={() => setHistoryChartType("stream")}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition ${
-                  historyChartType === "stream"
-                    ? "bg-sky-600 text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                <Waves className="h-3.5 w-3.5" />
-                <span>Stream</span>
-              </button>
-              <button
-                onClick={() => setHistoryChartType("line")}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition ${
-                  historyChartType === "line"
-                    ? "bg-sky-600 text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                <Activity className="h-3.5 w-3.5" />
-                <span>Lines</span>
-              </button>
-            </div>
-
-            <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
               {(["topics", "regions"] as const).map((m) => (
                 <button
                   key={m}
                   onClick={() => setHistoryMode(m)}
                   className={`px-2.5 py-1 rounded-md capitalize transition ${
                     historyMode === m
-                      ? "bg-slate-700 text-white"
+                      ? "bg-sky-600 text-white"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
@@ -619,50 +532,26 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
               ))}
             </div>
 
-            {historyChartType === "stream" ? (
-              <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
-                {(
-                  [
-                    { id: "sentiment", label: "Color: Sentiment" },
-                    { id: "topic", label: "Color: Topic" },
-                  ] as const
-                ).map((c) => (
-                  <button
-                    key={c.id}
-                    onClick={() => setStreamColorMode(c.id)}
-                    className={`px-2.5 py-1 rounded-md transition ${
-                      streamColorMode === c.id
-                        ? "bg-slate-700 text-white"
-                        : "text-slate-400 hover:text-slate-200"
-                    }`}
-                  >
-                    {c.label}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
-                {(
-                  [
-                    { id: "sentiment", label: "Sentiment" },
-                    { id: "volume", label: "Volume" },
-                    { id: "spread", label: "Disagreement" },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    onClick={() => setHistoryMetric(m.id)}
-                    className={`px-2.5 py-1 rounded-md transition ${
-                      historyMetric === m.id
-                        ? "bg-slate-700 text-white"
-                        : "text-slate-400 hover:text-slate-200"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
+              {(
+                [
+                  { id: "sentiment", label: "Color: Sentiment" },
+                  { id: "topic", label: "Color: Topic" },
+                ] as const
+              ).map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => setStreamColorMode(c.id)}
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    streamColorMode === c.id
+                      ? "bg-slate-700 text-white"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
 
             <div className="flex items-center gap-1.5">
               <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
@@ -681,55 +570,14 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
           </div>
         </div>
 
-        {historyChartType === "stream" ? (
-          <TopicStreamgraph
-            days={history?.days ?? []}
-            series={activeSeriesList}
-            colorMode={streamColorMode}
-            focusedKeys={historyMode === "topics" ? selectedTopicSlugs : []}
-            onToggleKey={historyMode === "topics" ? toggleTopicFocus : undefined}
-            palette={LINE_COLORS}
-          />
-        ) : chartData.length === 0 ? (
-          <div className="h-64 flex items-center justify-center text-xs text-slate-500">
-            Collect snapshots to view historical moving-average trends across days.
-          </div>
-        ) : (
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis dataKey="day" stroke="#64748b" tick={{ fontSize: 11 }} />
-                <YAxis
-                  stroke="#64748b"
-                  tick={{ fontSize: 11 }}
-                  domain={historyMetric === "sentiment" ? [-1, 1] : ["auto", "auto"]}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "#0b0f19",
-                    borderColor: "#334155",
-                    borderRadius: "8px",
-                    fontSize: "12px",
-                  }}
-                />
-                <Legend wrapperStyle={{ fontSize: "12px" }} />
-                {activeSeriesList.map((s, idx) => (
-                  <Line
-                    key={s.key}
-                    type="monotone"
-                    dataKey={s.key}
-                    name={s.label}
-                    stroke={LINE_COLORS[idx % LINE_COLORS.length]}
-                    strokeWidth={2}
-                    dot={{ r: 2 }}
-                    connectNulls
-                  />
-                ))}
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        )}
+        <TopicStreamgraph
+          days={history?.days ?? []}
+          series={activeSeriesList}
+          colorMode={streamColorMode}
+          focusedKeys={historyMode === "topics" ? selectedTopicSlugs : []}
+          onToggleKey={historyMode === "topics" ? toggleTopicFocus : undefined}
+          palette={LINE_COLORS}
+        />
       </section>
 
       {/* Cell Source & Disagreement Drawer */}
