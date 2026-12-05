@@ -18,6 +18,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Table2,
+  Waves,
   X,
 } from "lucide-react";
 import { api } from "../api/client";
@@ -29,6 +30,7 @@ import type {
 } from "../types";
 import { cellBackground, sentimentColor } from "../utils/sentiment";
 import NewsTreemap from "./NewsTreemap";
+import TopicStreamgraph from "./TopicStreamgraph";
 
 const TIMEFRAME_OPTIONS = [
   { label: "24h", days: 1 },
@@ -65,6 +67,8 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
   const [minOutlets, setMinOutlets] = useState<1 | 2>(1);
   const [includeOther, setIncludeOther] = useState<boolean>(false);
   const [historyRegion, setHistoryRegion] = useState<string>("ALL");
+  const [historyChartType, setHistoryChartType] = useState<"stream" | "line">("stream");
+  const [streamColorMode, setStreamColorMode] = useState<"sentiment" | "topic">("sentiment");
   const [historyMode, setHistoryMode] = useState<"topics" | "regions">("topics");
   const [historyMetric, setHistoryMetric] = useState<"sentiment" | "volume" | "spread">(
     "sentiment"
@@ -575,13 +579,38 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
+              <button
+                onClick={() => setHistoryChartType("stream")}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition ${
+                  historyChartType === "stream"
+                    ? "bg-sky-600 text-white"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Waves className="h-3.5 w-3.5" />
+                <span>Stream</span>
+              </button>
+              <button
+                onClick={() => setHistoryChartType("line")}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition ${
+                  historyChartType === "line"
+                    ? "bg-sky-600 text-white"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5" />
+                <span>Lines</span>
+              </button>
+            </div>
+
+            <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
               {(["topics", "regions"] as const).map((m) => (
                 <button
                   key={m}
                   onClick={() => setHistoryMode(m)}
                   className={`px-2.5 py-1 rounded-md capitalize transition ${
                     historyMode === m
-                      ? "bg-sky-600 text-white"
+                      ? "bg-slate-700 text-white"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
@@ -590,27 +619,50 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
               ))}
             </div>
 
-            <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
-              {(
-                [
-                  { id: "sentiment", label: "Sentiment" },
-                  { id: "volume", label: "Volume" },
-                  { id: "spread", label: "Disagreement" },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => setHistoryMetric(m.id)}
-                  className={`px-2.5 py-1 rounded-md transition ${
-                    historyMetric === m.id
-                      ? "bg-slate-700 text-white"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
+            {historyChartType === "stream" ? (
+              <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
+                {(
+                  [
+                    { id: "sentiment", label: "Color: Sentiment" },
+                    { id: "topic", label: "Color: Topic" },
+                  ] as const
+                ).map((c) => (
+                  <button
+                    key={c.id}
+                    onClick={() => setStreamColorMode(c.id)}
+                    className={`px-2.5 py-1 rounded-md transition ${
+                      streamColorMode === c.id
+                        ? "bg-slate-700 text-white"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
+                {(
+                  [
+                    { id: "sentiment", label: "Sentiment" },
+                    { id: "volume", label: "Volume" },
+                    { id: "spread", label: "Disagreement" },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => setHistoryMetric(m.id)}
+                    className={`px-2.5 py-1 rounded-md transition ${
+                      historyMetric === m.id
+                        ? "bg-slate-700 text-white"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="flex items-center gap-1.5">
               <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
@@ -629,7 +681,16 @@ export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
           </div>
         </div>
 
-        {chartData.length === 0 ? (
+        {historyChartType === "stream" ? (
+          <TopicStreamgraph
+            days={history?.days ?? []}
+            series={activeSeriesList}
+            colorMode={streamColorMode}
+            focusedKeys={historyMode === "topics" ? selectedTopicSlugs : []}
+            onToggleKey={historyMode === "topics" ? toggleTopicFocus : undefined}
+            palette={LINE_COLORS}
+          />
+        ) : chartData.length === 0 ? (
           <div className="h-64 flex items-center justify-center text-xs text-slate-500">
             Collect snapshots to view historical moving-average trends across days.
           </div>
