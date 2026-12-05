@@ -43,7 +43,7 @@ docker compose up --build -d
 ```
 Open http://localhost:8000.
 
-> **Prompt management:** `prompts/news.prompt` is bind-mounted into the container via `./prompts:/app/prompts:ro`, so edits on your host take effect immediately when you click **Refresh** in the **News as List** tab without rebuilding or restarting Docker.
+> **Prompt & database bind mounts:** `prompts/news.prompt` is bind-mounted via `./prompts:/app/prompts:ro` (edits take effect on **Refresh** without restarting Docker), and the SQLite database is stored directly on your host at `./data/nashboard.db` via `./data:/app/data` for easy backups.
 
 ### Local Development
 Backend:

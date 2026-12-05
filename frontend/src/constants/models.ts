@@ -3,16 +3,16 @@ export interface ModelPreset {
   label: string;
 }
 
-export const DEFAULT_MODEL = "google/gemma-4-31b-it:free";
+export const DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl:free";
 
 export const FREE_MODELS: ModelPreset[] = [
   {
-    id: "google/gemma-4-31b-it:free",
-    label: "Gemma 4 31B (Free · Tools + JSON · 262K)",
-  },
-  {
     id: "nvidia/nemotron-3.5-super-vl:free",
     label: "Nemotron 3.5 Super 120B (Free · Tools + JSON · 1M)",
+  },
+  {
+    id: "google/gemma-4-31b-it:free",
+    label: "Gemma 4 31B (Free · Tools + JSON · 262K)",
   },
   {
     id: "nvidia/nemotron-3-ultra-550b-a55b:free",

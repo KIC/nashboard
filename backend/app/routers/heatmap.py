@@ -36,7 +36,11 @@ def api_list_snapshots(limit: int = Query(default=25, ge=1, le=200)):
 async def api_collect_snapshot(req: CollectHeatmapRequest | None = None):
     settings = get_settings()
     try:
-        return await collect_snapshot(settings=settings, model=req.model if req else None)
+        return await collect_snapshot(
+            settings=settings,
+            model=req.model if req else None,
+            rescore=req.rescore if req else False,
+        )
     except OpenRouterError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -47,6 +51,8 @@ def api_heatmap_matrix(
     group_by: Literal["region", "outlet"] = Query(default="region"),
     sort_by: Literal["coverage", "disagreement", "sentiment"] = Query(default="coverage"),
     min_mentions: int = Query(default=1, ge=1, le=50),
+    min_outlets: int = Query(default=1, ge=1, le=20),
+    include_other: bool = Query(default=False),
 ):
     return compute_heatmap_matrix(
         db_path=get_settings().resolved_db_path,
@@ -54,6 +60,8 @@ def api_heatmap_matrix(
         group_by=group_by,
         sort_by=sort_by,
         min_mentions=min_mentions,
+        min_outlets=min_outlets,
+        include_other=include_other,
     )
 
 
@@ -63,6 +71,7 @@ def api_heatmap_history(
     window_days: int = Query(default=3, ge=1, le=60),
     region: str = Query(default="ALL"),
     topics: str | None = Query(default=None, description="Comma-separated topic slugs"),
+    include_other: bool = Query(default=False),
 ):
     topic_list = [t.strip() for t in topics.split(",") if t.strip()] if topics else None
     return compute_heatmap_history(
@@ -71,4 +80,5 @@ def api_heatmap_history(
         window_days=window_days,
         region=region,
         topic_slugs=topic_list,
+        include_other=include_other,
     )

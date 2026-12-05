@@ -1,7 +1,8 @@
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from app.db import get_conn, init_db
+from app.main import is_snapshot_stale
 from app.services.heatmap import compute_heatmap_history, compute_heatmap_matrix
 
 
@@ -100,3 +101,76 @@ def test_history_moving_average_window(tmp_path: Path):
         db_path, timeframe_days=7, window_days=1, region="ALL", reference_day=ref
     )
     assert hist_w1.topic_series[0].points[-1].ma_sentiment == 0.05
+
+
+def test_matrix_filters_other_and_min_outlets(tmp_path: Path):
+    db_path = tmp_path / "heatmap_filter.db"
+    _seed_heatmap_db(db_path)
+    with get_conn(db_path) as conn:
+        snap_id = conn.execute("SELECT id FROM heatmap_snapshots LIMIT 1").fetchone()[0]
+        hcur = conn.execute(
+            """
+            INSERT INTO headlines (snapshot_id, region, outlet_id, outlet_name, title, url, published_at, published_day)
+            VALUES (?, 'Rest', 'abc_au', 'ABC News AU', 'Teen found safe', 'https://abc.net.au/1', '2026-12-04T09:00:00Z', '2026-12-04')
+            """,
+            (snap_id,),
+        )
+        conn.execute(
+            """
+            INSERT INTO topic_mentions (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day)
+            VALUES (?, ?, 'other', 'Other / One-Off', 'Rest', 'abc_au', 'ABC News AU', 0.4, 'Rescue', '2026-12-04')
+            """,
+            (snap_id, hcur.lastrowid),
+        )
+        hcur2 = conn.execute(
+            """
+            INSERT INTO headlines (snapshot_id, region, outlet_id, outlet_name, title, url, published_at, published_day)
+            VALUES (?, 'Asia', 'scmp', 'SCMP', 'Solo Asia story', 'https://scmp.com/solo', '2026-12-04T09:00:00Z', '2026-12-04')
+            """,
+            (snap_id,),
+        )
+        conn.execute(
+            """
+            INSERT INTO topic_mentions (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day)
+            VALUES (?, ?, 'solo-story', 'Solo Story', 'Asia', 'scmp', 'SCMP', 0.1, 'Solo', '2026-12-04')
+            """,
+            (snap_id, hcur2.lastrowid),
+        )
+
+    ref = date(2026, 12, 4)
+    default_m = compute_heatmap_matrix(db_path, timeframe_days=7, reference_day=ref)
+    assert [t.topic_slug for t in default_m.topics] == ["us-economy", "solo-story"]
+
+    multi_m = compute_heatmap_matrix(
+        db_path, timeframe_days=7, min_outlets=2, include_other=False, reference_day=ref
+    )
+    assert [t.topic_slug for t in multi_m.topics] == ["us-economy"]
+
+    with_other = compute_heatmap_matrix(
+        db_path, timeframe_days=7, min_outlets=1, include_other=True, reference_day=ref
+    )
+    assert "other" in [t.topic_slug for t in with_other.topics]
+
+
+def test_is_snapshot_stale(tmp_path: Path):
+    db_path = tmp_path / "stale.db"
+    init_db(db_path)
+    now = datetime(2026, 12, 5, 17, 0, tzinfo=UTC)
+
+    # Empty DB -> stale
+    assert is_snapshot_stale(db_path, refresh_hours=6, now=now) is True
+
+    # Snapshot 1h old -> fresh
+    recent = (now - timedelta(hours=1)).isoformat()
+    with get_conn(db_path) as conn:
+        conn.execute(
+            "INSERT INTO heatmap_snapshots (collected_at, outlet_count, failed_outlets_json, headline_count, model) VALUES (?, 10, '[]', 50, 'm')",
+            (recent,),
+        )
+    assert is_snapshot_stale(db_path, refresh_hours=6, now=now) is False
+
+    # Snapshot 7h old -> stale
+    old = (now - timedelta(hours=7)).isoformat()
+    with get_conn(db_path) as conn:
+        conn.execute("UPDATE heatmap_snapshots SET collected_at = ?", (old,))
+    assert is_snapshot_stale(db_path, refresh_hours=6, now=now) is True

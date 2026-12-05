@@ -13,9 +13,11 @@ import {
   Activity,
   ExternalLink,
   Flame,
+  LayoutGrid,
   Loader2,
   RefreshCw,
   SlidersHorizontal,
+  Table2,
   X,
 } from "lucide-react";
 import { api } from "../api/client";
@@ -30,6 +32,8 @@ import type {
   HeatmapHistoryResponse,
   HeatmapMatrixResponse,
 } from "../types";
+import { cellBackground, sentimentColor } from "../utils/sentiment";
+import NewsTreemap from "./NewsTreemap";
 
 const TIMEFRAME_OPTIONS = [
   { label: "24h", days: 1 },
@@ -51,34 +55,6 @@ const LINE_COLORS = [
   "#f87171",
 ];
 
-/** Smoothly interpolate sentiment in [-1, 1] from Red -> Neutral Slate -> Green. */
-function sentimentColor(val: number, alpha = 0.85): string {
-  const s = Math.max(-1, Math.min(1, val));
-  if (s >= 0) {
-    // Neutral (51, 65, 85) -> Emerald (16, 185, 129)
-    const r = Math.round(51 + (16 - 51) * s);
-    const g = Math.round(65 + (185 - 65) * s);
-    const b = Math.round(85 + (129 - 85) * s);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-  // Neutral (51, 65, 85) -> Rose/Red (225, 29, 72)
-  const t = -s;
-  const r = Math.round(51 + (225 - 51) * t);
-  const g = Math.round(65 + (29 - 65) * t);
-  const b = Math.round(85 + (72 - 85) * t);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-function cellBackground(cell: HeatmapCell): string {
-  if (cell.has_disagreement) {
-    return `linear-gradient(90deg, ${sentimentColor(cell.min_sentiment, 0.9)} 0%, ${sentimentColor(
-      cell.mean_sentiment,
-      0.85
-    )} 50%, ${sentimentColor(cell.max_sentiment, 0.9)} 100%)`;
-  }
-  return sentimentColor(cell.mean_sentiment, 0.85);
-}
-
 interface HeatmapTabProps {
   defaultModel: string;
   openrouterConfigured: boolean;
@@ -89,10 +65,14 @@ export default function HeatmapTab({
   openrouterConfigured,
 }: HeatmapTabProps) {
   const [selectedModel, setSelectedModel] = useState<string>(defaultModel || DEFAULT_MODEL);
+  const [viewMode, setViewMode] = useState<"treemap" | "table">("treemap");
+  const [treemapGroup, setTreemapGroup] = useState<"region" | "global">("region");
   const [timeframeDays, setTimeframeDays] = useState<number>(7);
   const [windowDays, setWindowDays] = useState<number>(3);
   const [groupBy, setGroupBy] = useState<"region" | "outlet">("region");
   const [sortBy, setSortBy] = useState<"coverage" | "disagreement" | "sentiment">("coverage");
+  const [minOutlets, setMinOutlets] = useState<1 | 2>(1);
+  const [includeOther, setIncludeOther] = useState<boolean>(false);
   const [historyRegion, setHistoryRegion] = useState<string>("ALL");
   const [historyMode, setHistoryMode] = useState<"topics" | "regions">("topics");
   const [historyMetric, setHistoryMetric] = useState<"sentiment" | "volume" | "spread">(
@@ -108,6 +88,8 @@ export default function HeatmapTab({
   const [collecting, setCollecting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  const effectiveGroupBy = viewMode === "treemap" ? "region" : groupBy;
+
   const loadData = async () => {
     setError(null);
     setLoading(true);
@@ -115,14 +97,17 @@ export default function HeatmapTab({
       const [mRes, hRes] = await Promise.all([
         api.getHeatmapMatrix({
           timeframe_days: timeframeDays,
-          group_by: groupBy,
+          group_by: effectiveGroupBy,
           sort_by: sortBy,
+          min_outlets: minOutlets,
+          include_other: includeOther,
         }),
         api.getHeatmapHistory({
           timeframe_days: timeframeDays === 1 ? 7 : timeframeDays,
           window_days: windowDays,
           region: historyRegion,
           topics: selectedTopicSlugs.length > 0 ? selectedTopicSlugs : undefined,
+          include_other: includeOther,
         }),
       ]);
       setMatrix(mRes);
@@ -140,7 +125,16 @@ export default function HeatmapTab({
 
   useEffect(() => {
     void loadData();
-  }, [timeframeDays, windowDays, groupBy, sortBy, historyRegion, selectedTopicSlugs]);
+  }, [
+    timeframeDays,
+    windowDays,
+    effectiveGroupBy,
+    sortBy,
+    minOutlets,
+    includeOther,
+    historyRegion,
+    selectedTopicSlugs,
+  ]);
 
   const handleCollect = async () => {
     setError(null);
@@ -229,45 +223,105 @@ export default function HeatmapTab({
             />
           </div>
 
-          {/* Group by Region / Outlet */}
+          {/* View toggle: Treemap vs Matrix Table */}
           <div className="space-y-1">
             <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-              Columns
+              View
             </div>
             <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
-              {(["region", "outlet"] as const).map((g) => (
-                <button
-                  key={g}
-                  onClick={() => setGroupBy(g)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md capitalize transition ${
-                    groupBy === g
-                      ? "bg-slate-700 text-white"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {g}
-                </button>
-              ))}
+              <button
+                onClick={() => setViewMode("treemap")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition ${
+                  viewMode === "treemap"
+                    ? "bg-sky-600 text-white"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>Treemap</span>
+              </button>
+              <button
+                onClick={() => setViewMode("table")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition ${
+                  viewMode === "table"
+                    ? "bg-sky-600 text-white"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Table2 className="h-3.5 w-3.5" />
+                <span>Table</span>
+              </button>
             </div>
           </div>
 
-          {/* Sort by */}
-          <div className="space-y-1">
-            <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-              Sort Topics
+          {/* Grouping / Columns & Sort */}
+          {viewMode === "treemap" ? (
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                Grouping
+              </div>
+              <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
+                {(
+                  [
+                    { id: "region", label: "By Region" },
+                    { id: "global", label: "Global" },
+                  ] as const
+                ).map((g) => (
+                  <button
+                    key={g.id}
+                    onClick={() => setTreemapGroup(g.id)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition ${
+                      treemapGroup === g.id
+                        ? "bg-slate-700 text-white"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <select
-              value={sortBy}
-              onChange={(e) =>
-                setSortBy(e.target.value as "coverage" | "disagreement" | "sentiment")
-              }
-              className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
-            >
-              <option value="coverage">Most Covered</option>
-              <option value="disagreement">Highest Disagreement</option>
-              <option value="sentiment">Strongest Sentiment</option>
-            </select>
-          </div>
+          ) : (
+            <>
+              <div className="space-y-1">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                  Columns
+                </div>
+                <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
+                  {(["region", "outlet"] as const).map((g) => (
+                    <button
+                      key={g}
+                      onClick={() => setGroupBy(g)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md capitalize transition ${
+                        groupBy === g
+                          ? "bg-slate-700 text-white"
+                          : "text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                  Sort Topics
+                </div>
+                <select
+                  value={sortBy}
+                  onChange={(e) =>
+                    setSortBy(e.target.value as "coverage" | "disagreement" | "sentiment")
+                  }
+                  className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="coverage">Most Covered</option>
+                  <option value="disagreement">Highest Disagreement</option>
+                  <option value="sentiment">Strongest Sentiment</option>
+                </select>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Collect button & status */}
@@ -333,15 +387,20 @@ export default function HeatmapTab({
         </div>
       )}
 
-      {/* Sentiment Color Legend */}
+      {/* Sentiment Color & Size Legend */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-slate-400">
         <div className="flex flex-wrap items-center gap-4">
+          {viewMode === "treemap" && (
+            <span className="text-slate-300 font-medium">
+              Tile size = # of media outlets covering the topic
+            </span>
+          )}
           <span className="flex items-center gap-2">
             <span
               className="inline-block h-3 w-24 rounded"
               style={{
                 background:
-                  "linear-gradient(90deg, rgba(225,29,72,0.9) 0%, rgba(51,65,85,0.85) 50%, rgba(16,185,129,0.9) 100%)",
+                  "linear-gradient(90deg, rgba(220,38,38,0.92) 0%, rgba(51,65,85,0.88) 50%, rgba(22,163,74,0.92) 100%)",
               }}
             />
             <span>Red (Negative) → Neutral → Green (Positive)</span>
@@ -350,18 +409,41 @@ export default function HeatmapTab({
             <span className="inline-block rounded bg-amber-500/20 border border-amber-400/50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
               Δ
             </span>
-            <span>Gradient cell = outlet sentiment disagreement (click any cell to inspect sources)</span>
+            <span>Gradient tile = outlet sentiment disagreement (click to inspect sources)</span>
           </span>
         </div>
 
-        {selectedTopicSlugs.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
           <button
-            onClick={() => setSelectedTopicSlugs([])}
-            className="text-sky-400 hover:underline"
+            onClick={() => setMinOutlets((v) => (v === 1 ? 2 : 1))}
+            className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+              minOutlets === 2
+                ? "border-sky-500/70 bg-sky-500/15 text-sky-300"
+                : "border-slate-800 bg-[#131722] text-slate-400 hover:text-slate-200"
+            }`}
           >
-            Clear focused topics ({selectedTopicSlugs.length})
+            2+ Outlets Only
           </button>
-        )}
+
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeOther}
+              onChange={(e) => setIncludeOther(e.target.checked)}
+              className="accent-sky-500 rounded"
+            />
+            <span>Show Other / One-Offs</span>
+          </label>
+
+          {selectedTopicSlugs.length > 0 && (
+            <button
+              onClick={() => setSelectedTopicSlugs([])}
+              className="text-sky-400 hover:underline"
+            >
+              Clear focused topics ({selectedTopicSlugs.length})
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Heatmap Matrix */}
@@ -382,6 +464,13 @@ export default function HeatmapTab({
               topic sentiment & disagreement.
             </p>
           </div>
+        ) : viewMode === "treemap" ? (
+          <NewsTreemap
+            matrix={matrix}
+            grouping={treemapGroup}
+            focusedTopicSlugs={selectedTopicSlugs}
+            onSelectCell={setActiveCell}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
@@ -640,6 +729,21 @@ export default function HeatmapTab({
                     </strong>
                   </span>
                 </div>
+                <button
+                  onClick={() => toggleTopicFocus(activeCell.topic_slug)}
+                  className={`mt-2.5 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                    selectedTopicSlugs.includes(activeCell.topic_slug)
+                      ? "border-sky-500/60 bg-sky-500/15 text-sky-300"
+                      : "border-slate-700 bg-[#0b0f19] text-slate-300 hover:border-slate-600"
+                  }`}
+                >
+                  <Activity className="h-3 w-3" />
+                  <span>
+                    {selectedTopicSlugs.includes(activeCell.topic_slug)
+                      ? "Focused in History Chart"
+                      : "Focus Topic in History Chart"}
+                  </span>
+                </button>
               </div>
               <button
                 onClick={() => setActiveCell(null)}

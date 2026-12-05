@@ -1,0 +1,10 @@
+ ┃   Best Low-Cost Paid Models (Live OpenRouter Pricing)
+ ┃
+ ┃              Model ID				│ Price (per 1M tokens) │ Context │ Best For                                                                                                                                 │ Est. Monthly Token Cost*
+ ┃   ───────────────────────────────────┼───────────────────────┼─────────┼──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┼──────────────────────────────────
+ ┃    anthropic/claude-haiku-5.5        │ $0.10 in / $0.50 out  │ 1M      │ Best overall & Tab 1 Daily Briefing — cleanest calm editorial tone, strict adherence to news.prompt rules, native search ($0.01/call),   │ Tab 1: ~$0.09/moTab 2: ~$0.36/mo
+ ┃                                      │			            │         │ reliable JSON                                                                                                                            │
+ ┃    openai/gpt-5-nano			        │ $0.05 in / $0.40 out  │ 400K    │ Best cheap tool-caller — very reliable openrouter:web_search tool use & strict JSON, native search ($0.01/call)                          │ Tab 1: ~$0.05/moTab 2: ~$0.27/mo
+ ┃    google/gemini-2.5-flash-lite      │ $0.10 in / $0.40 out  │ 1M      │ Fast multilingual all-rounder — strong English + Spanish/Galician, zero :free 429 rate limits                                            │ Tab 1: ~$0.08/moTab 2: ~$0.30/mo
+ ┃    qwen/qwen3.7-flash		        │ $0.03 in / $0.13 out  │ 1M      │ Best ultra-cheap Tab 2 Heatmap scorer — fast, great cross-regional multilingual headline clustering + JSON                               │ Tab 2: ~$0.10/mo
+ ┃    deepseek/deepseek-v4.1-flash-1017 │ $0.02 in / $0.20 out  │ 1M      │ Ultra-cheap Tab 2 alternative — strong clustering & sentiment nuance                                                                     │ Tab 2: ~$0.13/mo

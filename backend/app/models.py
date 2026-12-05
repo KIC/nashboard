@@ -64,6 +64,7 @@ class SnapshotSummary(BaseModel):
 
 class CollectHeatmapRequest(BaseModel):
     model: str | None = None
+    rescore: bool = False
 
 
 class ArticleMention(BaseModel):

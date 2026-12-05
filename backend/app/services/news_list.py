@@ -14,10 +14,18 @@ def format_briefing_date(iso_date: str) -> str:
     return f"{parsed.isoformat()} ({parsed.strftime('%A, %B %-d, %Y')})"
 
 
-def render_news_prompt(briefing_date: str, prompt_path: Path) -> str:
-    """Load news.prompt and replace [DATE] placeholder."""
+def render_news_prompt(
+    briefing_date: str,
+    prompt_path: Path,
+    today_date: str | None = None,
+) -> str:
+    """Load news.prompt and replace [DATE] (start date) and [TODAY] (current date) placeholders."""
     template = prompt_path.read_text(encoding="utf-8")
-    return template.replace("[DATE]", format_briefing_date(briefing_date))
+    current_iso = today_date or date.today().isoformat()
+    return (
+        template.replace("[TODAY]", format_briefing_date(current_iso))
+        .replace("[DATE]", format_briefing_date(briefing_date))
+    )
 
 
 def _row_to_response(row, cached: bool) -> BriefingResponse:
@@ -103,6 +111,8 @@ async def generate_briefing(
         api_key=settings.api_key,
         prompt=rendered,
         model=target_model,
+        max_results=settings.or_web_search_max_results,
+        max_total_results=settings.or_web_search_max_total_results,
     )
     created_at = datetime.now(UTC).isoformat()
     citations_json = json.dumps([c.model_dump() for c in citations])

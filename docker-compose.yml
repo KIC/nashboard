@@ -11,9 +11,6 @@ services:
       - NEWS_PROMPT_PATH=/app/prompts/news.prompt
       - STATIC_DIR=/app/static
     volumes:
-      - nashboard_data:/app/data
+      - ./data:/app/data
       - ./prompts:/app/prompts:ro
     restart: unless-stopped
-
-volumes:
-  nashboard_data:

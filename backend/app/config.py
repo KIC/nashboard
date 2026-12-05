@@ -15,7 +15,9 @@ class Settings(BaseSettings):
 
     or_api_key: str = ""
     openrouter_api_key: str = ""
-    or_model: str = "google/gemma-4-31b-it:free"
+    or_model: str = "nvidia/nemotron-3.5-super-vl:free"
+    or_web_search_max_results: int = 5
+    or_web_search_max_total_results: int = 40
     db_path: str = "../data/nashboard.db"
     news_prompt_path: str = "../prompts/news.prompt"
     static_dir: str = "../frontend/dist"

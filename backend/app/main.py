@@ -1,6 +1,8 @@
 import logging
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI, HTTPException
@@ -12,9 +14,25 @@ from app.config import get_settings
 from app.db import init_db
 from app.models import HealthResponse
 from app.routers import heatmap, indices, news
-from app.services.heatmap import collect_snapshot
+from app.services.heatmap import collect_snapshot, list_snapshots
 
 logger = logging.getLogger("nashboard")
+
+
+def is_snapshot_stale(
+    db_path: Path,
+    refresh_hours: int,
+    now: datetime | None = None,
+) -> bool:
+    """Return True when no heatmap snapshot exists or the latest is older than refresh_hours."""
+    snapshots = list_snapshots(db_path, limit=1)
+    if not snapshots:
+        return True
+    ref_now = now or datetime.now(UTC)
+    collected_dt = datetime.fromisoformat(snapshots[0].collected_at)
+    if collected_dt.tzinfo is None:
+        collected_dt = collected_dt.replace(tzinfo=UTC)
+    return (ref_now - collected_dt) >= timedelta(hours=refresh_hours)
 
 
 @asynccontextmanager
@@ -32,13 +50,28 @@ async def lifespan(_app: FastAPI):
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Scheduled heatmap collection failed: %s", exc)
 
+        stale = is_snapshot_stale(settings.resolved_db_path, settings.heatmap_refresh_hours)
+        job_kwargs: dict[str, Any] = {
+            "coalesce": True,
+            "max_instances": 1,
+            "misfire_grace_time": None,
+        }
+        if stale:
+            job_kwargs["next_run_time"] = datetime.now(UTC) + timedelta(seconds=15)
+
         scheduler.add_job(
             _scheduled_collect,
             "interval",
             hours=settings.heatmap_refresh_hours,
             id="heatmap_periodic_collect",
+            **job_kwargs,
         )
         scheduler.start()
+        logger.info(
+            "Heatmap scheduler enabled every %dh (startup catch-up=%s)",
+            settings.heatmap_refresh_hours,
+            stale,
+        )
 
     try:
         yield

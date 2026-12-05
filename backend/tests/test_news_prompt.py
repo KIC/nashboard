@@ -8,20 +8,25 @@ from app.db import init_db
 from app.services.news_list import generate_briefing, render_news_prompt
 from app.services.openrouter import (
     OpenRouterError,
+    _parse_assignments_json,
     build_web_search_payload,
     cluster_and_score_headlines,
+    discover_story_topics,
     extract_citations,
 )
 
 
 def test_render_news_prompt_substitutes_date(tmp_path: Path):
     prompt_file = tmp_path / "news.prompt"
-    prompt_file.write_text("Today is [DATE], based in Vigo.", encoding="utf-8")
+    prompt_file.write_text("Today is [TODAY]. Cover news since [DATE].", encoding="utf-8")
 
-    rendered = render_news_prompt("2026-12-04", prompt_file)
+    rendered = render_news_prompt("2026-12-03", prompt_file, today_date="2026-12-05")
     assert "[DATE]" not in rendered
-    assert "2026-12-04" in rendered
-    assert "Friday, December 4, 2026" in rendered
+    assert "[TODAY]" not in rendered
+    assert "2026-12-03" in rendered
+    assert "Thursday, December 3, 2026" in rendered
+    assert "2026-12-05" in rendered
+    assert "Saturday, December 5, 2026" in rendered
 
 
 def test_build_web_search_payload_includes_server_tool():
@@ -30,6 +35,13 @@ def test_build_web_search_payload_includes_server_tool():
     assert payload["messages"][0]["content"] == "Check the news"
     assert payload["tools"][0]["type"] == "openrouter:web_search"
     assert payload["tools"][0]["parameters"]["max_results"] == 5
+    assert payload["tools"][0]["parameters"]["max_total_results"] == 40
+
+    custom = build_web_search_payload(
+        "Check", "nvidia/nemotron-3.5-super-vl:free", max_results=6, max_total_results=45
+    )
+    assert custom["tools"][0]["parameters"]["max_results"] == 6
+    assert custom["tools"][0]["parameters"]["max_total_results"] == 45
 
 
 def test_extract_citations_handles_annotations_and_markdown():
@@ -145,3 +157,117 @@ async def test_cluster_headlines_retries_without_response_format():
     assert len(result) == 1
     assert result[0]["topic_slug"] == "fed-rates"
     assert result[0]["sentiment"] == 0.15
+
+
+def test_parse_assignments_json_salvages_truncated_output():
+    truncated = (
+        '{"assignments": ['
+        '{"id": 10, "topic_slug": "encryption-pqc", "topic_label": "Post-Quantum Encryption", "sentiment": -0.4, "framing_note": "Urgent warning"}, '
+        '{"id": 11, "topic_slug": "global-markets", "topic_label": "Global Markets", "sentiment": 0.2, "framing_note": "Steady"}, '
+        '{"id": 12, "topic_slug": "broken-tail"'
+    )
+    items = _parse_assignments_json(truncated)
+    assert len(items) == 2
+    assert items[0]["id"] == 10
+    assert items[1]["topic_slug"] == "global-markets"
+
+
+@pytest.mark.asyncio
+async def test_cluster_headlines_falls_back_on_429_for_free_model():
+    headlines = [
+        {"id": 5, "region": "Europe", "outlet_name": "El País", "title": "Vulnerable encrypted systems"}
+    ]
+    models_tried: list[str] = []
+
+    async def fake_call(*, api_key: str, payload: dict, timeout_seconds: float = 120.0):
+        models_tried.append(payload["model"])
+        if payload["model"] == "google/gemma-4-31b-it:free":
+            raise OpenRouterError("OpenRouter HTTP 429: rate-limited upstream")
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": '{"assignments": [{"id": 5, "topic_slug": "encryption-pqc", "topic_label": "Encryption & AI", "sentiment": -0.5, "framing_note": "Cautionary"}]}'
+                    }
+                }
+            ]
+        }
+
+    with patch("app.services.openrouter.call_openrouter", side_effect=fake_call):
+        result = await cluster_and_score_headlines(
+            api_key="test-key",
+            headlines=headlines,
+            model="google/gemma-4-31b-it:free",
+        )
+
+    assert models_tried[0] == "google/gemma-4-31b-it:free"
+    assert len(models_tried) == 2
+    assert models_tried[1] == "nvidia/nemotron-3.5-super-vl:free"
+    assert len(result) == 1
+    assert result[0]["topic_slug"] == "encryption-pqc"
+
+
+@pytest.mark.asyncio
+async def test_discover_story_topics_parses_and_filters_other():
+    headlines = [
+        {"id": 1, "region": "Europe", "outlet_name": "BBC News", "title": "Tunnel fire kills 26 in China"},
+        {"id": 2, "region": "Europe", "outlet_name": "Sky News", "title": "Highway tunnel fire in China"},
+    ]
+    mock_resp = {
+        "choices": [
+            {
+                "message": {
+                    "content": (
+                        '{"topics": ['
+                        '{"topic_slug": "china-tunnel-fire", "topic_label": "China Tunnel Fire", "description": "Deadly highway tunnel fire"},'
+                        '{"topic_slug": "other", "topic_label": "Other", "description": "Misc"},'
+                        '{"topic_slug": "world-news", "topic_label": "World News", "description": "General"}'
+                        "]}"
+                    )
+                }
+            }
+        ]
+    }
+    with patch("app.services.openrouter.call_openrouter", new=AsyncMock(return_value=mock_resp)):
+        topics = await discover_story_topics(
+            api_key="test-key", headlines=headlines, model="nvidia/nemotron-3.5-super-vl:free"
+        )
+    assert len(topics) == 1
+    assert topics[0]["topic_slug"] == "china-tunnel-fire"
+
+
+@pytest.mark.asyncio
+async def test_cluster_headlines_strict_canonical_coerces_unrelated_to_other():
+    headlines = [
+        {"id": 1, "region": "Europe", "outlet_name": "BBC News", "title": "China tunnel fire kills 26"},
+        {"id": 2, "region": "Rest", "outlet_name": "ABC News AU", "title": "Teen found safe on jet ski"},
+    ]
+    canonical = [
+        {"topic_slug": "china-tunnel-fire", "topic_label": "China Tunnel Fire", "description": "Tunnel fire"}
+    ]
+    mock_resp = {
+        "choices": [
+            {
+                "message": {
+                    "content": (
+                        '{"assignments": ['
+                        '{"id": 1, "topic_slug": "china-tunnel-fire", "topic_label": "Wrong Label", "sentiment": -0.8, "framing_note": "Deadly fire"},'
+                        '{"id": 2, "topic_slug": "asia-crime", "topic_label": "Asia Crime", "sentiment": 0.4, "framing_note": "Rescue"}'
+                        "]}"
+                    )
+                }
+            }
+        ]
+    }
+    with patch("app.services.openrouter.call_openrouter", new=AsyncMock(return_value=mock_resp)):
+        result = await cluster_and_score_headlines(
+            api_key="test-key",
+            headlines=headlines,
+            model="nvidia/nemotron-3.5-super-vl:free",
+            canonical_topics=canonical,
+        )
+    assert result[0]["topic_slug"] == "china-tunnel-fire"
+    assert result[0]["topic_label"] == "China Tunnel Fire"
+    # Invented slug outside canonical taxonomy is coerced to 'other'
+    assert result[1]["topic_slug"] == "other"
+    assert result[1]["topic_label"] == "Other / One-Off"

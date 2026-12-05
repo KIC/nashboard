@@ -49,21 +49,32 @@ export const api = {
   // Tab 2: Heatmap
   listOutlets: () => requestJson<OutletInfo[]>("/api/heatmap/outlets"),
   listSnapshots: () => requestJson<SnapshotSummary[]>("/api/heatmap/snapshots"),
-  collectHeatmap: (model?: string) =>
+  collectHeatmap: (model?: string, rescore = false) =>
     requestJson<SnapshotSummary>("/api/heatmap/collect", {
       method: "POST",
-      body: JSON.stringify(model ? { model } : {}),
+      body: JSON.stringify({
+        ...(model ? { model } : {}),
+        ...(rescore ? { rescore: true } : {}),
+      }),
     }),
   getHeatmapMatrix: (params: {
     timeframe_days: number;
     group_by: "region" | "outlet";
     sort_by: "coverage" | "disagreement" | "sentiment";
+    min_outlets?: number;
+    include_other?: boolean;
   }) => {
     const qs = new URLSearchParams({
       timeframe_days: String(params.timeframe_days),
       group_by: params.group_by,
       sort_by: params.sort_by,
     });
+    if (params.min_outlets !== undefined) {
+      qs.set("min_outlets", String(params.min_outlets));
+    }
+    if (params.include_other !== undefined) {
+      qs.set("include_other", String(params.include_other));
+    }
     return requestJson<HeatmapMatrixResponse>(`/api/heatmap/matrix?${qs.toString()}`);
   },
   getHeatmapHistory: (params: {
@@ -71,6 +82,7 @@ export const api = {
     window_days: number;
     region: string;
     topics?: string[];
+    include_other?: boolean;
   }) => {
     const qs = new URLSearchParams({
       timeframe_days: String(params.timeframe_days),
@@ -79,6 +91,9 @@ export const api = {
     });
     if (params.topics && params.topics.length > 0) {
       qs.set("topics", params.topics.join(","));
+    }
+    if (params.include_other !== undefined) {
+      qs.set("include_other", String(params.include_other));
     }
     return requestJson<HeatmapHistoryResponse>(`/api/heatmap/history?${qs.toString()}`);
   },

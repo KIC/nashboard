@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import math
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
@@ -24,8 +25,14 @@ from app.models import (
     OutletInfo,
     SnapshotSummary,
 )
-from app.services.openrouter import cluster_and_score_headlines
+from app.services.openrouter import (
+    OpenRouterError,
+    cluster_and_score_headlines,
+    discover_story_topics,
+)
 from app.services.outlets import REGIONS, WORLD_OUTLETS
+
+logger = logging.getLogger("nashboard.heatmap")
 
 
 def _parse_entry_datetime(entry: Any, fallback_dt: datetime) -> datetime:
@@ -109,6 +116,7 @@ async def fetch_rss_headlines(
 async def collect_snapshot(
     settings: Settings,
     model: str | None = None,
+    rescore: bool = False,
 ) -> SnapshotSummary:
     target_model = (model or settings.or_model).strip()
     raw_headlines, failed_outlets = await fetch_rss_headlines()
@@ -151,7 +159,10 @@ async def collect_snapshot(
                 ),
             )
 
-        # Score headlines from this batch that do not yet have topic_mentions
+        if rescore:
+            conn.execute("DELETE FROM topic_mentions")
+
+        # Score newest headlines that do not yet have topic_mentions
         pending_rows = conn.execute(
             """
             SELECT h.id, h.region, h.outlet_id, h.outlet_name, h.title, h.published_day
@@ -159,48 +170,84 @@ async def collect_snapshot(
             LEFT JOIN topic_mentions tm ON tm.headline_id = h.id
             WHERE tm.id IS NULL
             ORDER BY h.published_at DESC
-            LIMIT 160
+            LIMIT 90
+            """
+        ).fetchall()
+
+        topic_rows = conn.execute(
+            """
+            SELECT topic_slug, topic_label, COUNT(*) as cnt
+            FROM topic_mentions
+            WHERE topic_slug != 'other'
+            GROUP BY topic_slug
+            ORDER BY cnt DESC
+            LIMIT 20
             """
         ).fetchall()
 
     pending = [dict(r) for r in pending_rows]
+    known_topics: list[tuple[str, str]] = [
+        (r["topic_slug"], r["topic_label"]) for r in topic_rows
+    ]
     if pending:
-        # Process in chunks of up to 80 headlines for reliable structured JSON output
-        assignments: list[dict[str, Any]] = []
-        for idx in range(0, len(pending), 80):
-            chunk = pending[idx : idx + 80]
-            scored = await cluster_and_score_headlines(
-                api_key=settings.api_key,
-                headlines=chunk,
-                model=target_model,
-            )
-            assignments.extend(scored)
+        # Pass 1: Discover specific multi-outlet story taxonomy across the full batch
+        canonical_topics = await discover_story_topics(
+            api_key=settings.api_key,
+            headlines=pending,
+            model=target_model,
+            existing_topics=known_topics,
+        )
 
         by_id = {h["id"]: h for h in pending}
-        with get_conn(db_path) as conn:
-            for item in assignments:
-                h = by_id.get(item["id"])
-                if not h:
-                    continue
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO topic_mentions
-                        (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        snapshot_id,
-                        h["id"],
-                        item["topic_slug"],
-                        item["topic_label"],
-                        h["region"],
-                        h["outlet_id"],
-                        h["outlet_name"],
-                        item["sentiment"],
-                        item["framing_note"],
-                        h["published_day"],
-                    ),
+        saved_count = 0
+        last_err: OpenRouterError | None = None
+
+        # Pass 2: Score and assign each 30-headline chunk strictly against canonical_topics (or 'other')
+        for idx in range(0, len(pending), 30):
+            chunk = pending[idx : idx + 30]
+            try:
+                scored = await cluster_and_score_headlines(
+                    api_key=settings.api_key,
+                    headlines=chunk,
+                    model=target_model,
+                    canonical_topics=canonical_topics,
                 )
+            except OpenRouterError as exc:
+                last_err = exc
+                logger.warning("Heatmap chunk %d scoring failed: %s", idx // 30, exc)
+                continue
+
+            if not scored:
+                continue
+
+            with get_conn(db_path) as conn:
+                for item in scored:
+                    h = by_id.get(item["id"])
+                    if not h:
+                        continue
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO topic_mentions
+                            (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            snapshot_id,
+                            h["id"],
+                            item["topic_slug"],
+                            item["topic_label"],
+                            h["region"],
+                            h["outlet_id"],
+                            h["outlet_name"],
+                            item["sentiment"],
+                            item["framing_note"],
+                            h["published_day"],
+                        ),
+                    )
+                    saved_count += 1
+
+        if saved_count == 0 and last_err is not None:
+            raise last_err
 
     return SnapshotSummary(
         id=snapshot_id,
@@ -252,35 +299,30 @@ def compute_heatmap_matrix(
     group_by: Literal["region", "outlet"] = "region",
     sort_by: Literal["coverage", "disagreement", "sentiment"] = "coverage",
     min_mentions: int = 1,
+    min_outlets: int = 1,
+    include_other: bool = False,
     reference_day: date | None = None,
 ) -> HeatmapMatrixResponse:
     cutoff = _cutoff_day(timeframe_days, reference_day=reference_day)
 
+    query = """
+        SELECT tm.headline_id, tm.topic_slug, tm.topic_label, tm.region,
+               tm.outlet_id, tm.outlet_name, tm.sentiment, tm.framing_note,
+               tm.published_day, h.title, h.url, h.published_at
+        FROM topic_mentions tm
+        JOIN headlines h ON h.id = tm.headline_id
+        WHERE 1=1
+    """
+    params: list[Any] = []
+    if cutoff:
+        query += " AND tm.published_day >= ?"
+        params.append(cutoff)
+    if not include_other:
+        query += " AND tm.topic_slug != 'other'"
+    query += " ORDER BY h.published_at DESC"
+
     with get_conn(db_path) as conn:
-        if cutoff:
-            rows = conn.execute(
-                """
-                SELECT tm.headline_id, tm.topic_slug, tm.topic_label, tm.region,
-                       tm.outlet_id, tm.outlet_name, tm.sentiment, tm.framing_note,
-                       tm.published_day, h.title, h.url, h.published_at
-                FROM topic_mentions tm
-                JOIN headlines h ON h.id = tm.headline_id
-                WHERE tm.published_day >= ?
-                ORDER BY h.published_at DESC
-                """,
-                (cutoff,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT tm.headline_id, tm.topic_slug, tm.topic_label, tm.region,
-                       tm.outlet_id, tm.outlet_name, tm.sentiment, tm.framing_note,
-                       tm.published_day, h.title, h.url, h.published_at
-                FROM topic_mentions tm
-                JOIN headlines h ON h.id = tm.headline_id
-                ORDER BY h.published_at DESC
-                """
-            ).fetchall()
+        rows = conn.execute(query, params).fetchall()
 
     snapshots = list_snapshots(db_path, limit=1)
     latest_snapshot = snapshots[0] if snapshots else None
@@ -308,6 +350,8 @@ def compute_heatmap_matrix(
     topic_rows: list[HeatmapTopicRow] = []
     for slug, t_rows in by_topic.items():
         if len(t_rows) < min_mentions:
+            continue
+        if len({r["outlet_id"] for r in t_rows}) < min_outlets:
             continue
 
         all_sentiments = [float(r["sentiment"]) for r in t_rows]
@@ -440,6 +484,7 @@ def compute_heatmap_history(
     window_days: int = 3,
     region: str = "ALL",
     topic_slugs: list[str] | None = None,
+    include_other: bool = False,
     reference_day: date | None = None,
 ) -> HeatmapHistoryResponse:
     cutoff = _cutoff_day(timeframe_days, reference_day=reference_day)
@@ -453,6 +498,8 @@ def compute_heatmap_history(
     if cutoff:
         query += " AND published_day >= ?"
         params.append(cutoff)
+    if not include_other:
+        query += " AND topic_slug != 'other'"
     if region and region != "ALL":
         query += " AND region = ?"
         params.append(region)
