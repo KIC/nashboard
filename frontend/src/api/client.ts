@@ -10,6 +10,7 @@ import type {
   NewsConfigResponse,
   OutletInfo,
   SnapshotSummary,
+  VolatilityOverviewResponse,
 } from "../types";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -114,6 +115,17 @@ export const api = {
     });
     return requestJson<IndexHistoryResponse>(
       `/api/indices/${encodeURIComponent(params.symbol)}/history?${qs.toString()}`
+    );
+  },
+
+  // Tab 4: Volatility
+  getVolatilityOverview: (params: { period: string; window: number }) => {
+    const qs = new URLSearchParams({
+      period: params.period,
+      window: String(params.window),
+    });
+    return requestJson<VolatilityOverviewResponse>(
+      `/api/volatility/overview?${qs.toString()}`
     );
   },
 };

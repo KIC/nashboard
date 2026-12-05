@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { CandlestickChart, Flame, Newspaper } from "lucide-react";
+import { Activity, CandlestickChart, Flame, Newspaper } from "lucide-react";
 import { api } from "./api/client";
 import HeatmapTab from "./components/HeatmapTab";
 import IndicesTab from "./components/IndicesTab";
 import NewsListTab from "./components/NewsListTab";
+import VolatilityTab from "./components/VolatilityTab";
 import type { HealthResponse } from "./types";
 
-type TabId = "news" | "heatmap" | "indices";
+type TabId = "news" | "heatmap" | "indices" | "volatility";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>("news");
@@ -29,6 +30,7 @@ export default function App() {
     { id: "news", label: "News as List", icon: Newspaper },
     { id: "heatmap", label: "Heatmap", icon: Flame },
     { id: "indices", label: "Indices", icon: CandlestickChart },
+    { id: "volatility", label: "Volatility", icon: Activity },
   ];
 
   return (
@@ -99,6 +101,7 @@ export default function App() {
         {activeTab === "news" && <NewsListTab />}
         {activeTab === "heatmap" && <HeatmapTab />}
         {activeTab === "indices" && <IndicesTab />}
+        {activeTab === "volatility" && <VolatilityTab />}
       </div>
     </div>
   );

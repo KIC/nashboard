@@ -237,3 +237,72 @@ class IndexHistoryResponse(BaseModel):
     bars: list[CandleBar]
     ichimoku: IchimokuPayload
     up_bars: UpBarStats
+
+
+# --- Volatility ---
+
+class VolatilityDailyPoint(BaseModel):
+    time: str
+    spy_close: float
+    spy_return_pct: float | None = None
+    vix_close: float
+    vix_change: float | None = None
+    rolling_corr: float | None = None
+
+
+class TermStructurePoint(BaseModel):
+    time: str
+    vix_close: float | None = None
+    vix3m_close: float | None = None
+    vx1_settle: float | None = None
+    vx2_settle: float | None = None
+    vx1_label: str | None = None
+    vx2_label: str | None = None
+    contango_pts: float | None = None
+    contango_pct: float | None = None
+    vix3m_spread_pts: float | None = None
+    vix3m_spread_pct: float | None = None
+
+
+class FuturesCurvePoint(BaseModel):
+    label: str
+    expiry_date: str | None = None
+    price: float
+    is_spot: bool = False
+
+
+class VolatilitySummary(BaseModel):
+    spy_close: float | None = None
+    spy_return_pct: float | None = None
+    vix_close: float | None = None
+    vix_change: float | None = None
+    current_correlation: float | None = None
+    avg_correlation: float | None = None
+    min_correlation: float | None = None
+    max_correlation: float | None = None
+    vx1_settle: float | None = None
+    vx2_settle: float | None = None
+    vx1_label: str | None = None
+    vx2_label: str | None = None
+    vx1_expiry: str | None = None
+    vx2_expiry: str | None = None
+    contango_pts: float | None = None
+    contango_pct: float | None = None
+    regime: Literal["contango", "backwardation", "flat", "unknown"] = "unknown"
+    contango_days_pct: float | None = None
+    backwardation_days_pct: float | None = None
+    vix3m_close: float | None = None
+    vix3m_spread_pts: float | None = None
+    vix3m_spread_pct: float | None = None
+    futures_source: Literal["cboe_vx", "vix3m_fallback"] = "cboe_vx"
+
+
+class VolatilityOverviewResponse(BaseModel):
+    period: str
+    window: int
+    display_start_date: str | None = None
+    latest_date: str | None = None
+    summary: VolatilitySummary
+    daily_series: list[VolatilityDailyPoint]
+    term_structure_history: list[TermStructurePoint]
+    current_curve: list[FuturesCurvePoint]

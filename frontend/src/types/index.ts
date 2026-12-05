@@ -224,3 +224,72 @@ export interface IndexHistoryResponse {
   ichimoku: IchimokuPayload;
   up_bars: UpBarStats;
 }
+
+// --- Volatility ---
+
+export interface VolatilityDailyPoint {
+  time: string;
+  spy_close: number;
+  spy_return_pct: number | null;
+  vix_close: number;
+  vix_change: number | null;
+  rolling_corr: number | null;
+}
+
+export interface TermStructurePoint {
+  time: string;
+  vix_close: number | null;
+  vix3m_close: number | null;
+  vx1_settle: number | null;
+  vx2_settle: number | null;
+  vx1_label: string | null;
+  vx2_label: string | null;
+  contango_pts: number | null;
+  contango_pct: number | null;
+  vix3m_spread_pts: number | null;
+  vix3m_spread_pct: number | null;
+}
+
+export interface FuturesCurvePoint {
+  label: string;
+  expiry_date: string | null;
+  price: number;
+  is_spot: boolean;
+}
+
+export interface VolatilitySummary {
+  spy_close: number | null;
+  spy_return_pct: number | null;
+  vix_close: number | null;
+  vix_change: number | null;
+  current_correlation: number | null;
+  avg_correlation: number | null;
+  min_correlation: number | null;
+  max_correlation: number | null;
+  vx1_settle: number | null;
+  vx2_settle: number | null;
+  vx1_label: string | null;
+  vx2_label: string | null;
+  vx1_expiry: string | null;
+  vx2_expiry: string | null;
+  contango_pts: number | null;
+  contango_pct: number | null;
+  regime: "contango" | "backwardation" | "flat" | "unknown";
+  contango_days_pct: number | null;
+  backwardation_days_pct: number | null;
+  vix3m_close: number | null;
+  vix3m_spread_pts: number | null;
+  vix3m_spread_pct: number | null;
+  futures_source: "cboe_vx" | "vix3m_fallback";
+}
+
+export interface VolatilityOverviewResponse {
+  period: string;
+  window: number;
+  display_start_date: string | null;
+  latest_date: string | null;
+  summary: VolatilitySummary;
+  daily_series: VolatilityDailyPoint[];
+  term_structure_history: TermStructurePoint[];
+  current_curve: FuturesCurvePoint[];
+}

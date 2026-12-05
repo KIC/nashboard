@@ -1,20 +1,12 @@
 import asyncio
-import json
 import logging
-import math
-import time
 from datetime import timedelta
-from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
-
-logger = logging.getLogger("nashboard.indices")
 
 from app.config import Settings
-from app.db import get_conn
 from app.models import (
     CandleBar,
     CloudPoint,
@@ -25,6 +17,9 @@ from app.models import (
     TimeValuePoint,
     UpBarStats,
 )
+from app.services.market_store import get_incremental_bars, sync_recent_quote_bars
+
+logger = logging.getLogger("nashboard.indices")
 
 WORLD_INDICES: list[dict[str, str]] = [
     # Americas
@@ -55,52 +50,6 @@ INDEX_MAP = {item["symbol"]: item for item in WORLD_INDICES}
 VALID_PERIODS = {"3mo", "6mo", "1y", "2y", "5y", "max"}
 PERIOD_ALIASES = {"3m": "3mo", "6m": "6mo"}
 VALID_INTERVALS = {"1d", "1wk"}
-
-
-def _safe_float(val: Any) -> float | None:
-    try:
-        f = float(val)
-        if math.isnan(f) or math.isinf(f):
-            return None
-        return f
-    except (TypeError, ValueError):
-        return None
-
-
-def _normalize_df(df: pd.DataFrame) -> pd.DataFrame:
-    if df is None or df.empty:
-        return pd.DataFrame()
-    if isinstance(df.columns, pd.MultiIndex):
-        df = df.copy()
-        df.columns = df.columns.get_level_values(0)
-    return df
-
-
-def _df_to_raw_bars(df: pd.DataFrame) -> list[dict[str, Any]]:
-    df = _normalize_df(df)
-    if df.empty:
-        return []
-
-    bars_by_day: dict[str, dict[str, Any]] = {}
-    for idx, row in df.iterrows():
-        o = _safe_float(row.get("Open"))
-        h = _safe_float(row.get("High"))
-        l = _safe_float(row.get("Low"))
-        c = _safe_float(row.get("Close"))
-        v = _safe_float(row.get("Volume")) or 0.0
-        if o is None or h is None or l is None or c is None:
-            continue
-        day_str = pd.Timestamp(idx).strftime("%Y-%m-%d")
-        bars_by_day[day_str] = {
-            "time": day_str,
-            "open": round(o, 4),
-            "high": round(h, 4),
-            "low": round(l, 4),
-            "close": round(c, 4),
-            "volume": round(max(0.0, v), 2),
-        }
-
-    return [bars_by_day[k] for k in sorted(bars_by_day.keys())]
 
 
 def compute_up_bars(
@@ -275,38 +224,13 @@ def compute_ichimoku(
     )
 
 
-def _get_cached_json(db_path: Path, cache_key: str, ttl_seconds: int) -> Any | None:
-    now = time.time()
-    with get_conn(db_path) as conn:
-        row = conn.execute(
-            "SELECT fetched_at, payload_json FROM index_cache WHERE cache_key = ?",
-            (cache_key,),
-        ).fetchone()
-    if not row:
-        return None
-    if now - float(row["fetched_at"]) > ttl_seconds:
-        return None
-    return json.loads(row["payload_json"])
-
-
-def _set_cached_json(db_path: Path, cache_key: str, payload: Any) -> None:
-    with get_conn(db_path) as conn:
-        conn.execute(
-            """
-            INSERT INTO index_cache (cache_key, fetched_at, payload_json)
-            VALUES (?, ?, ?)
-            ON CONFLICT(cache_key) DO UPDATE SET
-                fetched_at = excluded.fetched_at,
-                payload_json = excluded.payload_json
-            """,
-            (cache_key, time.time(), json.dumps(payload)),
-        )
-
-
-def _fetch_single_quote_sync(meta: dict[str, str]) -> IndexQuote:
+async def _fetch_single_quote(settings: Settings, meta: dict[str, str]) -> IndexQuote:
     try:
-        df = yf.Ticker(meta["symbol"]).history(period="10d", interval="1d", auto_adjust=False)
-        bars = _df_to_raw_bars(df)
+        bars = await sync_recent_quote_bars(
+            settings.resolved_db_path,
+            meta["symbol"],
+            ttl_seconds=settings.index_cache_ttl_seconds,
+        )
         if len(bars) >= 2:
             last_c = bars[-1]["close"]
             prev_c = bars[-2]["close"]
@@ -345,18 +269,13 @@ def _fetch_single_quote_sync(meta: dict[str, str]) -> IndexQuote:
 
 
 async def list_world_indices(settings: Settings) -> list[IndexQuote]:
-    cache_key = "world_indices_list_v1"
-    cached = _get_cached_json(settings.resolved_db_path, cache_key, settings.index_cache_ttl_seconds)
-    if cached is not None:
-        return [IndexQuote(**item) for item in cached]
+    sem = asyncio.Semaphore(6)
 
-    def _fetch_all() -> list[dict[str, Any]]:
-        quotes = [_fetch_single_quote_sync(meta) for meta in WORLD_INDICES]
-        return [q.model_dump() for q in quotes]
+    async def _bounded(meta: dict[str, str]) -> IndexQuote:
+        async with sem:
+            return await _fetch_single_quote(settings, meta)
 
-    data = await asyncio.to_thread(_fetch_all)
-    _set_cached_json(settings.resolved_db_path, cache_key, data)
-    return [IndexQuote(**item) for item in data]
+    return list(await asyncio.gather(*[_bounded(meta) for meta in WORLD_INDICES]))
 
 
 async def get_index_history(
@@ -381,16 +300,13 @@ async def get_index_history(
         {"symbol": symbol, "name": symbol, "region": "Americas", "country": "", "currency": ""},
     )
 
-    cache_key = f"history:{symbol}:{norm_period}:{norm_interval}"
-    raw_bars = _get_cached_json(settings.resolved_db_path, cache_key, settings.index_cache_ttl_seconds)
-    if raw_bars is None:
-        def _download() -> list[dict[str, Any]]:
-            df = yf.Ticker(symbol).history(period=norm_period, interval=norm_interval, auto_adjust=False)
-            return _df_to_raw_bars(df)
-
-        raw_bars = await asyncio.to_thread(_download)
-        if raw_bars:
-            _set_cached_json(settings.resolved_db_path, cache_key, raw_bars)
+    raw_bars = await get_incremental_bars(
+        settings.resolved_db_path,
+        symbol=symbol,
+        period=norm_period,
+        interval=norm_interval,
+        ttl_seconds=settings.index_cache_ttl_seconds,
+    )
 
     candle_bars, up_bars = compute_up_bars(
         raw_bars=raw_bars or [],

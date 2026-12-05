@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import get_settings, load_heatmap_config, load_news_config
 from app.db import init_db
 from app.models import HealthResponse
-from app.routers import heatmap, indices, news
+from app.routers import heatmap, indices, news, volatility
 from app.services.heatmap import collect_snapshot, list_snapshots
 from app.services.news_list import generate_briefing, latest_briefing_created_at
 
@@ -155,6 +155,7 @@ def api_health():
 app.include_router(news.router)
 app.include_router(heatmap.router)
 app.include_router(indices.router)
+app.include_router(volatility.router)
 
 
 def _mount_static_spa(application: FastAPI) -> None:
