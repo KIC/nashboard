@@ -1,7 +1,20 @@
+import json
+import logging
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger("nashboard.config")
+
+
+class HeatmapConfig(BaseModel):
+    """Heatmap configuration loaded fresh from the bind-mounted config JSON."""
+
+    model: str = "nvidia/nemotron-3.5-super-vl:free"
+    refresh_hours: int = 6
+    max_article_age_hours: int = 36
 
 
 class Settings(BaseSettings):
@@ -20,8 +33,10 @@ class Settings(BaseSettings):
     or_web_search_max_total_results: int = 40
     db_path: str = "../data/nashboard.db"
     news_prompt_path: str = "../prompts/news.prompt"
+    heatmap_config_path: str = "../config/heatmap.json"
     static_dir: str = "../frontend/dist"
     heatmap_refresh_hours: int = 6
+    heatmap_max_article_age_hours: int = 36
     index_cache_ttl_seconds: int = 900
 
     @property
@@ -44,8 +59,40 @@ class Settings(BaseSettings):
         return root / "news.prompt"
 
     @property
+    def resolved_heatmap_config_path(self) -> Path:
+        p = Path(self.heatmap_config_path)
+        if p.exists():
+            return p.resolve()
+        root = Path(__file__).resolve().parents[2]
+        return root / "config" / "heatmap.json"
+
+    @property
     def resolved_static_dir(self) -> Path:
         return Path(self.static_dir).expanduser().resolve()
+
+
+def load_heatmap_config(settings: Settings) -> HeatmapConfig:
+    """Read heatmap config from disk on demand so host edits apply immediately."""
+    cfg_path = settings.resolved_heatmap_config_path
+    fallback = HeatmapConfig(
+        model=settings.or_model,
+        refresh_hours=settings.heatmap_refresh_hours,
+        max_article_age_hours=settings.heatmap_max_article_age_hours,
+    )
+    if not cfg_path.is_file():
+        return fallback
+    try:
+        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        return HeatmapConfig(
+            model=str(raw.get("model") or fallback.model).strip(),
+            refresh_hours=int(raw.get("refresh_hours", fallback.refresh_hours)),
+            max_article_age_hours=int(
+                raw.get("max_article_age_hours", fallback.max_article_age_hours)
+            ),
+        )
+    except (OSError, ValueError, TypeError) as exc:
+        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
+        return fallback
 
 
 @lru_cache

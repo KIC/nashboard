@@ -63,8 +63,14 @@ class SnapshotSummary(BaseModel):
 
 
 class CollectHeatmapRequest(BaseModel):
-    model: str | None = None
     rescore: bool = False
+
+
+class HeatmapConfigResponse(BaseModel):
+    model: str
+    refresh_hours: int
+    max_article_age_hours: int
+    config_path: str
 
 
 class ArticleMention(BaseModel):

@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.config import get_settings
+from app.config import get_settings, load_heatmap_config
 from app.db import init_db
 from app.models import HealthResponse
 from app.routers import heatmap, indices, news
@@ -40,8 +40,9 @@ async def lifespan(_app: FastAPI):
     settings = get_settings()
     init_db(settings.resolved_db_path)
 
+    hm_cfg = load_heatmap_config(settings)
     scheduler: AsyncIOScheduler | None = None
-    if settings.heatmap_refresh_hours > 0 and settings.api_key:
+    if hm_cfg.refresh_hours > 0 and settings.api_key:
         scheduler = AsyncIOScheduler()
 
         async def _scheduled_collect():
@@ -50,7 +51,7 @@ async def lifespan(_app: FastAPI):
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Scheduled heatmap collection failed: %s", exc)
 
-        stale = is_snapshot_stale(settings.resolved_db_path, settings.heatmap_refresh_hours)
+        stale = is_snapshot_stale(settings.resolved_db_path, hm_cfg.refresh_hours)
         job_kwargs: dict[str, Any] = {
             "coalesce": True,
             "max_instances": 1,
@@ -62,14 +63,15 @@ async def lifespan(_app: FastAPI):
         scheduler.add_job(
             _scheduled_collect,
             "interval",
-            hours=settings.heatmap_refresh_hours,
+            hours=hm_cfg.refresh_hours,
             id="heatmap_periodic_collect",
             **job_kwargs,
         )
         scheduler.start()
         logger.info(
-            "Heatmap scheduler enabled every %dh (startup catch-up=%s)",
-            settings.heatmap_refresh_hours,
+            "Heatmap scheduler enabled every %dh (model=%s, startup catch-up=%s)",
+            hm_cfg.refresh_hours,
+            hm_cfg.model,
             stale,
         )
 

@@ -105,7 +105,6 @@ export default function App() {
         )}
         {activeTab === "heatmap" && (
           <HeatmapTab
-            defaultModel={health?.default_model ?? DEFAULT_MODEL}
             openrouterConfigured={health?.openrouter_configured ?? false}
           />
         )}

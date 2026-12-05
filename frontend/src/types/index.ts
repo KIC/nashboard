@@ -51,6 +51,13 @@ export interface SnapshotSummary {
   model: string;
 }
 
+export interface HeatmapConfigResponse {
+  model: string;
+  refresh_hours: number;
+  max_article_age_hours: number;
+  config_path: string;
+}
+
 export interface ArticleMention {
   headline_id: number;
   outlet_id: string;

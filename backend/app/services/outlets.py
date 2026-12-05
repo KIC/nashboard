@@ -6,12 +6,12 @@ REGIONS: tuple[str, ...] = ("USA", "Europe", "Asia", "Rest")
 WORLD_OUTLETS: list[OutletInfo] = [
     # USA
     OutletInfo(
-        id="cnn",
-        name="CNN",
+        id="nyt",
+        name="NYT World",
         region="USA",
         country="USA",
-        rss_url="http://rss.cnn.com/rss/edition_world.rss",
-        homepage_url="https://edition.cnn.com/world",
+        rss_url="https://rss.nytimes.com/services/xml/rss/nyt/World.xml",
+        homepage_url="https://www.nytimes.com/section/world",
     ),
     OutletInfo(
         id="fox",
@@ -96,12 +96,12 @@ WORLD_OUTLETS: list[OutletInfo] = [
     ),
     # Asia
     OutletInfo(
-        id="nhk",
-        name="NHK World",
+        id="japantimes",
+        name="Japan Times",
         region="Asia",
         country="Japan",
-        rss_url="https://www3.nhk.or.jp/rss/news/cat6.xml",
-        homepage_url="https://www3.nhk.or.jp/nhkworld/",
+        rss_url="https://www.japantimes.co.jp/feed/",
+        homepage_url="https://www.japantimes.co.jp",
     ),
     OutletInfo(
         id="cna",
@@ -145,12 +145,20 @@ WORLD_OUTLETS: list[OutletInfo] = [
         homepage_url="https://www.aljazeera.com",
     ),
     OutletInfo(
-        id="trtworld",
-        name="TRT World",
+        id="mee",
+        name="Middle East Eye",
         region="Rest",
-        country="Turkey",
-        rss_url="https://www.trtworld.com/rss/world",
-        homepage_url="https://www.trtworld.com",
+        country="UK/MENA",
+        rss_url="https://www.middleeasteye.net/rss",
+        homepage_url="https://www.middleeasteye.net",
+    ),
+    OutletInfo(
+        id="jpost",
+        name="Jerusalem Post",
+        region="Rest",
+        country="Israel",
+        rss_url="https://www.jpost.com/Rss/RssFeedsFrontPage.aspx",
+        homepage_url="https://www.jpost.com",
     ),
     OutletInfo(
         id="abc_au",

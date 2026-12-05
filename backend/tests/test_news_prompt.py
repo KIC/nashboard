@@ -271,3 +271,43 @@ async def test_cluster_headlines_strict_canonical_coerces_unrelated_to_other():
     # Invented slug outside canonical taxonomy is coerced to 'other'
     assert result[1]["topic_slug"] == "other"
     assert result[1]["topic_label"] == "Other / One-Off"
+
+
+@pytest.mark.asyncio
+async def test_cluster_headlines_strict_no_fallback_keeps_same_model():
+    headlines = [
+        {"id": 1, "region": "USA", "outlet_name": "NYT World", "title": "Global market update"}
+    ]
+    models_tried: list[str] = []
+
+    async def fake_call(*, api_key: str, payload: dict, timeout_seconds: float = 120.0):
+        models_tried.append(payload["model"])
+        if len(models_tried) == 1:
+            raise OpenRouterError("OpenRouter HTTP 429: transient rate limit")
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": '{"assignments": [{"id": 1, "topic_slug": "global-markets", "topic_label": "Global Markets", "sentiment": 0.2, "framing_note": "Steady"}]}'
+                    }
+                }
+            ]
+        }
+
+    with (
+        patch("app.services.openrouter.call_openrouter", side_effect=fake_call),
+        patch("app.services.openrouter.asyncio.sleep", new=AsyncMock()),
+    ):
+        result = await cluster_and_score_headlines(
+            api_key="test-key",
+            headlines=headlines,
+            model="nvidia/nemotron-3.5-super-vl:free",
+            allow_fallback=False,
+        )
+
+    assert models_tried == [
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+    ]
+    assert len(result) == 1
+    assert result[0]["topic_slug"] == "global-markets"

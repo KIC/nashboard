@@ -2,9 +2,10 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
 
-from app.config import get_settings
+from app.config import get_settings, load_heatmap_config
 from app.models import (
     CollectHeatmapRequest,
+    HeatmapConfigResponse,
     HeatmapHistoryResponse,
     HeatmapMatrixResponse,
     OutletInfo,
@@ -27,6 +28,18 @@ def api_list_outlets():
     return WORLD_OUTLETS
 
 
+@router.get("/config", response_model=HeatmapConfigResponse)
+def api_heatmap_config():
+    settings = get_settings()
+    cfg = load_heatmap_config(settings)
+    return HeatmapConfigResponse(
+        model=cfg.model,
+        refresh_hours=cfg.refresh_hours,
+        max_article_age_hours=cfg.max_article_age_hours,
+        config_path=str(settings.resolved_heatmap_config_path),
+    )
+
+
 @router.get("/snapshots", response_model=list[SnapshotSummary])
 def api_list_snapshots(limit: int = Query(default=25, ge=1, le=200)):
     return list_snapshots(get_settings().resolved_db_path, limit=limit)
@@ -38,7 +51,6 @@ async def api_collect_snapshot(req: CollectHeatmapRequest | None = None):
     try:
         return await collect_snapshot(
             settings=settings,
-            model=req.model if req else None,
             rescore=req.rescore if req else False,
         )
     except OpenRouterError as exc:

@@ -11,7 +11,7 @@ from typing import Any, Literal
 import feedparser
 import httpx
 
-from app.config import Settings
+from app.config import Settings, load_heatmap_config
 from app.db import get_conn
 from app.models import (
     ArticleMention,
@@ -35,7 +35,7 @@ from app.services.outlets import REGIONS, WORLD_OUTLETS
 logger = logging.getLogger("nashboard.heatmap")
 
 
-def _parse_entry_datetime(entry: Any, fallback_dt: datetime) -> datetime:
+def _parse_entry_datetime(entry: Any) -> datetime | None:
     for key in ("published_parsed", "updated_parsed"):
         parsed_struct = entry.get(key)
         if parsed_struct:
@@ -53,13 +53,27 @@ def _parse_entry_datetime(entry: Any, fallback_dt: datetime) -> datetime:
                 return dt.astimezone(UTC)
             except (TypeError, ValueError):
                 pass
-    return fallback_dt
+    return None
+
+
+def is_fresh_timestamp(
+    dt: datetime | None,
+    now_dt: datetime,
+    max_age_hours: int = 36,
+) -> bool:
+    """Reject undated, future-dated (>+2h), or stale (>max_age_hours) RSS timestamps."""
+    if dt is None:
+        return False
+    if dt > now_dt + timedelta(hours=2):
+        return False
+    return dt >= now_dt - timedelta(hours=max_age_hours)
 
 
 async def _fetch_single_outlet(
     client: httpx.AsyncClient,
     outlet: OutletInfo,
     max_items: int = 8,
+    max_age_hours: int = 36,
 ) -> tuple[str, list[dict[str, Any]], str | None]:
     now_dt = datetime.now(UTC)
     try:
@@ -71,12 +85,17 @@ async def _fetch_single_outlet(
         parsed = feedparser.parse(resp.text)
         entries = getattr(parsed, "entries", []) or []
         results: list[dict[str, Any]] = []
-        for entry in entries[:max_items]:
+        for entry in entries:
+            if len(results) >= max_items:
+                break
             title = str(entry.get("title", "")).strip()
             url = str(entry.get("link", "")).strip()
             if not title or not url:
                 continue
-            dt = _parse_entry_datetime(entry, now_dt)
+            dt = _parse_entry_datetime(entry)
+            if not is_fresh_timestamp(dt, now_dt, max_age_hours=max_age_hours):
+                continue
+            assert dt is not None
             results.append(
                 {
                     "region": outlet.region,
@@ -89,7 +108,7 @@ async def _fetch_single_outlet(
                 }
             )
         if not results:
-            return outlet.id, [], "empty feed"
+            return outlet.id, [], "no fresh entries"
         return outlet.id, results, None
     except Exception as exc:  # noqa: BLE001
         return outlet.id, [], str(exc)[:120]
@@ -98,10 +117,16 @@ async def _fetch_single_outlet(
 async def fetch_rss_headlines(
     outlets: list[OutletInfo] | None = None,
     max_per_outlet: int = 8,
+    max_age_hours: int = 36,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     target_outlets = outlets or WORLD_OUTLETS
     async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
-        tasks = [_fetch_single_outlet(client, o, max_items=max_per_outlet) for o in target_outlets]
+        tasks = [
+            _fetch_single_outlet(
+                client, o, max_items=max_per_outlet, max_age_hours=max_age_hours
+            )
+            for o in target_outlets
+        ]
         results = await asyncio.gather(*tasks)
 
     headlines: list[dict[str, Any]] = []
@@ -115,12 +140,15 @@ async def fetch_rss_headlines(
 
 async def collect_snapshot(
     settings: Settings,
-    model: str | None = None,
     rescore: bool = False,
 ) -> SnapshotSummary:
-    target_model = (model or settings.or_model).strip()
-    raw_headlines, failed_outlets = await fetch_rss_headlines()
-    collected_at = datetime.now(UTC).isoformat()
+    hm_cfg = load_heatmap_config(settings)
+    target_model = hm_cfg.model
+    max_age_hours = max(1, hm_cfg.max_article_age_hours)
+    raw_headlines, failed_outlets = await fetch_rss_headlines(max_age_hours=max_age_hours)
+    now_dt = datetime.now(UTC)
+    collected_at = now_dt.isoformat()
+    recent_cutoff = (now_dt - timedelta(hours=max(48, max_age_hours))).isoformat()
     db_path = settings.resolved_db_path
 
     # Insert snapshot and deduplicated headlines
@@ -162,16 +190,17 @@ async def collect_snapshot(
         if rescore:
             conn.execute("DELETE FROM topic_mentions")
 
-        # Score newest headlines that do not yet have topic_mentions
+        # Score only recent headlines that do not yet have topic_mentions (prevents backfilling old days)
         pending_rows = conn.execute(
             """
             SELECT h.id, h.region, h.outlet_id, h.outlet_name, h.title, h.published_day
             FROM headlines h
             LEFT JOIN topic_mentions tm ON tm.headline_id = h.id
-            WHERE tm.id IS NULL
+            WHERE tm.id IS NULL AND h.published_at >= ?
             ORDER BY h.published_at DESC
             LIMIT 90
-            """
+            """,
+            (recent_cutoff,),
         ).fetchall()
 
         topic_rows = conn.execute(
@@ -190,12 +219,13 @@ async def collect_snapshot(
         (r["topic_slug"], r["topic_label"]) for r in topic_rows
     ]
     if pending:
-        # Pass 1: Discover specific multi-outlet story taxonomy across the full batch
+        # Pass 1: Discover specific multi-outlet story taxonomy using pinned model only
         canonical_topics = await discover_story_topics(
             api_key=settings.api_key,
             headlines=pending,
             model=target_model,
             existing_topics=known_topics,
+            allow_fallback=False,
         )
 
         by_id = {h["id"]: h for h in pending}
@@ -211,6 +241,7 @@ async def collect_snapshot(
                     headlines=chunk,
                     model=target_model,
                     canonical_topics=canonical_topics,
+                    allow_fallback=False,
                 )
             except OpenRouterError as exc:
                 last_err = exc

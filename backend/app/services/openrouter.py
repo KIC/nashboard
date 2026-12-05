@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -278,10 +279,12 @@ async def _run_json_with_fallbacks(
     parser,
     max_tokens: int = 8192,
     empty_error_msg: str = "OpenRouter returned no parseable JSON output.",
+    allow_fallback: bool = True,
 ):
-    """Execute a structured-JSON OpenRouter call with 400/422 param-stripping and :free model fallbacks."""
+    """Execute a structured-JSON OpenRouter call with optional :free model fallback or same-model retries."""
+    candidates = _candidate_models(model) if allow_fallback else [model.strip(), model.strip(), model.strip()]
     last_exc: OpenRouterError | None = None
-    for candidate in _candidate_models(model):
+    for attempt_idx, candidate in enumerate(candidates):
         payload: dict[str, Any] = {
             "model": candidate,
             "temperature": 0.1,
@@ -308,13 +311,25 @@ async def _run_json_with_fallbacks(
                     last_exc = retry_exc
                     if _is_retryable_openrouter_error(retry_exc):
                         logger.warning(
-                            "Model %s failed (%s); trying fallback", candidate, retry_exc
+                            "Model %s failed (%s); %s",
+                            candidate,
+                            retry_exc,
+                            "retrying same model" if not allow_fallback else "trying fallback",
                         )
+                        if not allow_fallback and attempt_idx < len(candidates) - 1:
+                            await asyncio.sleep(2 * (attempt_idx + 1))
                         continue
                     raise
             elif _is_retryable_openrouter_error(exc):
                 last_exc = exc
-                logger.warning("Model %s rate-limited (%s); trying fallback", candidate, exc)
+                logger.warning(
+                    "Model %s rate-limited (%s); %s",
+                    candidate,
+                    exc,
+                    "retrying same model" if not allow_fallback else "trying fallback",
+                )
+                if not allow_fallback and attempt_idx < len(candidates) - 1:
+                    await asyncio.sleep(2 * (attempt_idx + 1))
                 continue
             else:
                 raise
@@ -329,6 +344,8 @@ async def _run_json_with_fallbacks(
         if parsed:
             return parsed
         last_exc = OpenRouterError(f"{empty_error_msg} (model={candidate})")
+        if not allow_fallback and attempt_idx < len(candidates) - 1:
+            await asyncio.sleep(2 * (attempt_idx + 1))
 
     raise last_exc or OpenRouterError(empty_error_msg)
 
@@ -338,6 +355,7 @@ async def discover_story_topics(
     headlines: list[dict[str, Any]],
     model: str,
     existing_topics: list[tuple[str, str]] | None = None,
+    allow_fallback: bool = True,
 ) -> list[dict[str, str]]:
     """Pass 1: Scan all headlines together to identify specific multi-outlet stories."""
     if not headlines:
@@ -381,6 +399,7 @@ async def discover_story_topics(
         parser=_parse_topics_json,
         max_tokens=2048,
         empty_error_msg="OpenRouter returned no canonical story topics.",
+        allow_fallback=allow_fallback,
     )
 
 
@@ -390,6 +409,7 @@ async def cluster_and_score_headlines(
     model: str,
     existing_topics: list[tuple[str, str]] | None = None,
     canonical_topics: list[dict[str, str]] | None = None,
+    allow_fallback: bool = True,
 ) -> list[dict[str, Any]]:
     """Pass 2: Assign each headline strictly to a canonical story (or 'other') and score sentiment."""
     if not headlines:
@@ -490,4 +510,5 @@ async def cluster_and_score_headlines(
         parser=_parse_and_clean,
         max_tokens=8192,
         empty_error_msg="OpenRouter returned no parseable topic assignments.",
+        allow_fallback=allow_fallback,
     )

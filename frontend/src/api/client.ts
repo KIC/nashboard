@@ -2,6 +2,7 @@ import type {
   BriefingResponse,
   BriefingSummary,
   HealthResponse,
+  HeatmapConfigResponse,
   HeatmapHistoryResponse,
   HeatmapMatrixResponse,
   IndexHistoryResponse,
@@ -47,15 +48,13 @@ export const api = {
     }),
 
   // Tab 2: Heatmap
+  getHeatmapConfig: () => requestJson<HeatmapConfigResponse>("/api/heatmap/config"),
   listOutlets: () => requestJson<OutletInfo[]>("/api/heatmap/outlets"),
   listSnapshots: () => requestJson<SnapshotSummary[]>("/api/heatmap/snapshots"),
-  collectHeatmap: (model?: string, rescore = false) =>
+  collectHeatmap: (rescore = false) =>
     requestJson<SnapshotSummary>("/api/heatmap/collect", {
       method: "POST",
-      body: JSON.stringify({
-        ...(model ? { model } : {}),
-        ...(rescore ? { rescore: true } : {}),
-      }),
+      body: JSON.stringify(rescore ? { rescore: true } : {}),
     }),
   getHeatmapMatrix: (params: {
     timeframe_days: number;

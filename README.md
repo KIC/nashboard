@@ -43,7 +43,10 @@ docker compose up --build -d
 ```
 Open http://localhost:8000.
 
-> **Prompt & database bind mounts:** `prompts/news.prompt` is bind-mounted via `./prompts:/app/prompts:ro` (edits take effect on **Refresh** without restarting Docker), and the SQLite database is stored directly on your host at `./data/nashboard.db` via `./data:/app/data` for easy backups.
+> **Bind mounts (prompt, heatmap config & database):**
+> - `prompts/news.prompt` (`./prompts:/app/prompts:ro`) — prompt edits apply immediately on **Refresh** without restarting Docker.
+> - `config/heatmap.json` (`./config:/app/config:ro`) — pins the Heatmap scoring model, refresh cadence, and max RSS age so longitudinal sentiment history stays consistent.
+> - `./data/nashboard.db` (`./data:/app/data`) — SQLite database stored on your host for easy backups.
 
 ### Local Development
 Backend:

@@ -1,9 +1,14 @@
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from app.config import Settings, load_heatmap_config
 from app.db import get_conn, init_db
 from app.main import is_snapshot_stale
-from app.services.heatmap import compute_heatmap_history, compute_heatmap_matrix
+from app.services.heatmap import (
+    compute_heatmap_history,
+    compute_heatmap_matrix,
+    is_fresh_timestamp,
+)
 
 
 def _seed_heatmap_db(db_path: Path) -> None:
@@ -174,3 +179,25 @@ def test_is_snapshot_stale(tmp_path: Path):
     with get_conn(db_path) as conn:
         conn.execute("UPDATE heatmap_snapshots SET collected_at = ?", (old,))
     assert is_snapshot_stale(db_path, refresh_hours=6, now=now) is True
+
+
+def test_is_fresh_timestamp_blocks_stale_missing_and_future():
+    now = datetime(2026, 12, 5, 17, 0, tzinfo=UTC)
+    assert is_fresh_timestamp(None, now, max_age_hours=36) is False
+    assert is_fresh_timestamp(datetime(2022, 3, 21, 12, 0, tzinfo=UTC), now, max_age_hours=36) is False
+    assert is_fresh_timestamp(now - timedelta(days=4), now, max_age_hours=36) is False
+    assert is_fresh_timestamp(now + timedelta(hours=5), now, max_age_hours=36) is False
+    assert is_fresh_timestamp(now - timedelta(hours=12), now, max_age_hours=36) is True
+
+
+def test_load_heatmap_config_reads_json_file(tmp_path: Path):
+    cfg_file = tmp_path / "heatmap.json"
+    cfg_file.write_text(
+        '{"model": "nvidia/nemotron-3.5-super-vl:free", "refresh_hours": 4, "max_article_age_hours": 24}',
+        encoding="utf-8",
+    )
+    settings = Settings(heatmap_config_path=str(cfg_file))
+    cfg = load_heatmap_config(settings)
+    assert cfg.model == "nvidia/nemotron-3.5-super-vl:free"
+    assert cfg.refresh_hours == 4
+    assert cfg.max_article_age_hours == 24

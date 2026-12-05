@@ -21,14 +21,9 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api/client";
-import {
-  ALL_PRESET_MODEL_IDS,
-  DEFAULT_MODEL,
-  FREE_MODELS,
-  PAID_MODELS,
-} from "../constants/models";
 import type {
   HeatmapCell,
+  HeatmapConfigResponse,
   HeatmapHistoryResponse,
   HeatmapMatrixResponse,
 } from "../types";
@@ -56,15 +51,11 @@ const LINE_COLORS = [
 ];
 
 interface HeatmapTabProps {
-  defaultModel: string;
   openrouterConfigured: boolean;
 }
 
-export default function HeatmapTab({
-  defaultModel,
-  openrouterConfigured,
-}: HeatmapTabProps) {
-  const [selectedModel, setSelectedModel] = useState<string>(defaultModel || DEFAULT_MODEL);
+export default function HeatmapTab({ openrouterConfigured }: HeatmapTabProps) {
+  const [heatmapConfig, setHeatmapConfig] = useState<HeatmapConfigResponse | null>(null);
   const [viewMode, setViewMode] = useState<"treemap" | "table">("treemap");
   const [treemapGroup, setTreemapGroup] = useState<"region" | "global">("region");
   const [timeframeDays, setTimeframeDays] = useState<number>(7);
@@ -120,8 +111,8 @@ export default function HeatmapTab({
   };
 
   useEffect(() => {
-    if (defaultModel) setSelectedModel(defaultModel);
-  }, [defaultModel]);
+    api.getHeatmapConfig().then(setHeatmapConfig).catch(() => {});
+  }, []);
 
   useEffect(() => {
     void loadData();
@@ -140,7 +131,7 @@ export default function HeatmapTab({
     setError(null);
     setCollecting(true);
     try {
-      await api.collectHeatmap(selectedModel);
+      await api.collectHeatmap();
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Snapshot collection failed");
@@ -341,30 +332,15 @@ export default function HeatmapTab({
             </div>
           )}
 
-          <select
-            value={selectedModel}
-            onChange={(e) => setSelectedModel(e.target.value)}
-            title="Scoring & clustering model"
-            className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-2 text-xs text-slate-200 focus:border-sky-500 focus:outline-none max-w-[230px]"
-          >
-            {!ALL_PRESET_MODEL_IDS.has(selectedModel) && (
-              <option value={selectedModel}>{selectedModel}</option>
-            )}
-            <optgroup label="Free Models">
-              {FREE_MODELS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Paid Models">
-              {PAID_MODELS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </optgroup>
-          </select>
+          {heatmapConfig && (
+            <div
+              title="Pinned in config/heatmap.json to keep longitudinal sentiment history consistent"
+              className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1.5 text-[11px] text-slate-400"
+            >
+              <span className="text-slate-500">Pinned model: </span>
+              <code className="text-sky-300 font-mono">{heatmapConfig.model}</code>
+            </div>
+          )}
 
           <button
             onClick={handleCollect}

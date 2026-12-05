@@ -9,8 +9,10 @@ services:
     environment:
       - DB_PATH=/app/data/nashboard.db
       - NEWS_PROMPT_PATH=/app/prompts/news.prompt
+      - HEATMAP_CONFIG_PATH=/app/config/heatmap.json
       - STATIC_DIR=/app/static
     volumes:
       - ./data:/app/data
       - ./prompts:/app/prompts:ro
+      - ./config:/app/config:ro
     restart: unless-stopped

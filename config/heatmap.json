@@ -1,0 +1,5 @@
+{
+  "model": "nvidia/nemotron-3.5-super-vl:free",
+  "refresh_hours": 6,
+  "max_article_age_hours": 36
+}
