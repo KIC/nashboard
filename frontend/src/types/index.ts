@@ -169,6 +169,19 @@ export interface IndexQuote {
   last_date: string | null;
 }
 
+export interface RatioQuote {
+  id: string;
+  name: string;
+  numerator: string;
+  denominator: string;
+  expression: string;
+  description: string;
+  last_close: number | null;
+  prev_close: number | null;
+  change_pct: number | null;
+  last_date: string | null;
+}
+
 export interface CandleBar {
   time: string;
   open: number;

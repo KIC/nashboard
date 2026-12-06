@@ -1,12 +1,12 @@
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
 
-from app.config import Settings
+from app.config import RatioItem, Settings, load_ratios_config
 from app.models import (
     CandleBar,
     CloudPoint,
@@ -14,13 +14,14 @@ from app.models import (
     IchimokuPayload,
     IndexHistoryResponse,
     IndexQuote,
+    RatioQuote,
     TimeValuePoint,
     UpBarStats,
 )
 from app.services.market_store import (
     get_incremental_bars,
     normalize_period,
-    sync_recent_quote_bars,
+    sync_recent_quote_bars_batch,
 )
 
 logger = logging.getLogger("nashboard.indices")
@@ -188,21 +189,21 @@ def compute_ichimoku(
         sb_val = midpoint(i, senkou_b)
 
         if t_val is not None:
-            tenkan_sen.append(TimeValuePoint(time=times[i], value=round(t_val, 4)))
+            tenkan_sen.append(TimeValuePoint(time=times[i], value=round(t_val, 6)))
         if k_val is not None:
-            kijun_sen.append(TimeValuePoint(time=times[i], value=round(k_val, 4)))
+            kijun_sen.append(TimeValuePoint(time=times[i], value=round(k_val, 6)))
 
         fwd_idx = i + displacement
         if fwd_idx < len(extended_times):
             fwd_time = extended_times[fwd_idx]
             if t_val is not None and k_val is not None:
-                senkou_a_map[fwd_time] = round((t_val + k_val) / 2.0, 4)
+                senkou_a_map[fwd_time] = round((t_val + k_val) / 2.0, 6)
             if sb_val is not None:
-                senkou_b_map[fwd_time] = round(sb_val, 4)
+                senkou_b_map[fwd_time] = round(sb_val, 6)
 
         bwd_idx = i - displacement
         if bwd_idx >= 0:
-            chikou_span.append(TimeValuePoint(time=times[bwd_idx], value=round(closes[i], 4)))
+            chikou_span.append(TimeValuePoint(time=times[bwd_idx], value=round(closes[i], 6)))
 
     senkou_a = [TimeValuePoint(time=t, value=v) for t, v in sorted(senkou_a_map.items())]
     senkou_b_line = [TimeValuePoint(time=t, value=v) for t, v in sorted(senkou_b_map.items())]
@@ -226,58 +227,102 @@ def compute_ichimoku(
     )
 
 
-async def _fetch_single_quote(settings: Settings, meta: dict[str, str]) -> IndexQuote:
-    try:
-        bars = await sync_recent_quote_bars(
-            settings.resolved_db_path,
-            meta["symbol"],
-            ttl_seconds=settings.index_cache_ttl_seconds,
-        )
-        if len(bars) >= 2:
-            last_c = bars[-1]["close"]
-            prev_c = bars[-2]["close"]
-            chg = ((last_c - prev_c) / prev_c * 100.0) if prev_c > 0 else None
-            return IndexQuote(
-                symbol=meta["symbol"],
-                name=meta["name"],
-                region=meta["region"],  # type: ignore[arg-type]
-                country=meta["country"],
-                currency=meta["currency"],
-                last_close=round(last_c, 2),
-                prev_close=round(prev_c, 2),
-                change_pct=round(chg, 2) if chg is not None else None,
-                last_date=bars[-1]["time"],
-            )
-        if len(bars) == 1:
-            return IndexQuote(
-                symbol=meta["symbol"],
-                name=meta["name"],
-                region=meta["region"],  # type: ignore[arg-type]
-                country=meta["country"],
-                currency=meta["currency"],
-                last_close=round(bars[0]["close"], 2),
-                last_date=bars[0]["time"],
-            )
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("Quote fetch failed for %s: %s", meta["symbol"], exc)
+def _extract_quote_stats(
+    bars: list[dict[str, Any]],
+    *,
+    decimals: int = 2,
+) -> dict[str, Any]:
+    """Compute last_close, prev_close, change_pct, and last_date from ordered bars."""
+    if len(bars) >= 2:
+        last_c = bars[-1]["close"]
+        prev_c = bars[-2]["close"]
+        chg = ((last_c - prev_c) / prev_c * 100.0) if prev_c > 0 else None
+        return {
+            "last_close": round(last_c, decimals),
+            "prev_close": round(prev_c, decimals),
+            "change_pct": round(chg, 2) if chg is not None else None,
+            "last_date": bars[-1]["time"],
+        }
+    if len(bars) == 1:
+        return {
+            "last_close": round(bars[0]["close"], decimals),
+            "prev_close": None,
+            "change_pct": None,
+            "last_date": bars[0]["time"],
+        }
+    return {
+        "last_close": None,
+        "prev_close": None,
+        "change_pct": None,
+        "last_date": None,
+    }
 
-    return IndexQuote(
-        symbol=meta["symbol"],
-        name=meta["name"],
-        region=meta["region"],  # type: ignore[arg-type]
-        country=meta["country"],
-        currency=meta["currency"],
+
+def _normalize_interval(interval: str) -> str:
+    norm = interval.lower()
+    return norm if norm in VALID_INTERVALS else "1d"
+
+
+def _build_history_response(
+    raw_bars: list[dict[str, Any]],
+    *,
+    symbol: str,
+    name: str,
+    region: str,
+    currency: str,
+    period: str,
+    interval: str,
+    percentile: float,
+    return_mode: Literal["close_to_close", "open_to_close"],
+    tenkan: int,
+    kijun: int,
+    senkou_b: int,
+    displacement: int,
+) -> IndexHistoryResponse:
+    candle_bars, up_bars = compute_up_bars(
+        raw_bars=raw_bars,
+        percentile=percentile,
+        return_mode=return_mode,
+    )
+    ichimoku = compute_ichimoku(
+        raw_bars=raw_bars,
+        tenkan=max(2, tenkan),
+        kijun=max(2, kijun),
+        senkou_b=max(2, senkou_b),
+        displacement=max(1, displacement),
+        interval=interval,
+    )
+    return IndexHistoryResponse(
+        symbol=symbol,
+        name=name,
+        region=region,
+        currency=currency,
+        period=period,
+        interval=interval,
+        bars=candle_bars,
+        ichimoku=ichimoku,
+        up_bars=up_bars,
     )
 
 
 async def list_world_indices(settings: Settings) -> list[IndexQuote]:
-    sem = asyncio.Semaphore(6)
-
-    async def _bounded(meta: dict[str, str]) -> IndexQuote:
-        async with sem:
-            return await _fetch_single_quote(settings, meta)
-
-    return list(await asyncio.gather(*[_bounded(meta) for meta in WORLD_INDICES]))
+    bars_by_sym = await sync_recent_quote_bars_batch(
+        settings.resolved_db_path,
+        [meta["symbol"] for meta in WORLD_INDICES],
+        ttl_seconds=settings.index_cache_ttl_seconds,
+        limit=2,
+    )
+    return [
+        IndexQuote(
+            symbol=meta["symbol"],
+            name=meta["name"],
+            region=meta["region"],  # type: ignore[arg-type]
+            country=meta["country"],
+            currency=meta["currency"],
+            **_extract_quote_stats(bars_by_sym.get(meta["symbol"], []), decimals=2),
+        )
+        for meta in WORLD_INDICES
+    ]
 
 
 async def get_index_history(
@@ -293,7 +338,7 @@ async def get_index_history(
     displacement: int = 26,
 ) -> IndexHistoryResponse:
     norm_period = normalize_period(period)
-    norm_interval = interval.lower() if interval.lower() in VALID_INTERVALS else "1d"
+    norm_interval = _normalize_interval(interval)
 
     meta = INDEX_MAP.get(
         symbol,
@@ -308,28 +353,147 @@ async def get_index_history(
         ttl_seconds=settings.index_cache_ttl_seconds,
     )
 
-    candle_bars, up_bars = compute_up_bars(
-        raw_bars=raw_bars or [],
-        percentile=percentile,
-        return_mode=return_mode,
-    )
-    ichimoku = compute_ichimoku(
-        raw_bars=raw_bars or [],
-        tenkan=max(2, tenkan),
-        kijun=max(2, kijun),
-        senkou_b=max(2, senkou_b),
-        displacement=max(1, displacement),
-        interval=norm_interval,
-    )
-
-    return IndexHistoryResponse(
+    return _build_history_response(
+        raw_bars or [],
         symbol=meta["symbol"],
         name=meta["name"],
         region=meta["region"],
         currency=meta["currency"],
         period=norm_period,
         interval=norm_interval,
-        bars=candle_bars,
-        ichimoku=ichimoku,
-        up_bars=up_bars,
+        percentile=percentile,
+        return_mode=return_mode,
+        tenkan=tenkan,
+        kijun=kijun,
+        senkou_b=senkou_b,
+        displacement=displacement,
+    )
+
+
+def _canonical_bar_key(day_str: str, interval: str) -> str:
+    """Normalize bar timestamp so weekly futures (Sunday) and ETFs (Monday) align."""
+    if interval != "1wk":
+        return day_str
+    dt = date.fromisoformat(day_str)
+    if dt.weekday() == 6:
+        return (dt + timedelta(days=1)).isoformat()
+    return (dt - timedelta(days=dt.weekday())).isoformat()
+
+
+def compute_ratio_bars(
+    numerator_bars: list[dict[str, Any]],
+    denominator_bars: list[dict[str, Any]],
+    interval: str = "1d",
+) -> list[dict[str, Any]]:
+    """Compute synthetic OHLC bars for numerator / denominator across aligned dates."""
+    num_map = {_canonical_bar_key(b["time"], interval): b for b in numerator_bars}
+    den_map = {_canonical_bar_key(b["time"], interval): b for b in denominator_bars}
+    common_keys = sorted(set(num_map.keys()) & set(den_map.keys()))
+
+    ratio_bars: list[dict[str, Any]] = []
+    for key in common_keys:
+        a = num_map[key]
+        b = den_map[key]
+        ao, ah, al, ac = float(a["open"]), float(a["high"]), float(a["low"]), float(a["close"])
+        bo, bh, bl, bc = float(b["open"]), float(b["high"]), float(b["low"]), float(b["close"])
+        if min(ao, ah, al, ac, bo, bh, bl, bc) <= 0:
+            continue
+
+        o = ao / bo
+        c = ac / bc
+        h = max(o, c, ah / bh)
+        low_v = min(o, c, al / bl)
+        ratio_bars.append(
+            {
+                "time": key,
+                "open": round(o, 6),
+                "high": round(h, 6),
+                "low": round(low_v, 6),
+                "close": round(c, 6),
+                "volume": 0.0,
+            }
+        )
+    return ratio_bars
+
+
+async def list_ratio_quotes(settings: Settings) -> list[RatioQuote]:
+    cfg = load_ratios_config(settings)
+    if not cfg.ratios:
+        return []
+
+    bars_by_sym = await sync_recent_quote_bars_batch(
+        settings.resolved_db_path,
+        [sym for r in cfg.ratios for sym in (r.numerator, r.denominator)],
+        ttl_seconds=settings.index_cache_ttl_seconds,
+        limit=10,
+    )
+
+    quotes: list[RatioQuote] = []
+    for ratio in cfg.ratios:
+        aligned = compute_ratio_bars(
+            bars_by_sym.get(ratio.numerator, []),
+            bars_by_sym.get(ratio.denominator, []),
+            interval="1d",
+        )
+        quotes.append(
+            RatioQuote(
+                id=ratio.id,
+                name=ratio.name,
+                numerator=ratio.numerator,
+                denominator=ratio.denominator,
+                expression=ratio.expression,
+                description=ratio.description,
+                **_extract_quote_stats(aligned, decimals=6),
+            )
+        )
+    return quotes
+
+
+async def get_ratio_history(
+    settings: Settings,
+    ratio: RatioItem,
+    period: str = "1y",
+    interval: str = "1d",
+    percentile: float = 95.0,
+    return_mode: Literal["close_to_close", "open_to_close"] = "close_to_close",
+    tenkan: int = 9,
+    kijun: int = 26,
+    senkou_b: int = 52,
+    displacement: int = 26,
+) -> IndexHistoryResponse:
+    norm_period = normalize_period(period)
+    norm_interval = _normalize_interval(interval)
+
+    num_bars, den_bars = await asyncio.gather(
+        get_incremental_bars(
+            settings.resolved_db_path,
+            symbol=ratio.numerator,
+            period=norm_period,
+            interval=norm_interval,
+            ttl_seconds=settings.index_cache_ttl_seconds,
+        ),
+        get_incremental_bars(
+            settings.resolved_db_path,
+            symbol=ratio.denominator,
+            period=norm_period,
+            interval=norm_interval,
+            ttl_seconds=settings.index_cache_ttl_seconds,
+        ),
+    )
+
+    raw_bars = compute_ratio_bars(num_bars or [], den_bars or [], interval=norm_interval)
+    return _build_history_response(
+        raw_bars,
+        symbol=ratio.expression,
+        name=ratio.name,
+        region="Ratios",
+        currency="Ratio",
+        period=norm_period,
+        interval=norm_interval,
+        percentile=percentile,
+        return_mode=return_mode,
+        tenkan=tenkan,
+        kijun=kijun,
+        senkou_b=senkou_b,
+        displacement=displacement,
     )

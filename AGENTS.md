@@ -3,7 +3,7 @@
 **The Nashboard** (`KIC/nashboard`) is a public-safe, Dockerized news & market aggregation dashboard with 4 tabs:
 1. **News as List** — Scheduled international briefing (`openrouter:web_search`, `prompts/news.prompt`, `config/news.yaml`).
 2. **Heatmap** — Scheduled 22-outlet RSS story clustering & sentiment disagreement Treemap + SVG Streamgraph (`config/heatmap.yaml`).
-3. **Indices** — 18 Yahoo Finance world indices with TradingView `lightweight-charts` v5 candlesticks, custom Ichimoku Kumo cloud, and up-bar percentile markers.
+3. **Indices** — 18 Yahoo Finance world indices + YAML-configurable Ratios (`config/ratios.yaml`) with TradingView `lightweight-charts` v5 candlesticks, custom Ichimoku Kumo cloud, and up-bar percentile markers.
 4. **Volatility** — Rolling SPY-return vs ΔVIX Pearson correlation + historical CBOE VX futures (`M2 - M1`) Contango/Backwardation charts.
 
 ## Non-Negotiable Rules & Constraints
@@ -11,8 +11,9 @@
 - **User-owned prompt**: NEVER edit `prompts/news.prompt` (or `main.prompt`) unless the user explicitly asks.
 - **Toolchains**: Always use `uv` for Python (`backend/`) and `pnpm` (`12.24.0`) for JS/TS (`frontend/`).
 - **Public lockdown**: Both `POST /api/news/generate` and `POST /api/heatmap/collect` must remain gated by `require_admin_token` (`403` publicly unless `ADMIN_API_TOKEN` matches `X-Admin-Token`). Do NOT expose manual generate buttons or model selectors in the UI.
+- **Docker deployment**: Always rebuild and restart the local Docker deployment (`docker compose up --build -d`) after code or configuration changes and verify the running container is healthy.
 - **Docker builder compatibility**: Keep `Dockerfile` free of BuildKit-only syntax (`--mount=type=cache`, etc.) so classic `docker compose up --build` works locally while CI uses Buildx.
-- **Index security**: Keep `GET /api/indices/{symbol}/history` restricted to the `INDEX_MAP` whitelist (`404` for unknown tickers).
+- **Index security**: Keep `GET /api/indices/{symbol}/history` restricted to `INDEX_MAP` and `GET /api/indices/ratios/{ratio_id}/history` restricted to `config/ratios.yaml` (`404` for unknown symbols/IDs).
 
 ## Verification Commands
 ```bash

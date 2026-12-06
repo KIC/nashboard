@@ -284,6 +284,37 @@ def update_sync_state(
     }
 
 
+def _row_to_bar(row: Any) -> dict[str, Any]:
+    return {
+        "time": row["bar_date"],
+        "open": float(row["open"]),
+        "high": float(row["high"]),
+        "low": float(row["low"]),
+        "close": float(row["close"]),
+        "volume": float(row["volume"]),
+    }
+
+
+def _load_recent_bars(
+    db_path: Path,
+    symbol: str,
+    interval: str,
+    limit: int,
+) -> list[dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT bar_date, open, high, low, close, volume
+            FROM market_bars
+            WHERE symbol = ? AND interval = ?
+            ORDER BY bar_date DESC
+            LIMIT ?
+            """,
+            (symbol, interval, limit),
+        ).fetchall()
+    return [_row_to_bar(r) for r in reversed(rows)]
+
+
 def load_market_bars(
     db_path: Path,
     symbol: str,
@@ -311,17 +342,26 @@ def load_market_bars(
                 """,
                 (symbol, interval),
             ).fetchall()
-    return [
-        {
-            "time": r["bar_date"],
-            "open": float(r["open"]),
-            "high": float(r["high"]),
-            "low": float(r["low"]),
-            "close": float(r["close"]),
-            "volume": float(r["volume"]),
-        }
-        for r in rows
-    ]
+    return [_row_to_bar(r) for r in rows]
+
+
+async def _sync_recent_delta(
+    db_path: Path,
+    symbol: str,
+    interval: str,
+    latest_iso: str,
+) -> None:
+    overlap_days = 4 if interval == "1d" else 14
+    delta_start = (date.fromisoformat(latest_iso) - timedelta(days=overlap_days)).isoformat()
+    delta_bars = await asyncio.to_thread(
+        _download_yf_bars_sync,
+        symbol,
+        interval,
+        start=delta_start,
+    )
+    if delta_bars:
+        upsert_market_bars(db_path, symbol, interval, delta_bars)
+    update_sync_state(db_path, symbol, interval)
 
 
 def compute_period_start_date(
@@ -450,18 +490,8 @@ async def get_incremental_bars(
 
         # 3. Incremental recent delta sync once TTL expires
         if latest_iso and needs_recent_delta_sync(latest_iso, last_synced, ttl_seconds, today=today):
-            overlap_days = 4 if interval == "1d" else 14
-            delta_start = (date.fromisoformat(latest_iso) - timedelta(days=overlap_days)).isoformat()
             try:
-                delta_bars = await asyncio.to_thread(
-                    _download_yf_bars_sync,
-                    symbol,
-                    interval,
-                    start=delta_start,
-                )
-                if delta_bars:
-                    upsert_market_bars(db_path, symbol, interval, delta_bars)
-                update_sync_state(db_path, symbol, interval)
+                await _sync_recent_delta(db_path, symbol, interval, latest_iso)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Delta sync failed for %s (%s), serving cached bars: %s", symbol, interval, exc)
 
@@ -472,8 +502,10 @@ async def sync_recent_quote_bars(
     db_path: Path,
     symbol: str,
     ttl_seconds: int = 900,
+    limit: int = 2,
 ) -> list[dict[str, Any]]:
     """Fetch only the last ~7-10d delta for watchlist quotes, using SQLite for restarts."""
+    eff_limit = max(1, int(limit))
     lock = _get_symbol_lock(symbol, "1d")
     async with lock:
         state = get_sync_state(db_path, symbol, "1d")
@@ -481,71 +513,56 @@ async def sync_recent_quote_bars(
         if state and state["latest_date"] and not needs_recent_delta_sync(
             state["latest_date"], state["last_synced_at"], ttl_seconds
         ):
-            with get_conn(db_path) as conn:
-                rows = conn.execute(
-                    """
-                    SELECT bar_date, open, high, low, close, volume
-                    FROM market_bars
-                    WHERE symbol = ? AND interval = '1d'
-                    ORDER BY bar_date DESC
-                    LIMIT 2
-                    """,
-                    (symbol,),
-                ).fetchall()
-            if rows:
-                return [
-                    {
-                        "time": r["bar_date"],
-                        "open": float(r["open"]),
-                        "high": float(r["high"]),
-                        "low": float(r["low"]),
-                        "close": float(r["close"]),
-                        "volume": float(r["volume"]),
-                    }
-                    for r in reversed(rows)
-                ]
+            bars = _load_recent_bars(db_path, symbol, "1d", eff_limit)
+            if bars:
+                return bars
 
         try:
             if state and state["latest_date"]:
-                delta_start = (date.fromisoformat(state["latest_date"]) - timedelta(days=4)).isoformat()
-                bars = await asyncio.to_thread(
-                    _download_yf_bars_sync,
-                    symbol,
-                    "1d",
-                    start=delta_start,
-                )
+                await _sync_recent_delta(db_path, symbol, "1d", state["latest_date"])
             else:
                 bars = await asyncio.to_thread(
                     _download_yf_bars_sync,
                     symbol,
                     "1d",
-                    period="10d",
+                    period="1mo" if eff_limit > 2 else "10d",
                 )
-            if bars:
-                upsert_market_bars(db_path, symbol, "1d", bars)
-            update_sync_state(db_path, symbol, "1d")
+                if bars:
+                    upsert_market_bars(db_path, symbol, "1d", bars)
+                update_sync_state(db_path, symbol, "1d")
         except Exception as exc:  # noqa: BLE001
             logger.debug("Quote sync failed for %s: %s", symbol, exc)
 
-        with get_conn(db_path) as conn:
-            rows = conn.execute(
-                """
-                SELECT bar_date, open, high, low, close, volume
-                FROM market_bars
-                WHERE symbol = ? AND interval = '1d'
-                ORDER BY bar_date DESC
-                LIMIT 2
-                """,
-                (symbol,),
-            ).fetchall()
-        return [
-            {
-                "time": r["bar_date"],
-                "open": float(r["open"]),
-                "high": float(r["high"]),
-                "low": float(r["low"]),
-                "close": float(r["close"]),
-                "volume": float(r["volume"]),
-            }
-            for r in reversed(rows)
-        ]
+        return _load_recent_bars(db_path, symbol, "1d", eff_limit)
+
+
+async def sync_recent_quote_bars_batch(
+    db_path: Path,
+    symbols: list[str],
+    *,
+    ttl_seconds: int = 900,
+    limit: int = 2,
+    concurrency: int = 6,
+) -> dict[str, list[dict[str, Any]]]:
+    """Deduplicate symbols and fetch recent quote bars concurrently with bounded concurrency."""
+    unique_symbols = list(dict.fromkeys(symbols))
+    if not unique_symbols:
+        return {}
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    async def _fetch_one(sym: str) -> tuple[str, list[dict[str, Any]]]:
+        async with sem:
+            try:
+                bars = await sync_recent_quote_bars(
+                    db_path,
+                    sym,
+                    ttl_seconds=ttl_seconds,
+                    limit=limit,
+                )
+                return sym, bars
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Quote batch sync failed for %s: %s", sym, exc)
+                return sym, []
+
+    results = await asyncio.gather(*[_fetch_one(sym) for sym in unique_symbols])
+    return dict(results)

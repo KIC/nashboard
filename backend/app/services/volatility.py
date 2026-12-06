@@ -685,7 +685,7 @@ async def get_volatility_overview(
 
 async def sync_market_history(settings: Settings) -> None:
     """Incrementally sync market indices, volatility series, and CBOE VX futures."""
-    from app.services.indices import list_world_indices
+    from app.services.indices import list_ratio_quotes, list_world_indices
 
     db_path = settings.resolved_db_path
     ttl = settings.index_cache_ttl_seconds
@@ -707,5 +707,6 @@ async def sync_market_history(settings: Settings) -> None:
         ),
         sync_cboe_vx_futures(db_path, start_date=five_y_iso, ttl_seconds=ttl),
         list_world_indices(settings),
+        list_ratio_quotes(settings),
         return_exceptions=True,
     )

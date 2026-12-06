@@ -15,6 +15,7 @@ import {
   type Time,
 } from "lightweight-charts";
 import type { CandleBar, FlaggedUpBar, IchimokuPayload } from "../types";
+import { formatPrice, getBarsPricePrecision } from "../utils/format";
 import { IchimokuCloudSeries } from "./ichimokuSeries";
 
 interface TradingChartProps {
@@ -90,6 +91,10 @@ export default function TradingChart({
     return map;
   }, [ichimoku]);
 
+  const chartPrecision = useMemo(() => getBarsPricePrecision(bars), [bars]);
+
+  const hasVolume = useMemo(() => bars.some((b) => b.volume > 0), [bars]);
+
   // Build chart & series when bars or Ichimoku lines/toggles change
   useEffect(() => {
     const container = containerRef.current;
@@ -128,7 +133,7 @@ export default function TradingChart({
       },
       rightPriceScale: {
         borderColor: "#1e293b",
-        scaleMargins: { top: 0.08, bottom: 0.2 },
+        scaleMargins: { top: 0.08, bottom: hasVolume ? 0.2 : 0.08 },
       },
       timeScale: {
         borderColor: "#1e293b",
@@ -138,11 +143,18 @@ export default function TradingChart({
     });
     chartRef.current = chart;
 
+    const priceFormat = {
+      type: "price" as const,
+      precision: chartPrecision,
+      minMove: Number((10 ** -chartPrecision).toFixed(chartPrecision)),
+    };
+
     // 1. Ichimoku Kumo Cloud (under candlesticks)
     if (showIchimoku && showCloud && ichimoku.cloud.length > 0) {
       const cloudSeries = chart.addCustomSeries(new IchimokuCloudSeries(), {
         priceLineVisible: false,
         lastValueVisible: false,
+        priceFormat,
       });
       cloudSeries.setData(
         ichimoku.cloud.map((c) => ({
@@ -158,6 +170,7 @@ export default function TradingChart({
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
+        priceFormat,
       });
       spanASeries.setData(
         ichimoku.senkou_a.map((p) => ({ time: p.time as Time, value: p.value }))
@@ -169,30 +182,33 @@ export default function TradingChart({
         priceLineVisible: false,
         lastValueVisible: false,
         crosshairMarkerVisible: false,
+        priceFormat,
       });
       spanBSeries.setData(
         ichimoku.senkou_b_line.map((p) => ({ time: p.time as Time, value: p.value }))
       );
     }
 
-    // 2. Volume Histogram on bottom overlay
-    const volumeSeries = chart.addSeries(HistogramSeries, {
-      priceFormat: { type: "volume" },
-      priceScaleId: "volume",
-      priceLineVisible: false,
-      lastValueVisible: false,
-    });
-    chart.priceScale("volume").applyOptions({
-      scaleMargins: { top: 0.82, bottom: 0 },
-    });
-    volumeSeries.setData(
-      bars.map((b) => ({
-        time: b.time as Time,
-        value: b.volume,
-        color:
-          b.close >= b.open ? "rgba(38, 166, 154, 0.32)" : "rgba(239, 83, 80, 0.32)",
-      }))
-    );
+    // 2. Volume Histogram on bottom overlay (omitted for synthetic ratios with 0 volume)
+    if (hasVolume) {
+      const volumeSeries = chart.addSeries(HistogramSeries, {
+        priceFormat: { type: "volume" },
+        priceScaleId: "volume",
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+      chart.priceScale("volume").applyOptions({
+        scaleMargins: { top: 0.82, bottom: 0 },
+      });
+      volumeSeries.setData(
+        bars.map((b) => ({
+          time: b.time as Time,
+          value: b.volume,
+          color:
+            b.close >= b.open ? "rgba(38, 166, 154, 0.32)" : "rgba(239, 83, 80, 0.32)",
+        }))
+      );
+    }
 
     // 3. Candlesticks
     const candleSeries = chart.addSeries(CandlestickSeries, {
@@ -202,6 +218,7 @@ export default function TradingChart({
       borderDownColor: "#ef5350",
       wickUpColor: "#26a69a",
       wickDownColor: "#ef5350",
+      priceFormat,
     });
     candleSeries.setData(
       bars.map((b) => ({
@@ -221,6 +238,7 @@ export default function TradingChart({
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
+        priceFormat,
       });
       tenkanSeries.setData(
         ichimoku.tenkan_sen.map((p) => ({ time: p.time as Time, value: p.value }))
@@ -231,6 +249,7 @@ export default function TradingChart({
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
+        priceFormat,
       });
       kijunSeries.setData(
         ichimoku.kijun_sen.map((p) => ({ time: p.time as Time, value: p.value }))
@@ -244,6 +263,7 @@ export default function TradingChart({
         lineStyle: LineStyle.Dotted,
         priceLineVisible: false,
         lastValueVisible: false,
+        priceFormat,
       });
       chikouSeries.setData(
         ichimoku.chikou_span.map((p) => ({ time: p.time as Time, value: p.value }))
@@ -312,6 +332,8 @@ export default function TradingChart({
     barByTime,
     ichimokuByTime,
     returnMode,
+    chartPrecision,
+    hasVolume,
   ]);
 
   // Dynamically update up-bar percentile markers without tearing down the chart
@@ -370,16 +392,16 @@ export default function TradingChart({
           <>
             <span className="text-slate-400">{active.time}</span>
             <span>
-              O <strong className="text-slate-200">{active.open.toLocaleString()}</strong>
+              O <strong className="text-slate-200">{formatPrice(active.open, chartPrecision)}</strong>
             </span>
             <span>
-              H <strong className="text-slate-200">{active.high.toLocaleString()}</strong>
+              H <strong className="text-slate-200">{formatPrice(active.high, chartPrecision)}</strong>
             </span>
             <span>
-              L <strong className="text-slate-200">{active.low.toLocaleString()}</strong>
+              L <strong className="text-slate-200">{formatPrice(active.low, chartPrecision)}</strong>
             </span>
             <span>
-              C <strong className="text-slate-200">{active.close.toLocaleString()}</strong>
+              C <strong className="text-slate-200">{formatPrice(active.close, chartPrecision)}</strong>
             </span>
             {active.pct !== null && (
               <span
@@ -394,10 +416,14 @@ export default function TradingChart({
               </span>
             )}
             {showIchimoku && active.tenkan !== undefined && (
-              <span className="text-sky-400">T:{active.tenkan.toLocaleString()}</span>
+              <span className="text-sky-400">
+                T:{formatPrice(active.tenkan, chartPrecision)}
+              </span>
             )}
             {showIchimoku && active.kijun !== undefined && (
-              <span className="text-orange-400">K:{active.kijun.toLocaleString()}</span>
+              <span className="text-orange-400">
+                K:{formatPrice(active.kijun, chartPrecision)}
+              </span>
             )}
           </>
         )}

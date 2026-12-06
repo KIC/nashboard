@@ -183,6 +183,19 @@ class IndexQuote(BaseModel):
     last_date: str | None = None
 
 
+class RatioQuote(BaseModel):
+    id: str
+    name: str
+    numerator: str
+    denominator: str
+    expression: str
+    description: str = ""
+    last_close: float | None = None
+    prev_close: float | None = None
+    change_pct: float | None = None
+    last_date: str | None = None
+
+
 class CandleBar(BaseModel):
     time: str
     open: float

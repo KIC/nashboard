@@ -6,13 +6,15 @@
   - Initial seed pulls `5y` (plus `extra_warmup_days` when requested, e.g. `380d` for Volatility) or `max`, and sets `covered_since`.
   - Subsequent restarts / TTL expirations use `needs_recent_delta_sync` (trading-day & weekend freshness gate) and pull **only** `latest_date - 4d` (daily) or `-14d` (weekly) deltas — healing multi-day/week downtime gaps in one contiguous delta without re-fetching full history or unchanged weekend closes.
   - Only backfills earlier dates if requested range predates `covered_since` by >14 days (avoids re-backfilling newly listed tickers).
-- `sync_recent_quote_bars`: keeps 18-index watchlist quotes fresh via 4d deltas, skipping unnecessary weekend re-fetches once Friday's close is synced.
+- `sync_recent_quote_bars` / `sync_recent_quote_bars_batch`: keeps 18-index watchlist quotes and configured ratio component quotes fresh via shared `_sync_recent_delta` (4d deltas, symbol deduplication, and bounded concurrency), skipping unnecessary weekend re-fetches once Friday's close is synced.
 
-## Tab 3: World Indices
-- **Files**: `backend/app/services/indices.py`, `backend/app/routers/indices.py`, `frontend/src/components/IndicesTab.tsx`, `TradingChart.tsx`, `ichimokuSeries.ts`.
+## Tab 3: World Indices & Ratios
+- **Files**: `backend/app/services/indices.py`, `backend/app/routers/indices.py`, `config/ratios.yaml`, `frontend/src/components/IndicesTab.tsx`, `TradingChart.tsx`, `ichimokuSeries.ts`, `frontend/src/utils/format.ts`.
 - **Features**:
   - 18 whitelisted indices across Americas, Europe, Asia-Pacific (`INDEX_MAP`; unknown symbols → `404`).
-  - `TradingChart.tsx`: TradingView `lightweight-charts` v5 candlestick + volume chart, custom `IchimokuCloudSeries` (`ICustomSeriesPaneView`), forward/backward Ichimoku spans, and live `createSeriesMarkers` highlighting top `percentile` up-bars (`close_to_close` / `open_to_close`). Clicking any row in the flagged up-bar table centers the chart on that date.
+  - **Ratios** box directly beneath World Indices, loaded dynamically from `config/ratios.yaml` (`load_ratios_config`, whitelisted per YAML; unconfigured `ratio_id` → `404`), pre-populated with `GDX/GLD`, `SPY/GLD`, `LBR=F/GLD`, `GLD/SLV`.
+  - Synthetic ratio OHLC bars (`compute_ratio_bars`) inner-join aligned dates (`_canonical_bar_key` normalizes Sunday futures week-opens to Monday for `1wk` alignment), skip non-positive prices, compute `open = ao/bo`, `close = ac/bc`, `high = max(o, c, ah/bh)`, `low = min(o, c, al/bl)`, `volume = 0.0`, and keep 6-decimal Ichimoku precision.
+  - `TradingChart.tsx`: TradingView `lightweight-charts` v5 candlestick + conditional volume chart (volume histogram omitted when `volume == 0`), adaptive price-scale precision via `getPricePrecision` / `formatPrice`, custom `IchimokuCloudSeries` (`ICustomSeriesPaneView`), forward/backward Ichimoku spans, and live `createSeriesMarkers` highlighting top `percentile` up-bars (`close_to_close` / `open_to_close`). Clicking any row in the flagged up-bar table centers the chart on that date.
 
 ## Tab 4: Volatility
 - **Files**: `backend/app/services/volatility.py`, `backend/app/routers/volatility.py`, `frontend/src/components/VolatilityTab.tsx`, `VolatilityCharts.tsx`.

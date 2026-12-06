@@ -14,7 +14,8 @@ nashboard/
 ├── docker-compose.prod.yml                # Prebuilt GHCR pull + healthcheck for production
 ├── config/
 │   ├── news.yaml                          # Scheduled briefing YAML config (mounted :ro)
-│   └── heatmap.yaml                       # Scheduled heatmap YAML config (mounted :ro)
+│   ├── heatmap.yaml                       # Scheduled heatmap YAML config (mounted :ro)
+│   └── ratios.yaml                        # Configurable Market Ratios YAML config (mounted :ro)
 ├── prompts/
 │   └── news.prompt                        # User-owned daily briefing template ([DATE], [TODAY])
 ├── data/                                  # Gitignored host SQLite storage (nashboard.db + WAL)
@@ -46,7 +47,9 @@ nashboard/
         ├── App.tsx                        # 4-tab navigation + header health status
         ├── api/client.ts                  # Typed REST client
         ├── types/index.ts                 # Shared TS interfaces mirroring backend/app/models.py
-        ├── utils/sentiment.ts             # diverging red-slate-green color math
+        ├── utils/
+│         │   ├── sentiment.ts             # diverging red-slate-green color math
+│         │   └── format.ts                # adaptive price/ratio decimal precision formatting
         └── components/
             ├── NewsListTab.tsx            # Tab 1: Schedule sidebar, archive, spacious Markdown cards
             ├── HeatmapTab.tsx             # Tab 2: Controls, Treemap/Table switcher, Streamgraph, drawer
@@ -76,6 +79,8 @@ nashboard/
 | `GET /api/heatmap/history` | Public | Daily + moving-average time series by topic and by region |
 | `GET /api/indices/list` | Public | Quotes for the 18 whitelisted `WORLD_INDICES` |
 | `GET /api/indices/{symbol}/history` | Public (`404` if not in `INDEX_MAP`) | OHLCV bars, Ichimoku lines/cloud, up-bar percentile markers |
+| `GET /api/indices/ratios` | Public | Quotes for configured ratios from `config/ratios.yaml` |
+| `GET /api/indices/ratios/{ratio_id}/history` | Public (`404` if not in `config/ratios.yaml`) | Synthetic OHLC ratio bars, Ichimoku lines/cloud, up-bar percentile markers |
 | `GET /api/volatility/overview` | Public | SPY/VIX daily corr buffer, CBOE VX M1/M2 contango history, VIX3M spread, M1–M6 curve |
 
 ## SQLite Schema (`data/nashboard.db`, WAL mode)

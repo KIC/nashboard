@@ -9,6 +9,7 @@ import type {
   IndexQuote,
   NewsConfigResponse,
   OutletInfo,
+  RatioQuote,
   SnapshotSummary,
   VolatilityOverviewResponse,
 } from "../types";
@@ -32,6 +33,30 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     throw new Error(message);
   }
   return resp.json() as Promise<T>;
+}
+
+export interface HistoryQueryParams {
+  period: string;
+  interval: string;
+  percentile: number;
+  return_mode: "close_to_close" | "open_to_close";
+  tenkan: number;
+  kijun: number;
+  senkou_b: number;
+  displacement: number;
+}
+
+function buildHistoryQuery(params: HistoryQueryParams): string {
+  return new URLSearchParams({
+    period: params.period,
+    interval: params.interval,
+    percentile: String(params.percentile),
+    return_mode: params.return_mode,
+    tenkan: String(params.tenkan),
+    kijun: String(params.kijun),
+    senkou_b: String(params.senkou_b),
+    displacement: String(params.displacement),
+  }).toString();
 }
 
 export const api = {
@@ -92,31 +117,15 @@ export const api = {
 
   // Tab 3: Indices
   listIndices: () => requestJson<IndexQuote[]>("/api/indices/list"),
-  getIndexHistory: (params: {
-    symbol: string;
-    period: string;
-    interval: string;
-    percentile: number;
-    return_mode: "close_to_close" | "open_to_close";
-    tenkan: number;
-    kijun: number;
-    senkou_b: number;
-    displacement: number;
-  }) => {
-    const qs = new URLSearchParams({
-      period: params.period,
-      interval: params.interval,
-      percentile: String(params.percentile),
-      return_mode: params.return_mode,
-      tenkan: String(params.tenkan),
-      kijun: String(params.kijun),
-      senkou_b: String(params.senkou_b),
-      displacement: String(params.displacement),
-    });
-    return requestJson<IndexHistoryResponse>(
-      `/api/indices/${encodeURIComponent(params.symbol)}/history?${qs.toString()}`
-    );
-  },
+  getIndexHistory: (params: HistoryQueryParams & { symbol: string }) =>
+    requestJson<IndexHistoryResponse>(
+      `/api/indices/${encodeURIComponent(params.symbol)}/history?${buildHistoryQuery(params)}`
+    ),
+  listRatios: () => requestJson<RatioQuote[]>("/api/indices/ratios"),
+  getRatioHistory: (params: HistoryQueryParams & { ratioId: string }) =>
+    requestJson<IndexHistoryResponse>(
+      `/api/indices/ratios/${encodeURIComponent(params.ratioId)}/history?${buildHistoryQuery(params)}`
+    ),
 
   // Tab 4: Volatility
   getVolatilityOverview: (params: { period: string; window: number }) => {
