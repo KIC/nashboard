@@ -30,7 +30,7 @@ from app.services.openrouter import (
     cluster_and_score_headlines,
     discover_story_topics,
 )
-from app.services.outlets import REGIONS, WORLD_OUTLETS
+from app.services.outlets import DEFAULT_OUTLETS, REGIONS
 
 logger = logging.getLogger("nashboard.heatmap")
 
@@ -84,6 +84,7 @@ async def _fetch_single_outlet(
         resp.raise_for_status()
         parsed = feedparser.parse(resp.text)
         entries = getattr(parsed, "entries", []) or []
+        url_filter = (outlet.url_contains or "").strip().lower()
         results: list[dict[str, Any]] = []
         for entry in entries:
             if len(results) >= max_items:
@@ -91,6 +92,8 @@ async def _fetch_single_outlet(
             title = str(entry.get("title", "")).strip()
             url = str(entry.get("link", "")).strip()
             if not title or not url:
+                continue
+            if url_filter and url_filter not in url.lower():
                 continue
             dt = _parse_entry_datetime(entry)
             if not is_fresh_timestamp(dt, now_dt, max_age_hours=max_age_hours):
@@ -119,7 +122,9 @@ async def fetch_rss_headlines(
     max_per_outlet: int = 8,
     max_age_hours: int = 36,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    target_outlets = outlets or WORLD_OUTLETS
+    target_outlets = DEFAULT_OUTLETS if outlets is None else outlets
+    if not target_outlets:
+        return [], []
     async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
         tasks = [
             _fetch_single_outlet(
@@ -145,7 +150,12 @@ async def collect_snapshot(
     hm_cfg = load_heatmap_config(settings)
     target_model = hm_cfg.model
     max_age_hours = max(1, hm_cfg.max_article_age_hours)
-    raw_headlines, failed_outlets = await fetch_rss_headlines(max_age_hours=max_age_hours)
+    configured_outlets = hm_cfg.outlets
+    raw_headlines, failed_outlets = await fetch_rss_headlines(
+        outlets=configured_outlets,
+        max_age_hours=max_age_hours,
+    )
+    succeeded_outlets = max(0, len(configured_outlets) - len(failed_outlets))
     now_dt = datetime.now(UTC)
     collected_at = now_dt.isoformat()
     recent_cutoff = (now_dt - timedelta(hours=max(48, max_age_hours))).isoformat()
@@ -160,7 +170,7 @@ async def collect_snapshot(
             """,
             (
                 collected_at,
-                len(WORLD_OUTLETS) - len(failed_outlets),
+                succeeded_outlets,
                 json.dumps(failed_outlets),
                 len(raw_headlines),
                 target_model,
@@ -283,7 +293,7 @@ async def collect_snapshot(
     return SnapshotSummary(
         id=snapshot_id,
         collected_at=collected_at,
-        outlet_count=len(WORLD_OUTLETS) - len(failed_outlets),
+        outlet_count=succeeded_outlets,
         failed_outlets=failed_outlets,
         headline_count=len(raw_headlines),
         model=target_model,
@@ -333,6 +343,7 @@ def compute_heatmap_matrix(
     min_outlets: int = 1,
     include_other: bool = False,
     reference_day: date | None = None,
+    outlets: list[OutletInfo] | None = None,
 ) -> HeatmapMatrixResponse:
     cutoff = _cutoff_day(timeframe_days, reference_day=reference_day)
 
@@ -361,12 +372,25 @@ def compute_heatmap_matrix(
     if group_by == "region":
         columns = [HeatmapColumn(key=r, label=r, region=r) for r in REGIONS]
     else:
+        active_outlets = DEFAULT_OUTLETS if outlets is None else outlets
         seen_outlets = {r["outlet_id"] for r in rows}
         columns = [
             HeatmapColumn(key=o.id, label=o.name, region=o.region)
-            for o in WORLD_OUTLETS
+            for o in active_outlets
             if not seen_outlets or o.id in seen_outlets
         ]
+        known_ids = {c.key for c in columns}
+        for r in rows:
+            oid = r["outlet_id"]
+            if oid not in known_ids:
+                known_ids.add(oid)
+                columns.append(
+                    HeatmapColumn(
+                        key=oid,
+                        label=r["outlet_name"],
+                        region=r["region"],
+                    )
+                )
 
     col_label_map = {c.key: c.label for c in columns}
 
@@ -516,6 +540,7 @@ def compute_heatmap_history(
     region: str = "ALL",
     topic_slugs: list[str] | None = None,
     include_other: bool = False,
+    max_topics: int | None = 8,
     reference_day: date | None = None,
 ) -> HeatmapHistoryResponse:
     cutoff = _cutoff_day(timeframe_days, reference_day=reference_day)
@@ -573,9 +598,14 @@ def compute_heatmap_history(
     if topic_slugs:
         selected_slugs = [s for s in topic_slugs if s in topic_daily]
     else:
-        selected_slugs = [
-            slug for slug, _ in sorted(topic_counts.items(), key=lambda kv: kv[1], reverse=True)[:8]
+        ranked_slugs = [
+            slug
+            for slug, _ in sorted(topic_counts.items(), key=lambda kv: kv[1], reverse=True)
         ]
+        if max_topics is not None and max_topics > 0:
+            selected_slugs = ranked_slugs[:max_topics]
+        else:
+            selected_slugs = ranked_slugs
 
     topic_series = [
         _build_moving_series(

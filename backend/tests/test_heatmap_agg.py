@@ -4,6 +4,7 @@ from pathlib import Path
 from app.config import Settings, load_heatmap_config
 from app.db import get_conn, init_db
 from app.main import is_snapshot_stale
+from app.routers import heatmap as heatmap_router
 from app.services.heatmap import (
     compute_heatmap_history,
     compute_heatmap_matrix,
@@ -198,7 +199,8 @@ def test_load_heatmap_config_reads_yaml_file(tmp_path: Path):
         "refresh_hours: 4\n"
         "schedule_reference_time: 05:15\n"
         "schedule_timezone: Europe/Madrid\n"
-        "max_article_age_hours: 24\n",
+        "max_article_age_hours: 24\n"
+        "history_max_topics: 14\n",
         encoding="utf-8",
     )
     settings = Settings(heatmap_config_path=str(cfg_file))
@@ -208,3 +210,248 @@ def test_load_heatmap_config_reads_yaml_file(tmp_path: Path):
     assert cfg.schedule_reference_time == "05:15"
     assert cfg.schedule_timezone == "Europe/Madrid"
     assert cfg.max_article_age_hours == 24
+    assert cfg.history_max_topics == 14
+
+    # 0 must be preserved (unlimited), not clobbered to fallback 8
+    cfg_file.write_text("history_max_topics: 0\n", encoding="utf-8")
+    assert load_heatmap_config(settings).history_max_topics == 0
+
+    # Null / empty key falls back cleanly to default 8
+    cfg_file.write_text("history_max_topics:\n", encoding="utf-8")
+    assert load_heatmap_config(settings).history_max_topics == 8
+
+
+def _seed_many_topics_db(db_path: Path, topic_count: int = 10) -> None:
+    init_db(db_path)
+    with get_conn(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO heatmap_snapshots (collected_at, outlet_count, failed_outlets_json, headline_count, model)
+            VALUES ('2026-12-04T09:00:00Z', 4, '[]', 50, 'test-model')
+            """
+        )
+        snap_id = cur.lastrowid
+
+        for rank in range(1, topic_count + 1):
+            slug = f"topic-{rank:02d}"
+            label = f"Topic {rank:02d}"
+            mentions = topic_count + 1 - rank
+            for m in range(mentions):
+                hcur = conn.execute(
+                    """
+                    INSERT INTO headlines (snapshot_id, region, outlet_id, outlet_name, title, url, published_at, published_day)
+                    VALUES (?, 'USA', 'cnn', 'CNN', ?, ?, '2026-12-04T08:00:00Z', '2026-12-04')
+                    """,
+                    (snap_id, f"{label} #{m}", f"https://cnn.com/{slug}/{m}"),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO topic_mentions (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day)
+                    VALUES (?, ?, ?, ?, 'USA', 'cnn', 'CNN', 0.2, 'note', '2026-12-04')
+                    """,
+                    (snap_id, hcur.lastrowid, slug, label),
+                )
+
+
+def test_history_max_topics_cap_and_unlimited(tmp_path: Path):
+    db_path = tmp_path / "heatmap_many.db"
+    _seed_many_topics_db(db_path, topic_count=10)
+    ref = date(2026, 12, 4)
+
+    hist_8 = compute_heatmap_history(
+        db_path, timeframe_days=7, window_days=1, max_topics=8, reference_day=ref
+    )
+    assert [s.key for s in hist_8.topic_series] == [f"topic-{i:02d}" for i in range(1, 9)]
+
+    hist_4 = compute_heatmap_history(
+        db_path, timeframe_days=7, window_days=1, max_topics=4, reference_day=ref
+    )
+    assert [s.key for s in hist_4.topic_series] == [f"topic-{i:02d}" for i in range(1, 5)]
+
+    hist_0 = compute_heatmap_history(
+        db_path, timeframe_days=7, window_days=1, max_topics=0, reference_day=ref
+    )
+    assert len(hist_0.topic_series) == 10
+
+    hist_none = compute_heatmap_history(
+        db_path, timeframe_days=7, window_days=1, max_topics=None, reference_day=ref
+    )
+    assert len(hist_none.topic_series) == 10
+
+
+def test_heatmap_router_uses_yaml_history_max_topics(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "heatmap_router.db"
+    _seed_many_topics_db(db_path, topic_count=10)
+    cfg_file = tmp_path / "heatmap.yaml"
+    cfg_file.write_text("history_max_topics: 5\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        heatmap_router,
+        "get_settings",
+        lambda: Settings(db_path=str(db_path), heatmap_config_path=str(cfg_file)),
+    )
+
+    cfg_resp = heatmap_router.api_heatmap_config()
+    assert cfg_resp.history_max_topics == 5
+
+    hist_resp = heatmap_router.api_heatmap_history(
+        timeframe_days=0,
+        window_days=1,
+        region="ALL",
+        topics=None,
+        include_other=False,
+        max_topics=None,
+    )
+    assert [s.key for s in hist_resp.topic_series] == [f"topic-{i:02d}" for i in range(1, 6)]
+
+    # Explicit query override (0 = all) overrides YAML
+    hist_all = heatmap_router.api_heatmap_history(
+        timeframe_days=0,
+        window_days=1,
+        region="ALL",
+        topics=None,
+        include_other=False,
+        max_topics=0,
+    )
+    assert len(hist_all.topic_series) == 10
+
+
+def test_load_heatmap_config_outlets_yaml_and_live_reload(tmp_path: Path):
+    from app.services.outlets import DEFAULT_OUTLETS
+
+    # Real repo config/heatmap.yaml must load all 25 outlets (22 defaults + ZeroHedge Geo + 2 FX feeds)
+    repo_heatmap_yaml = Path(__file__).resolve().parents[2] / "config" / "heatmap.yaml"
+    repo_cfg = load_heatmap_config(Settings(heatmap_config_path=str(repo_heatmap_yaml)))
+    assert len(repo_cfg.outlets) == 25
+    by_id = {o.id: o for o in repo_cfg.outlets}
+    for d in DEFAULT_OUTLETS:
+        assert d.id in by_id
+        assert by_id[d.id].rss_url == d.rss_url
+    assert by_id["zerohedge_geo"].url_contains == "/geopolitical/"
+    assert by_id["investinglive"].rss_url == "https://investinglive.com/feed/news"
+    assert by_id["fxstreet"].rss_url == "https://www.fxstreet.com/rss/news"
+
+    # Omitting `outlets:` falls back to DEFAULT_OUTLETS
+    cfg_file = tmp_path / "heatmap.yaml"
+    cfg_file.write_text("history_max_topics: 6\n", encoding="utf-8")
+    settings = Settings(heatmap_config_path=str(cfg_file))
+    assert len(load_heatmap_config(settings).outlets) == len(DEFAULT_OUTLETS)
+
+    # Custom `outlets:` list parses optional fields, auto-IDs, region case, enabled=false, and skips malformed
+    cfg_file.write_text(
+        """
+outlets:
+  - name: Custom Daily
+    region: europe
+    rss_url: https://example.com/rss.xml
+  - name: Custom Daily
+    region: USA
+    rss_url: https://example.com/rss2.xml
+  - id: disabled_feed
+    name: Disabled Feed
+    region: Asia
+    rss_url: https://example.com/disabled.xml
+    enabled: false
+  - name: Missing URL
+    region: Rest
+""",
+        encoding="utf-8",
+    )
+    custom = load_heatmap_config(settings)
+    assert [o.id for o in custom.outlets] == ["custom_daily", "custom_daily-2"]
+    assert custom.outlets[0].region == "Europe"
+    assert custom.outlets[1].region == "USA"
+
+    # Explicit empty list disables all outlets without reverting to defaults
+    cfg_file.write_text("outlets: []\n", encoding="utf-8")
+    assert load_heatmap_config(settings).outlets == []
+
+
+def test_heatmap_router_outlets_and_matrix_use_yaml_outlets(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "heatmap_outlets.db"
+    _seed_heatmap_db(db_path)
+    cfg_file = tmp_path / "heatmap.yaml"
+    cfg_file.write_text(
+        """
+outlets:
+  - id: cnn
+    name: CNN Custom
+    region: USA
+    rss_url: https://cnn.com/rss.xml
+  - id: fresh_only
+    name: Fresh Outlet
+    region: Europe
+    rss_url: https://fresh.example/rss.xml
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        heatmap_router,
+        "get_settings",
+        lambda: Settings(db_path=str(db_path), heatmap_config_path=str(cfg_file)),
+    )
+
+    outlets = heatmap_router.api_list_outlets()
+    assert [o.id for o in outlets] == ["cnn", "fresh_only"]
+    assert outlets[0].name == "CNN Custom"
+
+    # group_by="outlet" includes configured outlets seen in DB AND historical DB outlets removed from YAML
+    matrix = heatmap_router.api_heatmap_matrix(
+        timeframe_days=0,
+        group_by="outlet",
+        sort_by="coverage",
+        min_mentions=1,
+        min_outlets=1,
+        include_other=False,
+    )
+    col_keys = [c.key for c in matrix.columns]
+    assert "cnn" in col_keys
+    assert "fox" in col_keys
+    assert "bbc" in col_keys
+    assert "nhk" in col_keys
+
+
+def test_fetch_single_outlet_respects_url_contains_filter():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.models import OutletInfo
+    from app.services.heatmap import _fetch_single_outlet
+
+    now_rfc = datetime.now(UTC).strftime("%a, %d %b %Y %H:%M:%S +0000")
+    rss_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>ZeroHedge</title>
+  <item>
+    <title>Markets Rally</title>
+    <link>https://www.zerohedge.com/markets/markets-rally</link>
+    <pubDate>{now_rfc}</pubDate>
+  </item>
+  <item>
+    <title>Geopolitical Flashpoint</title>
+    <link>https://www.zerohedge.com/geopolitical/flashpoint-update</link>
+    <pubDate>{now_rfc}</pubDate>
+  </item>
+</channel></rss>"""
+
+    mock_resp = MagicMock()
+    mock_resp.text = rss_xml
+    mock_resp.raise_for_status = MagicMock()
+    mock_client = AsyncMock()
+    mock_client.get = AsyncMock(return_value=mock_resp)
+
+    outlet = OutletInfo(
+        id="zerohedge_geo",
+        name="ZeroHedge Geopolitical",
+        region="USA",
+        country="USA",
+        rss_url="https://feeds.feedburner.com/zerohedge/feed",
+        homepage_url="https://www.zerohedge.com/geopolitical",
+        url_contains="/geopolitical/",
+    )
+
+    outlet_id, items, err = asyncio.run(_fetch_single_outlet(mock_client, outlet))
+    assert outlet_id == "zerohedge_geo"
+    assert err is None
+    assert len(items) == 1
+    assert items[0]["title"] == "Geopolitical Flashpoint"
+    assert items[0]["url"] == "https://www.zerohedge.com/geopolitical/flashpoint-update"

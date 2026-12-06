@@ -1,0 +1,38 @@
+# Configurable Market Ratios ("Indices" tab -> "Ratios" watchlist box).
+# Mounted read-only at /app/config/ratios.yaml — edits apply immediately on page refresh.
+#
+# Each entry defines a synthetic OHLC ratio (numerator / denominator) plotted with
+# candlesticks, Ichimoku Cloud, and biggest up-bar percentile markers.
+#
+# Supported entry formats:
+#   1. Full mapping:
+#        - name: Gold Miners / Gold
+#          numerator: GDX
+#          denominator: GLD
+#          description: Miners vs Gold ETF   # optional subtitle
+#   2. Shorthand mapping with expression:
+#        - expression: GDX/GLD
+#          name: Gold Miners / Gold          # optional (defaults to "GDX/GLD")
+#   3. Bare string shorthand:
+#        - GDX/GLD
+
+ratios:
+  - name: Gold Miners / Gold
+    numerator: GDX
+    denominator: GLD
+    description: Miners vs Gold ETF
+
+  - name: S&P 500 / Gold
+    numerator: SPY
+    denominator: GLD
+    description: US Equities vs Gold
+
+  - name: Lumber / Gold
+    numerator: LBR=F
+    denominator: GLD
+    description: Lumber Futures vs Gold
+
+  - name: Gold / Silver
+    numerator: GLD
+    denominator: SLV
+    description: Gold vs Silver ETF

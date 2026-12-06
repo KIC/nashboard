@@ -1,23 +1,29 @@
 import logging
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.models import OutletInfo
+from app.services.outlets import DEFAULT_OUTLETS, REGIONS
 
 logger = logging.getLogger("nashboard.config")
 
 
 class HeatmapConfig(BaseModel):
-    """Heatmap configuration loaded fresh from the bind-mounted config JSON."""
+    """Heatmap configuration loaded fresh from the bind-mounted config YAML."""
 
     model: str = "nvidia/nemotron-3.5-super-vl:free"
     refresh_hours: int = 6
     schedule_reference_time: str = "06:00"
     schedule_timezone: str = "UTC"
     max_article_age_hours: int = 36
+    history_max_topics: int = 8
+    outlets: list[OutletInfo] = Field(default_factory=lambda: list(DEFAULT_OUTLETS))
 
 
 class NewsConfig(BaseModel):
@@ -30,6 +36,65 @@ class NewsConfig(BaseModel):
     schedule_timezone: str = "UTC"
     web_search_max_results: int = 5
     web_search_max_total_results: int = 40
+
+
+def make_ratio_id(numerator: str, denominator: str) -> str:
+    """Build a URL-safe deterministic identifier from a numerator/denominator pair."""
+    clean_num = re.sub(r"[^a-z0-9]+", "-", numerator.strip().lower()).strip("-") or "sym"
+    clean_den = re.sub(r"[^a-z0-9]+", "-", denominator.strip().lower()).strip("-") or "sym"
+    return f"{clean_num}__{clean_den}"
+
+
+class RatioItem(BaseModel):
+    """Single configured market ratio (numerator / denominator)."""
+
+    id: str
+    name: str
+    numerator: str
+    denominator: str
+    description: str = ""
+
+    @property
+    def expression(self) -> str:
+        return f"{self.numerator}/{self.denominator}"
+
+
+class RatiosConfig(BaseModel):
+    """Configurable market ratios loaded fresh from the bind-mounted YAML file."""
+
+    ratios: list[RatioItem]
+
+
+DEFAULT_RATIOS: list[RatioItem] = [
+    RatioItem(
+        id=make_ratio_id("GDX", "GLD"),
+        name="Gold Miners / Gold",
+        numerator="GDX",
+        denominator="GLD",
+        description="Miners vs Gold ETF",
+    ),
+    RatioItem(
+        id=make_ratio_id("SPY", "GLD"),
+        name="S&P 500 / Gold",
+        numerator="SPY",
+        denominator="GLD",
+        description="US Equities vs Gold",
+    ),
+    RatioItem(
+        id=make_ratio_id("LBR=F", "GLD"),
+        name="Lumber / Gold",
+        numerator="LBR=F",
+        denominator="GLD",
+        description="Lumber Futures vs Gold",
+    ),
+    RatioItem(
+        id=make_ratio_id("GLD", "SLV"),
+        name="Gold / Silver",
+        numerator="GLD",
+        denominator="SLV",
+        description="Gold vs Silver ETF",
+    ),
+]
 
 
 class Settings(BaseSettings):
@@ -50,11 +115,13 @@ class Settings(BaseSettings):
     news_prompt_path: str = "../prompts/news.prompt"
     news_config_path: str = "../config/news.yaml"
     heatmap_config_path: str = "../config/heatmap.yaml"
+    ratios_config_path: str = "../config/ratios.yaml"
     static_dir: str = "../frontend/dist"
     news_refresh_hours: int = 6
     news_lookback_days: int = 1
     heatmap_refresh_hours: int = 6
     heatmap_max_article_age_hours: int = 36
+    heatmap_history_max_topics: int = 8
     schedule_reference_time: str = "06:00"
     schedule_timezone: str = "UTC"
     index_cache_ttl_seconds: int = 900
@@ -79,21 +146,25 @@ class Settings(BaseSettings):
             return prompts_candidate
         return root / "news.prompt"
 
-    @property
-    def resolved_news_config_path(self) -> Path:
-        p = Path(self.news_config_path)
+    @staticmethod
+    def _resolve_config_path(raw_path: str, filename: str) -> Path:
+        p = Path(raw_path)
         if p.exists():
             return p.resolve()
         root = Path(__file__).resolve().parents[2]
-        return root / "config" / "news.yaml"
+        return root / "config" / filename
+
+    @property
+    def resolved_news_config_path(self) -> Path:
+        return self._resolve_config_path(self.news_config_path, "news.yaml")
 
     @property
     def resolved_heatmap_config_path(self) -> Path:
-        p = Path(self.heatmap_config_path)
-        if p.exists():
-            return p.resolve()
-        root = Path(__file__).resolve().parents[2]
-        return root / "config" / "heatmap.yaml"
+        return self._resolve_config_path(self.heatmap_config_path, "heatmap.yaml")
+
+    @property
+    def resolved_ratios_config_path(self) -> Path:
+        return self._resolve_config_path(self.ratios_config_path, "ratios.yaml")
 
     @property
     def resolved_static_dir(self) -> Path:
@@ -118,6 +189,55 @@ def _normalize_reference_time(raw_val: object, fallback: str) -> str:
     return text or fallback
 
 
+def _parse_heatmap_outlets(raw_outlets: Any, cfg_path: Path) -> list[OutletInfo]:
+    if raw_outlets is None:
+        return []
+    if not isinstance(raw_outlets, list):
+        logger.warning("'outlets' must be a list in %s; using default outlets", cfg_path)
+        return list(DEFAULT_OUTLETS)
+
+    region_map = {r.lower(): r for r in REGIONS}
+    outlets: list[OutletInfo] = []
+    seen_ids: dict[str, int] = {}
+
+    for entry in raw_outlets:
+        if not isinstance(entry, dict):
+            logger.warning("Skipping non-mapping outlet entry %r in %s", entry, cfg_path)
+            continue
+        if entry.get("enabled") is False:
+            continue
+
+        name = str(entry.get("name") or "").strip()
+        rss_url = str(entry.get("rss_url") or "").strip()
+        raw_region = str(entry.get("region") or "").strip()
+        canonical_region = region_map.get(raw_region.lower())
+        if not name or not rss_url or canonical_region is None:
+            logger.warning("Skipping malformed outlet entry %r in %s", entry, cfg_path)
+            continue
+
+        raw_id = str(entry.get("id") or "").strip()
+        base_id = raw_id or (re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "outlet")
+        count = seen_ids.get(base_id, 0) + 1
+        seen_ids[base_id] = count
+        outlet_id = base_id if count == 1 else f"{base_id}-{count}"
+
+        country = str(entry.get("country") or "").strip()
+        homepage_url = str(entry.get("homepage_url") or "").strip()
+        raw_filter = str(entry.get("url_contains") or "").strip()
+        outlets.append(
+            OutletInfo(
+                id=outlet_id,
+                name=name,
+                region=canonical_region,  # type: ignore[arg-type]
+                country=country,
+                rss_url=rss_url,
+                homepage_url=homepage_url,
+                url_contains=raw_filter or None,
+            )
+        )
+    return outlets
+
+
 def load_heatmap_config(settings: Settings) -> HeatmapConfig:
     """Read heatmap config from disk on demand so host edits apply immediately."""
     cfg_path = settings.resolved_heatmap_config_path
@@ -127,6 +247,8 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
         schedule_reference_time=settings.schedule_reference_time,
         schedule_timezone=settings.schedule_timezone,
         max_article_age_hours=settings.heatmap_max_article_age_hours,
+        history_max_topics=max(0, int(settings.heatmap_history_max_topics)),
+        outlets=list(DEFAULT_OUTLETS),
     )
     if not cfg_path.is_file():
         return fallback
@@ -134,6 +256,17 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
         raw = _load_yaml_mapping(cfg_path)
         if raw is None:
             return fallback
+        raw_max_topics = raw.get("history_max_topics")
+        history_max_topics = (
+            fallback.history_max_topics
+            if raw_max_topics is None
+            else max(0, int(raw_max_topics))
+        )
+        outlets = (
+            _parse_heatmap_outlets(raw.get("outlets"), cfg_path)
+            if "outlets" in raw
+            else list(DEFAULT_OUTLETS)
+        )
         return HeatmapConfig(
             model=str(raw.get("model") or fallback.model).strip(),
             refresh_hours=int(raw.get("refresh_hours", fallback.refresh_hours)),
@@ -146,6 +279,8 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
             max_article_age_hours=int(
                 raw.get("max_article_age_hours", fallback.max_article_age_hours)
             ),
+            history_max_topics=history_max_topics,
+            outlets=outlets,
         )
     except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
         logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
@@ -187,6 +322,100 @@ def load_news_config(settings: Settings) -> NewsConfig:
                 raw.get("web_search_max_total_results", fallback.web_search_max_total_results)
             ),
         )
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
+        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
+        return fallback
+
+
+def _parse_ratio_expression(expr: str) -> tuple[str, str] | None:
+    parts = [part.strip() for part in expr.split("/")]
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return None
+    return parts[0], parts[1]
+
+
+def load_ratios_config(settings: Settings) -> RatiosConfig:
+    """Read ratios config from disk on demand so host edits apply immediately."""
+    cfg_path = settings.resolved_ratios_config_path
+    fallback = RatiosConfig(ratios=list(DEFAULT_RATIOS))
+    if not cfg_path.is_file():
+        return fallback
+    try:
+        raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+        if raw is None:
+            return RatiosConfig(ratios=[])
+        if isinstance(raw, dict):
+            raw_list = raw.get("ratios")
+            if raw_list is None:
+                return RatiosConfig(ratios=[])
+        elif isinstance(raw, list):
+            raw_list = raw
+        else:
+            logger.warning("Unexpected top-level structure in %s; using fallback config", cfg_path)
+            return fallback
+
+        if not isinstance(raw_list, list):
+            logger.warning("'ratios' must be a list in %s; using fallback config", cfg_path)
+            return fallback
+
+        items: list[RatioItem] = []
+        seen_ids: dict[str, int] = {}
+        for entry in raw_list:
+            numerator = ""
+            denominator = ""
+            name = ""
+            description = ""
+            explicit_id: str | None = None
+
+            if isinstance(entry, str):
+                parsed = _parse_ratio_expression(entry)
+                if not parsed:
+                    logger.warning("Skipping malformed ratio string %r in %s", entry, cfg_path)
+                    continue
+                numerator, denominator = parsed
+                name = f"{numerator}/{denominator}"
+            elif isinstance(entry, dict):
+                raw_num = entry.get("numerator")
+                raw_den = entry.get("denominator")
+                if raw_num is not None and raw_den is not None:
+                    numerator = str(raw_num).strip()
+                    denominator = str(raw_den).strip()
+                elif entry.get("expression") is not None:
+                    parsed = _parse_ratio_expression(str(entry.get("expression")))
+                    if parsed:
+                        numerator, denominator = parsed
+
+                if not numerator or not denominator:
+                    logger.warning("Skipping malformed ratio entry %r in %s", entry, cfg_path)
+                    continue
+
+                raw_name = entry.get("name")
+                name = str(raw_name).strip() if raw_name is not None and str(raw_name).strip() else f"{numerator}/{denominator}"
+                raw_desc = entry.get("description")
+                description = str(raw_desc).strip() if raw_desc is not None else ""
+                raw_id = entry.get("id")
+                if raw_id is not None and str(raw_id).strip():
+                    explicit_id = str(raw_id).strip()
+            else:
+                logger.warning("Skipping unsupported ratio entry %r in %s", entry, cfg_path)
+                continue
+
+            base_id = explicit_id or make_ratio_id(numerator, denominator)
+            count = seen_ids.get(base_id, 0) + 1
+            seen_ids[base_id] = count
+            ratio_id = base_id if count == 1 else f"{base_id}-{count}"
+
+            items.append(
+                RatioItem(
+                    id=ratio_id,
+                    name=name,
+                    numerator=numerator,
+                    denominator=denominator,
+                    description=description,
+                )
+            )
+
+        return RatiosConfig(ratios=items)
     except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
         logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
         return fallback

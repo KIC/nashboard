@@ -53,6 +53,7 @@ export interface OutletInfo {
   country: string;
   rss_url: string;
   homepage_url: string;
+  url_contains?: string | null;
 }
 
 export interface SnapshotSummary {
@@ -72,6 +73,7 @@ export interface HeatmapConfigResponse {
   schedule_slots: string[];
   next_run_at: string | null;
   max_article_age_hours: number;
+  history_max_topics: number;
   config_path: string;
 }
 
@@ -162,6 +164,19 @@ export interface IndexQuote {
   region: "Americas" | "Europe" | "Asia-Pacific";
   country: string;
   currency: string;
+  last_close: number | null;
+  prev_close: number | null;
+  change_pct: number | null;
+  last_date: string | null;
+}
+
+export interface RatioQuote {
+  id: string;
+  name: string;
+  numerator: string;
+  denominator: string;
+  expression: string;
+  description: string;
   last_close: number | null;
   prev_close: number | null;
   change_pct: number | null;
@@ -266,6 +281,13 @@ export interface FuturesCurvePoint {
   is_spot: boolean;
 }
 
+export interface VvixPoint {
+  time: string;
+  close: number;
+  change: number | null;
+  change_pct: number | null;
+}
+
 export interface VolatilitySummary {
   spy_close: number | null;
   spy_return_pct: number | null;
@@ -290,6 +312,9 @@ export interface VolatilitySummary {
   vix3m_spread_pts: number | null;
   vix3m_spread_pct: number | null;
   futures_source: "cboe_vx" | "vix3m_fallback";
+  vvix_close: number | null;
+  vvix_change: number | null;
+  vvix_avg: number | null;
 }
 
 export interface VolatilityOverviewResponse {
@@ -301,4 +326,5 @@ export interface VolatilityOverviewResponse {
   daily_series: VolatilityDailyPoint[];
   term_structure_history: TermStructurePoint[];
   current_curve: FuturesCurvePoint[];
+  vvix_series: VvixPoint[];
 }

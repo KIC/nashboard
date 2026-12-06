@@ -17,3 +17,197 @@ schedule_timezone: UTC
 
 # Maximum age (in hours) for RSS feed items; older, undated, or future-dated entries are dropped.
 max_article_age_hours: 36
+
+# Maximum number of top topics shown in the Historic Evolution timeseries (0 = show all topics).
+history_max_topics: 12
+
+# RSS media outlets collected on each heatmap snapshot.
+# Required fields: name, region (USA | Europe | Asia | Rest), rss_url.
+# Optional fields: id (auto-slugified from name if omitted), country, homepage_url,
+#                  enabled (default true), url_contains (case-insensitive link filter).
+outlets:
+  # USA
+  - id: nyt
+    name: NYT World
+    region: USA
+    country: USA
+    rss_url: https://rss.nytimes.com/services/xml/rss/nyt/World.xml
+    homepage_url: https://www.nytimes.com/section/world
+
+  - id: fox
+    name: Fox News
+    region: USA
+    country: USA
+    rss_url: https://moxie.foxnews.com/google-publisher/world.xml
+    homepage_url: https://www.foxnews.com/world
+
+  - id: npr
+    name: NPR
+    region: USA
+    country: USA
+    rss_url: https://feeds.npr.org/1004/rss.xml
+    homepage_url: https://www.npr.org/sections/world/
+
+  - id: cnbc
+    name: CNBC
+    region: USA
+    country: USA
+    rss_url: https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362
+    homepage_url: https://www.cnbc.com/world/
+
+  - id: abc_us
+    name: ABC News
+    region: USA
+    country: USA
+    rss_url: https://abcnews.go.com/abcnews/internationalheadlines
+    homepage_url: https://abcnews.go.com/International
+
+  - id: zerohedge_geo
+    name: ZeroHedge Geopolitical
+    region: USA
+    country: USA
+    rss_url: https://feeds.feedburner.com/zerohedge/feed
+    homepage_url: https://www.zerohedge.com/geopolitical
+    url_contains: /geopolitical/
+
+  - id: investinglive
+    name: investingLive (ForexLive)
+    region: USA
+    country: Global
+    rss_url: https://investinglive.com/feed/news
+    homepage_url: https://investinglive.com/news/
+
+  # Europe
+  - id: bbc
+    name: BBC News
+    region: Europe
+    country: UK
+    rss_url: https://feeds.bbci.co.uk/news/world/rss.xml
+    homepage_url: https://www.bbc.com/news/world
+
+  - id: euronews
+    name: Euronews
+    region: Europe
+    country: EU
+    rss_url: https://www.euronews.com/rss?format=mrss&level=theme&name=news
+    homepage_url: https://www.euronews.com
+
+  - id: dw
+    name: DW
+    region: Europe
+    country: Germany
+    rss_url: https://rss.dw.com/rdf/rss-en-world
+    homepage_url: https://www.dw.com/en/top-stories/s-9097
+
+  - id: france24
+    name: France 24
+    region: Europe
+    country: France
+    rss_url: https://www.france24.com/en/rss
+    homepage_url: https://www.france24.com/en/
+
+  - id: sky
+    name: Sky News
+    region: Europe
+    country: UK
+    rss_url: https://feeds.skynews.com/feeds/rss/world.xml
+    homepage_url: https://news.sky.com/world
+
+  - id: elpais
+    name: El País
+    region: Europe
+    country: Spain
+    rss_url: https://feeds.elpais.com/mrss-s/pages/ep/site/english.elpais.com/portada
+    homepage_url: https://english.elpais.com/
+
+  - id: fxstreet
+    name: FXStreet News
+    region: Europe
+    country: Spain/Global
+    rss_url: https://www.fxstreet.com/rss/news
+    homepage_url: https://www.fxstreet.com/news
+
+  # Asia
+  - id: japantimes
+    name: Japan Times
+    region: Asia
+    country: Japan
+    rss_url: https://www.japantimes.co.jp/feed/
+    homepage_url: https://www.japantimes.co.jp
+
+  - id: cna
+    name: CNA
+    region: Asia
+    country: Singapore
+    rss_url: https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=6511
+    homepage_url: https://www.channelnewsasia.com/world
+
+  - id: cgtn
+    name: CGTN
+    region: Asia
+    country: China
+    rss_url: https://www.cgtn.com/subscribe/rss/section/world.xml
+    homepage_url: https://www.cgtn.com/world
+
+  - id: ndtv
+    name: NDTV
+    region: Asia
+    country: India
+    rss_url: https://feeds.feedburner.com/ndtvnews-world-news
+    homepage_url: https://www.ndtv.com/world-news
+
+  - id: scmp
+    name: SCMP
+    region: Asia
+    country: Hong Kong
+    rss_url: https://www.scmp.com/rss/91/feed
+    homepage_url: https://www.scmp.com/news/world
+
+  # Rest of World
+  - id: aljazeera
+    name: Al Jazeera
+    region: Rest
+    country: Qatar
+    rss_url: https://www.aljazeera.com/xml/rss/all.xml
+    homepage_url: https://www.aljazeera.com
+
+  - id: mee
+    name: Middle East Eye
+    region: Rest
+    country: UK/MENA
+    rss_url: https://www.middleeasteye.net/rss
+    homepage_url: https://www.middleeasteye.net
+
+  - id: jpost
+    name: Jerusalem Post
+    region: Rest
+    country: Israel
+    rss_url: https://www.jpost.com/Rss/RssFeedsFrontPage.aspx
+    homepage_url: https://www.jpost.com
+
+  - id: abc_au
+    name: ABC News AU
+    region: Rest
+    country: Australia
+    rss_url: https://www.abc.net.au/news/feed/51120/rss.xml
+    homepage_url: https://www.abc.net.au/news/world
+
+  - id: africanews
+    name: Africanews
+    region: Rest
+    country: Pan-Africa
+    rss_url: https://www.africanews.com/feed/
+    homepage_url: https://www.africanews.com
+
+  - id: batimes
+    name: BA Times
+    region: Rest
+    country: Argentina
+    rss_url: https://www.batimes.com.ar/feed
+    homepage_url: https://www.batimes.com.ar/
+
+  # Additional verified free FX RSS feeds you can enable as needed:
+  # - https://investinglive.com/feed/forex
+  # - https://investinglive.com/feed/centralbank
+  # - https://www.investing.com/rss/news_1.rss
+  # - https://www.actionforex.com/feed/

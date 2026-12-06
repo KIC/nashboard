@@ -2,8 +2,9 @@ from app.models import OutletInfo
 
 REGIONS: tuple[str, ...] = ("USA", "Europe", "Asia", "Rest")
 
-# Major world news channels modeled after Wikipedia's "List of world news channels"
-WORLD_OUTLETS: list[OutletInfo] = [
+# Default world news channels modeled after Wikipedia's "List of world news channels"
+# Used as fallback when `outlets` is omitted from config/heatmap.yaml.
+DEFAULT_OUTLETS: list[OutletInfo] = [
     # USA
     OutletInfo(
         id="nyt",
@@ -185,3 +186,5 @@ WORLD_OUTLETS: list[OutletInfo] = [
         homepage_url="https://www.batimes.com.ar/",
     ),
 ]
+
+WORLD_OUTLETS: list[OutletInfo] = DEFAULT_OUTLETS
