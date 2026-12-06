@@ -14,7 +14,7 @@ nashboard/
 ├── docker-compose.prod.yml                # Prebuilt GHCR pull + healthcheck for production
 ├── config/
 │   ├── news.yaml                          # Scheduled briefing YAML config (mounted :ro)
-│   ├── heatmap.yaml                       # Scheduled heatmap YAML config (mounted :ro)
+│   ├── heatmap.yaml                       # Scheduled heatmap + RSS outlets YAML config (mounted :ro)
 │   └── ratios.yaml                        # Configurable Market Ratios YAML config (mounted :ro)
 ├── prompts/
 │   └── news.prompt                        # User-owned daily briefing template ([DATE], [TODAY])
@@ -33,7 +33,7 @@ nashboard/
 │   │   └── services/
 │   │       ├── openrouter.py              # Web-search briefing + two-pass LLM clustering
 │   │       ├── news_list.py               # Briefing prompt rendering (t - lookback_days) & archive
-│   │       ├── outlets.py                 # 22 global RSS feeds across USA, Europe, Asia, Rest
+│   │       ├── outlets.py                 # Default 22 global RSS feeds fallback across USA, Europe, Asia, Rest
 │   │       ├── heatmap.py                 # RSS collection, 36h freshness gate, matrix & history agg
 │   │       ├── scheduler.py               # Wall-clock reference-time slot & trigger math
 │   │       ├── market_store.py            # Incremental SQLite OHLCV bar store + delta sync
@@ -72,7 +72,7 @@ nashboard/
 | `GET /api/news/briefings/{briefing_date}` | Public | Full Markdown briefing, rendered prompt, and web-search citations |
 | `POST /api/news/generate` | `X-Admin-Token` (`403` default) | Force/run briefing generation on demand |
 | `GET /api/heatmap/config` | Public | Resolved `config/heatmap.yaml`, `schedule_slots`, `next_run_at`, `max_article_age_hours`, `history_max_topics` |
-| `GET /api/heatmap/outlets` | Public | List of 22 RSS outlets |
+| `GET /api/heatmap/outlets` | Public | List of configured RSS outlets from `config/heatmap.yaml` |
 | `GET /api/heatmap/snapshots` | Public | Recent collection runs + failed outlets |
 | `POST /api/heatmap/collect` | `X-Admin-Token` (`403` default) | Trigger immediate RSS collection & scoring |
 | `GET /api/heatmap/matrix` | Public | Aggregated topic × region/outlet matrix with articles & disagreement metrics |

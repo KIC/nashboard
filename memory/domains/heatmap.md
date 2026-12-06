@@ -1,14 +1,14 @@
 # Domain: Global News Heatmap (Tab 2 — "Heatmap")
 
 ## Key Files
-- RSS outlets catalog: `backend/app/services/outlets.py` (22 live outlets across `USA`, `Europe`, `Asia`, `Rest`).
+- RSS outlets catalog: `config/heatmap.yaml` (`outlets:` list, 22 migrated outlets across `USA`, `Europe`, `Asia`, `Rest`), with `backend/app/services/outlets.py` (`DEFAULT_OUTLETS`) as fallback when omitted.
 - Collection, freshness & aggregation: `backend/app/services/heatmap.py`.
 - Two-pass LLM clustering: `backend/app/services/openrouter.py` (`discover_story_topics`, `cluster_and_score_headlines`, `_parse_assignments_json`).
 - Config & API: `config/heatmap.yaml`, `backend/app/routers/heatmap.py`.
 - Frontend: `frontend/src/components/HeatmapTab.tsx`, `NewsTreemap.tsx`, `TopicStreamgraph.tsx`, `frontend/src/utils/sentiment.ts`.
 
 ## Data Collection & Two-Pass Pipeline
-1. Fetches all 22 RSS feeds concurrently; `is_fresh_timestamp` rejects entries with missing timestamps, >2h future timestamps, or age > `max_article_age_hours` (36h default).
+1. Fetches all enabled RSS feeds configured in `config/heatmap.yaml` concurrently; `is_fresh_timestamp` rejects entries with missing timestamps, >2h future timestamps, or age > `max_article_age_hours` (36h default).
 2. Deduplicates headlines against `headlines(outlet_id, url)`.
 3. Selects only recent unscored headlines (`published_at >= cutoff`) to prevent old rows from re-entering history.
 4. **Pass 1 (`discover_story_topics`)**: Generates canonical story slugs/labels without a fixed bucket cap and forbids vague geography buckets.

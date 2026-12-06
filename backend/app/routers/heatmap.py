@@ -19,7 +19,6 @@ from app.services.heatmap import (
     list_snapshots,
 )
 from app.services.openrouter import OpenRouterError
-from app.services.outlets import WORLD_OUTLETS
 from app.services.scheduler import compute_schedule_slots
 
 router = APIRouter(prefix="/api/heatmap", tags=["heatmap"])
@@ -27,7 +26,7 @@ router = APIRouter(prefix="/api/heatmap", tags=["heatmap"])
 
 @router.get("/outlets", response_model=list[OutletInfo])
 def api_list_outlets():
-    return WORLD_OUTLETS
+    return load_heatmap_config(get_settings()).outlets
 
 
 @router.get("/config", response_model=HeatmapConfigResponse)
@@ -86,14 +85,17 @@ def api_heatmap_matrix(
     min_outlets: int = Query(default=1, ge=1, le=20),
     include_other: bool = Query(default=False),
 ):
+    settings = get_settings()
+    cfg = load_heatmap_config(settings)
     return compute_heatmap_matrix(
-        db_path=get_settings().resolved_db_path,
+        db_path=settings.resolved_db_path,
         timeframe_days=timeframe_days,
         group_by=group_by,
         sort_by=sort_by,
         min_mentions=min_mentions,
         min_outlets=min_outlets,
         include_other=include_other,
+        outlets=cfg.outlets,
     )
 
 

@@ -5,14 +5,17 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.models import OutletInfo
+from app.services.outlets import DEFAULT_OUTLETS, REGIONS
 
 logger = logging.getLogger("nashboard.config")
 
 
 class HeatmapConfig(BaseModel):
-    """Heatmap configuration loaded fresh from the bind-mounted config JSON."""
+    """Heatmap configuration loaded fresh from the bind-mounted config YAML."""
 
     model: str = "nvidia/nemotron-3.5-super-vl:free"
     refresh_hours: int = 6
@@ -20,6 +23,7 @@ class HeatmapConfig(BaseModel):
     schedule_timezone: str = "UTC"
     max_article_age_hours: int = 36
     history_max_topics: int = 8
+    outlets: list[OutletInfo] = Field(default_factory=lambda: list(DEFAULT_OUTLETS))
 
 
 class NewsConfig(BaseModel):
@@ -185,6 +189,53 @@ def _normalize_reference_time(raw_val: object, fallback: str) -> str:
     return text or fallback
 
 
+def _parse_heatmap_outlets(raw_outlets: Any, cfg_path: Path) -> list[OutletInfo]:
+    if raw_outlets is None:
+        return []
+    if not isinstance(raw_outlets, list):
+        logger.warning("'outlets' must be a list in %s; using default outlets", cfg_path)
+        return list(DEFAULT_OUTLETS)
+
+    region_map = {r.lower(): r for r in REGIONS}
+    outlets: list[OutletInfo] = []
+    seen_ids: dict[str, int] = {}
+
+    for entry in raw_outlets:
+        if not isinstance(entry, dict):
+            logger.warning("Skipping non-mapping outlet entry %r in %s", entry, cfg_path)
+            continue
+        if entry.get("enabled") is False:
+            continue
+
+        name = str(entry.get("name") or "").strip()
+        rss_url = str(entry.get("rss_url") or "").strip()
+        raw_region = str(entry.get("region") or "").strip()
+        canonical_region = region_map.get(raw_region.lower())
+        if not name or not rss_url or canonical_region is None:
+            logger.warning("Skipping malformed outlet entry %r in %s", entry, cfg_path)
+            continue
+
+        raw_id = str(entry.get("id") or "").strip()
+        base_id = raw_id or (re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "outlet")
+        count = seen_ids.get(base_id, 0) + 1
+        seen_ids[base_id] = count
+        outlet_id = base_id if count == 1 else f"{base_id}-{count}"
+
+        country = str(entry.get("country") or "").strip()
+        homepage_url = str(entry.get("homepage_url") or "").strip()
+        outlets.append(
+            OutletInfo(
+                id=outlet_id,
+                name=name,
+                region=canonical_region,  # type: ignore[arg-type]
+                country=country,
+                rss_url=rss_url,
+                homepage_url=homepage_url,
+            )
+        )
+    return outlets
+
+
 def load_heatmap_config(settings: Settings) -> HeatmapConfig:
     """Read heatmap config from disk on demand so host edits apply immediately."""
     cfg_path = settings.resolved_heatmap_config_path
@@ -195,6 +246,7 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
         schedule_timezone=settings.schedule_timezone,
         max_article_age_hours=settings.heatmap_max_article_age_hours,
         history_max_topics=max(0, int(settings.heatmap_history_max_topics)),
+        outlets=list(DEFAULT_OUTLETS),
     )
     if not cfg_path.is_file():
         return fallback
@@ -207,6 +259,11 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
             fallback.history_max_topics
             if raw_max_topics is None
             else max(0, int(raw_max_topics))
+        )
+        outlets = (
+            _parse_heatmap_outlets(raw.get("outlets"), cfg_path)
+            if "outlets" in raw
+            else list(DEFAULT_OUTLETS)
         )
         return HeatmapConfig(
             model=str(raw.get("model") or fallback.model).strip(),
@@ -221,6 +278,7 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
                 raw.get("max_article_age_hours", fallback.max_article_age_hours)
             ),
             history_max_topics=history_max_topics,
+            outlets=outlets,
         )
     except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
         logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)

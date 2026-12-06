@@ -314,3 +314,94 @@ def test_heatmap_router_uses_yaml_history_max_topics(tmp_path: Path, monkeypatch
         max_topics=0,
     )
     assert len(hist_all.topic_series) == 10
+
+
+def test_load_heatmap_config_outlets_yaml_and_live_reload(tmp_path: Path):
+    from app.services.outlets import DEFAULT_OUTLETS
+
+    # Real repo config/heatmap.yaml must load all 22 migrated outlets matching DEFAULT_OUTLETS
+    repo_heatmap_yaml = Path(__file__).resolve().parents[2] / "config" / "heatmap.yaml"
+    repo_cfg = load_heatmap_config(Settings(heatmap_config_path=str(repo_heatmap_yaml)))
+    assert len(repo_cfg.outlets) == 22
+    assert [(o.id, o.name, o.region, o.rss_url) for o in repo_cfg.outlets] == [
+        (o.id, o.name, o.region, o.rss_url) for o in DEFAULT_OUTLETS
+    ]
+
+    # Omitting `outlets:` falls back to DEFAULT_OUTLETS
+    cfg_file = tmp_path / "heatmap.yaml"
+    cfg_file.write_text("history_max_topics: 6\n", encoding="utf-8")
+    settings = Settings(heatmap_config_path=str(cfg_file))
+    assert len(load_heatmap_config(settings).outlets) == len(DEFAULT_OUTLETS)
+
+    # Custom `outlets:` list parses optional fields, auto-IDs, region case, enabled=false, and skips malformed
+    cfg_file.write_text(
+        """
+outlets:
+  - name: Custom Daily
+    region: europe
+    rss_url: https://example.com/rss.xml
+  - name: Custom Daily
+    region: USA
+    rss_url: https://example.com/rss2.xml
+  - id: disabled_feed
+    name: Disabled Feed
+    region: Asia
+    rss_url: https://example.com/disabled.xml
+    enabled: false
+  - name: Missing URL
+    region: Rest
+""",
+        encoding="utf-8",
+    )
+    custom = load_heatmap_config(settings)
+    assert [o.id for o in custom.outlets] == ["custom_daily", "custom_daily-2"]
+    assert custom.outlets[0].region == "Europe"
+    assert custom.outlets[1].region == "USA"
+
+    # Explicit empty list disables all outlets without reverting to defaults
+    cfg_file.write_text("outlets: []\n", encoding="utf-8")
+    assert load_heatmap_config(settings).outlets == []
+
+
+def test_heatmap_router_outlets_and_matrix_use_yaml_outlets(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "heatmap_outlets.db"
+    _seed_heatmap_db(db_path)
+    cfg_file = tmp_path / "heatmap.yaml"
+    cfg_file.write_text(
+        """
+outlets:
+  - id: cnn
+    name: CNN Custom
+    region: USA
+    rss_url: https://cnn.com/rss.xml
+  - id: fresh_only
+    name: Fresh Outlet
+    region: Europe
+    rss_url: https://fresh.example/rss.xml
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        heatmap_router,
+        "get_settings",
+        lambda: Settings(db_path=str(db_path), heatmap_config_path=str(cfg_file)),
+    )
+
+    outlets = heatmap_router.api_list_outlets()
+    assert [o.id for o in outlets] == ["cnn", "fresh_only"]
+    assert outlets[0].name == "CNN Custom"
+
+    # group_by="outlet" includes configured outlets seen in DB AND historical DB outlets removed from YAML
+    matrix = heatmap_router.api_heatmap_matrix(
+        timeframe_days=0,
+        group_by="outlet",
+        sort_by="coverage",
+        min_mentions=1,
+        min_outlets=1,
+        include_other=False,
+    )
+    col_keys = [c.key for c in matrix.columns]
+    assert "cnn" in col_keys
+    assert "fox" in col_keys
+    assert "bbc" in col_keys
+    assert "nhk" in col_keys
