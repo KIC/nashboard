@@ -6,59 +6,56 @@ import {
   LineSeries,
   LineStyle,
   createChart,
-  type DeepPartial,
-  type ChartOptions,
   type IChartApi,
+  type IPaneApi,
+  type LogicalRange,
+  type SingleValueData,
   type Time,
+  type WhitespaceData,
 } from "lightweight-charts";
-import type { TermStructurePoint, VolatilityDailyPoint } from "../types";
+import type {
+  TermStructurePoint,
+  VolatilityDailyPoint,
+  VvixPoint,
+} from "../types";
 
-function buildBaseChartOptions(
-  width: number,
-  height: number,
-  leftScaleVisible: boolean
-): DeepPartial<ChartOptions> {
-  return {
-    width,
-    height,
-    layout: {
-      background: { type: ColorType.Solid, color: "#0f1420" },
-      textColor: "#94a3b8",
-      fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
-    },
-    grid: {
-      vertLines: { color: "rgba(30, 41, 59, 0.65)" },
-      horzLines: { color: "rgba(30, 41, 59, 0.65)" },
-    },
-    crosshair: {
-      mode: CrosshairMode.Normal,
-      vertLine: { color: "#475569", labelBackgroundColor: "#1e293b" },
-      horzLine: { color: "#475569", labelBackgroundColor: "#1e293b" },
-    },
-    rightPriceScale: {
-      borderColor: "#1e293b",
-      scaleMargins: { top: 0.14, bottom: 0.1 },
-    },
-    leftPriceScale: {
-      visible: leftScaleVisible,
-      borderColor: "#1e293b",
-      scaleMargins: { top: 0.14, bottom: 0.1 },
-    },
-    timeScale: {
-      borderColor: "#1e293b",
-      timeVisible: false,
-      rightOffset: 6,
-    },
-  };
+export interface UnifiedVolatilityChartProps {
+  alignedDates: string[];
+  resetKey: string;
+  corrPoints: VolatilityDailyPoint[];
+  termPoints: TermStructurePoint[];
+  vvixPoints: VvixPoint[];
+  spyByTime: Map<string, number>;
+  windowDays: number;
+  showCorrVixOverlay: boolean;
+  showCorrSpyOverlay: boolean;
+  metricSource: "vx" | "vix3m";
+  unit: "pct" | "pts";
+  showTermLegsOverlay: boolean;
+  showTermSpyOverlay: boolean;
+  showVvixVixOverlay: boolean;
 }
 
-function addSpyOverlaySeries(
-  chart: IChartApi,
-  data: Array<{ time: Time; value: number }>,
+function buildAlignedData(
+  dates: string[],
+  getValue: (day: string) => number | null | undefined
+): Array<SingleValueData<Time> | WhitespaceData<Time>> {
+  return dates.map((day) => {
+    const value = getValue(day);
+    if (value === null || value === undefined || Number.isNaN(value)) {
+      return { time: day as Time };
+    }
+    return { time: day as Time, value };
+  });
+}
+
+function addSpyOverlayToPane(
+  pane: IPaneApi<Time>,
+  data: Array<SingleValueData<Time> | WhitespaceData<Time>>,
   dedicatedScale: boolean
 ): void {
   const priceScaleId = dedicatedScale ? "spy-overlay" : "left";
-  const spySeries = chart.addSeries(LineSeries, {
+  const spySeries = pane.addSeries(LineSeries, {
     color: "rgba(226, 232, 240, 0.9)",
     lineWidth: 1,
     priceScaleId,
@@ -67,53 +64,166 @@ function addSpyOverlaySeries(
     title: "SPY",
   });
   if (dedicatedScale) {
-    chart.priceScale(priceScaleId).applyOptions({
+    pane.priceScale(priceScaleId).applyOptions({
       visible: false,
-      scaleMargins: { top: 0.14, bottom: 0.1 },
+      scaleMargins: { top: 0.12, bottom: 0.1 },
     });
   }
   spySeries.setData(data);
 }
 
-interface RollingCorrelationChartProps {
-  points: VolatilityDailyPoint[];
-  windowDays: number;
-  showVixOverlay: boolean;
-  showSpyOverlay: boolean;
-}
-
-export function RollingCorrelationChart({
-  points,
+export function UnifiedVolatilityChart({
+  alignedDates,
+  resetKey,
+  corrPoints,
+  termPoints,
+  vvixPoints,
+  spyByTime,
   windowDays,
-  showVixOverlay,
-  showSpyOverlay,
-}: RollingCorrelationChartProps) {
+  showCorrVixOverlay,
+  showCorrSpyOverlay,
+  metricSource,
+  unit,
+  showTermLegsOverlay,
+  showTermSpyOverlay,
+  showVvixVixOverlay,
+}: UnifiedVolatilityChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const [hoverTime, setHoverTime] = useState<string | null>(null);
+  const savedRangeRef = useRef<LogicalRange | null>(null);
+  const [hoveredTime, setHoveredTime] = useState<string | null>(null);
 
-  const byTime = useMemo(() => {
+  useEffect(() => {
+    savedRangeRef.current = null;
+    setHoveredTime(null);
+  }, [resetKey]);
+
+  const corrByTime = useMemo(() => {
     const m = new Map<string, VolatilityDailyPoint>();
-    for (const p of points) m.set(p.time, p);
+    for (const p of corrPoints) m.set(p.time, p);
     return m;
-  }, [points]);
+  }, [corrPoints]);
 
-  const corrPoints = useMemo(
-    () => points.filter((p) => p.rolling_corr !== null),
-    [points]
+  const termByTime = useMemo(() => {
+    const m = new Map<string, TermStructurePoint>();
+    for (const p of termPoints) m.set(p.time, p);
+    return m;
+  }, [termPoints]);
+
+  const termValueByTime = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of termPoints) {
+      const value =
+        metricSource === "vx"
+          ? unit === "pct"
+            ? p.contango_pct
+            : p.contango_pts
+          : unit === "pct"
+            ? p.vix3m_spread_pct
+            : p.vix3m_spread_pts;
+      if (value !== null) {
+        m.set(p.time, value);
+      }
+    }
+    return m;
+  }, [termPoints, metricSource, unit]);
+
+  const vvixByTime = useMemo(() => {
+    const m = new Map<string, VvixPoint>();
+    for (const p of vvixPoints) m.set(p.time, p);
+    return m;
+  }, [vvixPoints]);
+
+  const lastValidCorr = useMemo(() => {
+    for (let i = corrPoints.length - 1; i >= 0; i--) {
+      if (corrPoints[i].rolling_corr !== null) return corrPoints[i];
+    }
+    return undefined;
+  }, [corrPoints]);
+
+  const lastValidTerm = useMemo(() => {
+    for (let i = termPoints.length - 1; i >= 0; i--) {
+      if (termValueByTime.has(termPoints[i].time)) return termPoints[i];
+    }
+    return undefined;
+  }, [termPoints, termValueByTime]);
+
+  const lastValidVvix = useMemo(
+    () => (vvixPoints.length > 0 ? vvixPoints[vvixPoints.length - 1] : undefined),
+    [vvixPoints]
   );
+
+  const hasVvix = vvixPoints.length > 0;
+  const chartHeight = hasVvix ? 840 : 620;
+  const anyLeftOverlay =
+    showCorrVixOverlay ||
+    showCorrSpyOverlay ||
+    showTermLegsOverlay ||
+    showTermSpyOverlay ||
+    (hasVvix && showVvixVixOverlay);
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || corrPoints.length === 0) return;
+    if (!container || alignedDates.length === 0) return;
 
-    const chart = createChart(
-      container,
-      buildBaseChartOptions(container.clientWidth, 360, showVixOverlay || showSpyOverlay)
-    );
+    const chart = createChart(container, {
+      width: container.clientWidth,
+      height: chartHeight,
+      layout: {
+        background: { type: ColorType.Solid, color: "#0f1420" },
+        textColor: "#94a3b8",
+        fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
+        panes: {
+          enableResize: true,
+          separatorColor: "#1e293b",
+          separatorHoverColor: "rgba(56, 189, 248, 0.45)",
+        },
+      },
+      grid: {
+        vertLines: { color: "rgba(30, 41, 59, 0.65)" },
+        horzLines: { color: "rgba(30, 41, 59, 0.65)" },
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: {
+          visible: true,
+          color: "rgba(148, 163, 184, 0.75)",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelVisible: true,
+          labelBackgroundColor: "#0284c7",
+        },
+        horzLine: {
+          visible: true,
+          color: "rgba(148, 163, 184, 0.75)",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelVisible: true,
+          labelBackgroundColor: "#0284c7",
+        },
+      },
+      rightPriceScale: {
+        borderColor: "#1e293b",
+        scaleMargins: { top: 0.12, bottom: 0.1 },
+      },
+      leftPriceScale: {
+        visible: anyLeftOverlay,
+        borderColor: "#1e293b",
+        scaleMargins: { top: 0.12, bottom: 0.1 },
+      },
+      timeScale: {
+        borderColor: "#1e293b",
+        timeVisible: false,
+        rightOffset: 6,
+      },
+    });
     chartRef.current = chart;
 
-    const corrSeries = chart.addSeries(BaselineSeries, {
+    // --- Panel 0: Rolling Correlation ---
+    const pane0 = chart.panes()[0];
+    pane0.setStretchFactor(1.15);
+
+    const corrSeries = pane0.addSeries(BaselineSeries, {
       baseValue: { type: "price", price: 0 },
       topLineColor: "#f59e0b",
       topFillColor1: "rgba(245, 158, 11, 0.28)",
@@ -125,15 +235,11 @@ export function RollingCorrelationChart({
       priceFormat: { type: "price", precision: 2, minMove: 0.01 },
       lastValueVisible: true,
       priceLineVisible: false,
+      title: "Corr",
     });
-
     corrSeries.setData(
-      corrPoints.map((p) => ({
-        time: p.time as Time,
-        value: p.rolling_corr as number,
-      }))
+      buildAlignedData(alignedDates, (d) => corrByTime.get(d)?.rolling_corr)
     );
-
     corrSeries.createPriceLine({
       price: 0,
       color: "rgba(148, 163, 184, 0.45)",
@@ -142,7 +248,6 @@ export function RollingCorrelationChart({
       axisLabelVisible: true,
       title: "0.00",
     });
-
     corrSeries.createPriceLine({
       price: -0.7,
       color: "rgba(56, 189, 248, 0.25)",
@@ -152,8 +257,8 @@ export function RollingCorrelationChart({
       title: "-0.70",
     });
 
-    if (showVixOverlay) {
-      const vixSeries = chart.addSeries(LineSeries, {
+    if (showCorrVixOverlay) {
+      const vixSeries = pane0.addSeries(LineSeries, {
         color: "rgba(244, 114, 182, 0.85)",
         lineWidth: 1,
         priceScaleId: "left",
@@ -162,157 +267,23 @@ export function RollingCorrelationChart({
         title: "VIX",
       });
       vixSeries.setData(
-        corrPoints.map((p) => ({
-          time: p.time as Time,
-          value: p.vix_close,
-        }))
+        buildAlignedData(alignedDates, (d) => corrByTime.get(d)?.vix_close)
       );
     }
 
-    if (showSpyOverlay) {
-      addSpyOverlaySeries(
-        chart,
-        corrPoints.map((p) => ({ time: p.time as Time, value: p.spy_close })),
-        showVixOverlay
+    if (showCorrSpyOverlay) {
+      addSpyOverlayToPane(
+        pane0,
+        buildAlignedData(alignedDates, (d) => corrByTime.get(d)?.spy_close),
+        showCorrVixOverlay
       );
     }
 
-    chart.timeScale().fitContent();
+    // --- Panel 1: VIX Term Structure (Contango vs Backwardation) ---
+    const pane1 = chart.addPane();
+    pane1.setStretchFactor(1.25);
 
-    chart.subscribeCrosshairMove((param) => {
-      setHoverTime(param.time ? String(param.time) : null);
-    });
-
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.contentRect.width > 0) {
-          chart.applyOptions({ width: Math.floor(entry.contentRect.width) });
-        }
-      }
-    });
-    resizeObserver.observe(container);
-
-    return () => {
-      resizeObserver.disconnect();
-      chartRef.current = null;
-      chart.remove();
-    };
-  }, [corrPoints, showVixOverlay, showSpyOverlay]);
-
-  const active = (hoverTime ? byTime.get(hoverTime) : undefined) ?? corrPoints[corrPoints.length - 1];
-
-  return (
-    <div className="relative rounded-xl border border-slate-800 bg-[#0f1420] overflow-hidden">
-      <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-[#0b0f19]/90 px-3 py-1.5 text-xs backdrop-blur border border-slate-800/80">
-        <span className="font-semibold text-slate-100">
-          Corr(SPY %, ΔVIX) · {windowDays}D
-        </span>
-        {active && (
-          <>
-            <span className="text-slate-400">{active.time}</span>
-            {active.rolling_corr !== null && (
-              <span
-                className={`font-mono font-semibold ${
-                  active.rolling_corr <= 0 ? "text-sky-400" : "text-amber-400"
-                }`}
-              >
-                r = {active.rolling_corr.toFixed(3)}
-              </span>
-            )}
-            <span className="text-slate-200 font-mono">
-              SPY ${active.spy_close.toFixed(2)}
-            </span>
-            {active.spy_return_pct !== null && (
-              <span className="text-slate-300 font-mono">
-                (
-                <strong
-                  className={
-                    active.spy_return_pct >= 0 ? "text-emerald-400" : "text-rose-400"
-                  }
-                >
-                  {active.spy_return_pct >= 0 ? "+" : ""}
-                  {active.spy_return_pct.toFixed(2)}%
-                </strong>
-                )
-              </span>
-            )}
-            {active.vix_change !== null && (
-              <span className="text-slate-300 font-mono">
-                ΔVIX{" "}
-                <strong
-                  className={
-                    active.vix_change >= 0 ? "text-rose-400" : "text-emerald-400"
-                  }
-                >
-                  {active.vix_change >= 0 ? "+" : ""}
-                  {active.vix_change.toFixed(2)}
-                </strong>
-              </span>
-            )}
-            <span className="text-pink-300 font-mono">
-              VIX {active.vix_close.toFixed(2)}
-            </span>
-          </>
-        )}
-      </div>
-
-      <div ref={containerRef} className="w-full h-[360px]" />
-    </div>
-  );
-}
-
-interface ContangoHistoryChartProps {
-  points: TermStructurePoint[];
-  metricSource: "vx" | "vix3m";
-  unit: "pct" | "pts";
-  showLegsOverlay: boolean;
-  showSpyOverlay: boolean;
-  spyByTime: Map<string, number>;
-}
-
-export function ContangoHistoryChart({
-  points,
-  metricSource,
-  unit,
-  showLegsOverlay,
-  showSpyOverlay,
-  spyByTime,
-}: ContangoHistoryChartProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [hoverTime, setHoverTime] = useState<string | null>(null);
-
-  const byTime = useMemo(() => {
-    const m = new Map<string, TermStructurePoint>();
-    for (const p of points) m.set(p.time, p);
-    return m;
-  }, [points]);
-
-  const seriesPoints = useMemo(() => {
-    return points
-      .map((p) => {
-        const value =
-          metricSource === "vx"
-            ? unit === "pct"
-              ? p.contango_pct
-              : p.contango_pts
-            : unit === "pct"
-              ? p.vix3m_spread_pct
-              : p.vix3m_spread_pts;
-        return { point: p, value };
-      })
-      .filter((item): item is { point: TermStructurePoint; value: number } => item.value !== null);
-  }, [points, metricSource, unit]);
-
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container || seriesPoints.length === 0) return;
-
-    const chart = createChart(
-      container,
-      buildBaseChartOptions(container.clientWidth, 380, showLegsOverlay || showSpyOverlay)
-    );
-
-    const spreadSeries = chart.addSeries(BaselineSeries, {
+    const spreadSeries = pane1.addSeries(BaselineSeries, {
       baseValue: { type: "price", price: 0 },
       topLineColor: "#10b981",
       topFillColor1: "rgba(16, 185, 129, 0.32)",
@@ -324,15 +295,11 @@ export function ContangoHistoryChart({
       priceFormat: { type: "price", precision: 2, minMove: 0.01 },
       lastValueVisible: true,
       priceLineVisible: false,
+      title: metricSource === "vx" ? "M2-M1" : "VIX3M-VIX",
     });
-
     spreadSeries.setData(
-      seriesPoints.map(({ point, value }) => ({
-        time: point.time as Time,
-        value,
-      }))
+      buildAlignedData(alignedDates, (d) => termValueByTime.get(d))
     );
-
     spreadSeries.createPriceLine({
       price: 0,
       color: "rgba(148, 163, 184, 0.55)",
@@ -342,8 +309,8 @@ export function ContangoHistoryChart({
       title: unit === "pct" ? "0.00%" : "0.00",
     });
 
-    if (showLegsOverlay) {
-      const frontSeries = chart.addSeries(LineSeries, {
+    if (showTermLegsOverlay) {
+      const frontSeries = pane1.addSeries(LineSeries, {
         color: "#38bdf8",
         lineWidth: 1,
         priceScaleId: "left",
@@ -351,7 +318,7 @@ export function ContangoHistoryChart({
         lastValueVisible: true,
         title: metricSource === "vx" ? "M1" : "VIX",
       });
-      const backSeries = chart.addSeries(LineSeries, {
+      const backSeries = pane1.addSeries(LineSeries, {
         color: "#a78bfa",
         lineWidth: 1,
         priceScaleId: "left",
@@ -359,40 +326,117 @@ export function ContangoHistoryChart({
         lastValueVisible: true,
         title: metricSource === "vx" ? "M2" : "VIX3M",
       });
-
-      const frontData = seriesPoints
-        .map(({ point }) => ({
-          time: point.time as Time,
-          value: metricSource === "vx" ? point.vx1_settle : point.vix_close,
-        }))
-        .filter((d): d is { time: Time; value: number } => d.value !== null);
-
-      const backData = seriesPoints
-        .map(({ point }) => ({
-          time: point.time as Time,
-          value: metricSource === "vx" ? point.vx2_settle : point.vix3m_close,
-        }))
-        .filter((d): d is { time: Time; value: number } => d.value !== null);
-
-      frontSeries.setData(frontData);
-      backSeries.setData(backData);
-    }
-
-    if (showSpyOverlay) {
-      const spyData = seriesPoints
-        .map(({ point }) => {
-          const val = spyByTime.get(point.time);
-          return val !== undefined ? { time: point.time as Time, value: val } : null;
+      frontSeries.setData(
+        buildAlignedData(alignedDates, (d) => {
+          if (!termValueByTime.has(d)) return null;
+          const pt = termByTime.get(d);
+          return pt ? (metricSource === "vx" ? pt.vx1_settle : pt.vix_close) : null;
         })
-        .filter((d): d is { time: Time; value: number } => d !== null);
-      addSpyOverlaySeries(chart, spyData, showLegsOverlay);
+      );
+      backSeries.setData(
+        buildAlignedData(alignedDates, (d) => {
+          if (!termValueByTime.has(d)) return null;
+          const pt = termByTime.get(d);
+          return pt ? (metricSource === "vx" ? pt.vx2_settle : pt.vix3m_close) : null;
+        })
+      );
     }
 
-    chart.timeScale().fitContent();
+    if (showTermSpyOverlay) {
+      addSpyOverlayToPane(
+        pane1,
+        buildAlignedData(alignedDates, (d) => spyByTime.get(d)),
+        showTermLegsOverlay
+      );
+    }
 
-    chart.subscribeCrosshairMove((param) => {
-      setHoverTime(param.time ? String(param.time) : null);
-    });
+    // --- Panel 2: VVIX (Vol of VIX) ---
+    if (hasVvix) {
+      const pane2 = chart.addPane();
+      pane2.setStretchFactor(0.95);
+
+      const vvixSeries = pane2.addSeries(BaselineSeries, {
+        baseValue: { type: "price", price: 100 },
+        topLineColor: "#fb7185",
+        topFillColor1: "rgba(251, 113, 133, 0.30)",
+        topFillColor2: "rgba(251, 113, 133, 0.04)",
+        bottomLineColor: "#a78bfa",
+        bottomFillColor1: "rgba(167, 139, 250, 0.04)",
+        bottomFillColor2: "rgba(167, 139, 250, 0.24)",
+        lineWidth: 2,
+        priceFormat: { type: "price", precision: 2, minMove: 0.01 },
+        lastValueVisible: true,
+        priceLineVisible: false,
+        title: "VVIX",
+      });
+      vvixSeries.setData(
+        buildAlignedData(alignedDates, (d) => vvixByTime.get(d)?.close)
+      );
+      vvixSeries.createPriceLine({
+        price: 100,
+        color: "rgba(148, 163, 184, 0.5)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: "100",
+      });
+      vvixSeries.createPriceLine({
+        price: 110,
+        color: "rgba(251, 113, 133, 0.25)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: false,
+        title: "110",
+      });
+      vvixSeries.createPriceLine({
+        price: 80,
+        color: "rgba(167, 139, 250, 0.25)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: false,
+        title: "80",
+      });
+
+      if (showVvixVixOverlay) {
+        const vvixVixSeries = pane2.addSeries(LineSeries, {
+          color: "rgba(244, 114, 182, 0.85)",
+          lineWidth: 1,
+          priceScaleId: "left",
+          priceLineVisible: false,
+          lastValueVisible: true,
+          title: "VIX",
+        });
+        vvixVixSeries.setData(
+          buildAlignedData(
+            alignedDates,
+            (d) => corrByTime.get(d)?.vix_close ?? termByTime.get(d)?.vix_close
+          )
+        );
+      }
+    }
+
+    const timeScale = chart.timeScale();
+    if (savedRangeRef.current) {
+      try {
+        timeScale.setVisibleLogicalRange(savedRangeRef.current);
+      } catch {
+        timeScale.fitContent();
+      }
+    } else {
+      timeScale.fitContent();
+    }
+
+    const handleLogicalRangeChange = (range: LogicalRange | null) => {
+      if (range) {
+        savedRangeRef.current = range;
+      }
+    };
+    const handleCrosshairMove = (param: { time?: Time }) => {
+      setHoveredTime(param.time ? String(param.time) : null);
+    };
+
+    timeScale.subscribeVisibleLogicalRangeChange(handleLogicalRangeChange);
+    chart.subscribeCrosshairMove(handleCrosshairMove);
 
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -404,91 +448,214 @@ export function ContangoHistoryChart({
     resizeObserver.observe(container);
 
     return () => {
+      timeScale.unsubscribeVisibleLogicalRangeChange(handleLogicalRangeChange);
+      chart.unsubscribeCrosshairMove(handleCrosshairMove);
       resizeObserver.disconnect();
+      chartRef.current = null;
       chart.remove();
     };
-  }, [seriesPoints, metricSource, unit, showLegsOverlay, showSpyOverlay, spyByTime]);
+  }, [
+    alignedDates,
+    chartHeight,
+    anyLeftOverlay,
+    corrByTime,
+    termByTime,
+    termValueByTime,
+    vvixByTime,
+    spyByTime,
+    hasVvix,
+    showCorrVixOverlay,
+    showCorrSpyOverlay,
+    metricSource,
+    unit,
+    showTermLegsOverlay,
+    showTermSpyOverlay,
+    showVvixVixOverlay,
+  ]);
 
-  const activeItem =
-    (hoverTime ? byTime.get(hoverTime) : undefined) ??
-    seriesPoints[seriesPoints.length - 1]?.point;
+  const activeDate =
+    hoveredTime ??
+    lastValidCorr?.time ??
+    lastValidTerm?.time ??
+    lastValidVvix?.time ??
+    null;
 
-  const activeSpy = activeItem ? spyByTime.get(activeItem.time) : undefined;
+  const activeCorr =
+    (hoveredTime ? corrByTime.get(hoveredTime) : undefined) ?? lastValidCorr;
+  const activeTerm =
+    (hoveredTime ? termByTime.get(hoveredTime) : undefined) ?? lastValidTerm;
+  const activeVvix =
+    (hoveredTime ? vvixByTime.get(hoveredTime) : undefined) ?? lastValidVvix;
 
-  const activeVal = activeItem
-    ? metricSource === "vx"
-      ? unit === "pct"
-        ? activeItem.contango_pct
-        : activeItem.contango_pts
-      : unit === "pct"
-        ? activeItem.vix3m_spread_pct
-        : activeItem.vix3m_spread_pts
+  const activeTermVal = activeTerm
+    ? termValueByTime.get(activeTerm.time) ?? null
     : null;
-
-  const isContango = activeVal !== null && activeVal > 0.05;
-  const isBackwardation = activeVal !== null && activeVal < -0.05;
+  const isContango = activeTermVal !== null && activeTermVal > 0.05;
+  const isBackwardation = activeTermVal !== null && activeTermVal < -0.05;
 
   return (
-    <div className="relative rounded-xl border border-slate-800 bg-[#0f1420] overflow-hidden">
-      <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-x-3.5 gap-y-1 rounded-lg bg-[#0b0f19]/90 px-3 py-1.5 text-xs backdrop-blur border border-slate-800/80">
-        <span className="font-semibold text-slate-100">
-          {metricSource === "vx" ? "VX Futures (M2 − M1)" : "VIX3M − Spot VIX"}
-        </span>
-        {activeItem && (
-          <>
-            <span className="text-slate-400">{activeItem.time}</span>
-            {activeVal !== null && (
+    <div className="rounded-xl border border-slate-800 bg-[#0f1420] overflow-hidden">
+      {/* Unified 3-Panel Live Readout Header */}
+      <div className="border-b border-slate-800 bg-[#0b0f19]/90 px-3.5 py-2.5 space-y-1.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-slate-100">
+              Synchronized Volatility Panels
+            </span>
+            {activeDate && (
+              <span className="rounded bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] text-sky-300">
+                {activeDate}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] text-slate-500">
+            Drag horizontal dividers to resize panels
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-2 pt-0.5">
+          {/* Panel 1 Readout */}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-lg border border-slate-800/80 bg-[#0f1420]/80 px-2.5 py-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              1 · Corr ({windowDays}D)
+            </span>
+            {activeCorr ? (
+              <>
+                {activeCorr.rolling_corr !== null && (
+                  <span
+                    className={`font-mono font-semibold ${
+                      activeCorr.rolling_corr <= 0 ? "text-sky-400" : "text-amber-400"
+                    }`}
+                  >
+                    r={activeCorr.rolling_corr.toFixed(3)}
+                  </span>
+                )}
+                <span className="font-mono text-slate-200">
+                  SPY ${activeCorr.spy_close.toFixed(2)}
+                </span>
+                {activeCorr.spy_return_pct !== null && (
+                  <span
+                    className={`font-mono ${
+                      activeCorr.spy_return_pct >= 0 ? "text-emerald-400" : "text-rose-400"
+                    }`}
+                  >
+                    {activeCorr.spy_return_pct >= 0 ? "+" : ""}
+                    {activeCorr.spy_return_pct.toFixed(2)}%
+                  </span>
+                )}
+                {activeCorr.vix_change !== null && (
+                  <span
+                    className={`font-mono ${
+                      activeCorr.vix_change >= 0 ? "text-rose-400" : "text-emerald-400"
+                    }`}
+                  >
+                    ΔVIX {activeCorr.vix_change >= 0 ? "+" : ""}
+                    {activeCorr.vix_change.toFixed(2)}
+                  </span>
+                )}
+                <span className="font-mono text-pink-300">
+                  VIX {activeCorr.vix_close.toFixed(2)}
+                </span>
+              </>
+            ) : (
+              <span className="text-slate-500">—</span>
+            )}
+          </div>
+
+          {/* Panel 2 Readout */}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-lg border border-slate-800/80 bg-[#0f1420]/80 px-2.5 py-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              2 · {metricSource === "vx" ? "VX (M2−M1)" : "VIX3M−VIX"}
+            </span>
+            {activeTerm && activeTermVal !== null ? (
               <>
                 <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
                     isContango
-                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                      ? "bg-emerald-500/20 text-emerald-300"
                       : isBackwardation
-                        ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                        ? "bg-rose-500/20 text-rose-300"
                         : "bg-slate-700/60 text-slate-300"
                   }`}
                 >
-                  {isContango ? "Contango" : isBackwardation ? "Backwardation" : "Flat"}
+                  {isContango ? "Contango" : isBackwardation ? "Backw." : "Flat"}
                 </span>
                 <span
                   className={`font-mono font-semibold ${
-                    activeVal >= 0 ? "text-emerald-400" : "text-rose-400"
+                    activeTermVal >= 0 ? "text-emerald-400" : "text-rose-400"
                   }`}
                 >
-                  {activeVal >= 0 ? "+" : ""}
-                  {activeVal.toFixed(2)}
+                  {activeTermVal >= 0 ? "+" : ""}
+                  {activeTermVal.toFixed(2)}
                   {unit === "pct" ? "%" : " pts"}
                 </span>
+                {metricSource === "vx" &&
+                  activeTerm.vx1_settle !== null &&
+                  activeTerm.vx2_settle !== null && (
+                    <span className="font-mono text-slate-300">
+                      <span className="text-sky-400">
+                        {activeTerm.vx1_settle.toFixed(2)}
+                      </span>
+                      →
+                      <span className="text-violet-400">
+                        {activeTerm.vx2_settle.toFixed(2)}
+                      </span>
+                    </span>
+                  )}
               </>
+            ) : (
+              <span className="text-slate-500">—</span>
             )}
-            {metricSource === "vx" &&
-              activeItem.vx1_settle !== null &&
-              activeItem.vx2_settle !== null && (
-                <span className="text-slate-300 font-mono">
-                  <span className="text-sky-400">
-                    M1({activeItem.vx1_label}): {activeItem.vx1_settle.toFixed(2)}
-                  </span>{" "}
-                  ·{" "}
-                  <span className="text-violet-400">
-                    M2({activeItem.vx2_label}): {activeItem.vx2_settle.toFixed(2)}
-                  </span>
+          </div>
+
+          {/* Panel 3 Readout */}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-lg border border-slate-800/80 bg-[#0f1420]/80 px-2.5 py-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              3 · VVIX
+            </span>
+            {activeVvix ? (
+              <>
+                <span
+                  className={`font-mono font-semibold ${
+                    activeVvix.close > 100 ? "text-rose-400" : "text-violet-300"
+                  }`}
+                >
+                  {activeVvix.close.toFixed(2)}
                 </span>
-              )}
-            {activeItem.vix_close !== null && (
-              <span className="text-slate-400 font-mono">
-                Spot VIX {activeItem.vix_close.toFixed(2)}
-              </span>
+                {activeVvix.change !== null && (
+                  <span
+                    className={`font-mono ${
+                      activeVvix.change >= 0 ? "text-rose-400" : "text-emerald-400"
+                    }`}
+                  >
+                    {activeVvix.change >= 0 ? "+" : ""}
+                    {activeVvix.change.toFixed(2)}
+                    {activeVvix.change_pct !== null &&
+                      ` (${activeVvix.change_pct >= 0 ? "+" : ""}${activeVvix.change_pct.toFixed(2)}%)`}
+                  </span>
+                )}
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                    activeVvix.close > 100
+                      ? "bg-rose-500/20 text-rose-300"
+                      : "bg-violet-500/20 text-violet-300"
+                  }`}
+                >
+                  {activeVvix.close > 100 ? "Elevated" : "Normal"}
+                </span>
+              </>
+            ) : (
+              <span className="text-slate-500">Unavailable</span>
             )}
-            {activeSpy !== undefined && (
-              <span className="text-slate-200 font-mono">
-                SPY ${activeSpy.toFixed(2)}
-              </span>
-            )}
-          </>
-        )}
+          </div>
+        </div>
       </div>
 
-      <div ref={containerRef} className="w-full h-[380px]" />
+      <div
+        ref={containerRef}
+        className="w-full cursor-crosshair"
+        style={{ height: `${chartHeight}px` }}
+      />
     </div>
   );
 }

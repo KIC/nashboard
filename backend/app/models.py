@@ -280,6 +280,13 @@ class FuturesCurvePoint(BaseModel):
     is_spot: bool = False
 
 
+class VvixPoint(BaseModel):
+    time: str
+    close: float
+    change: float | None = None
+    change_pct: float | None = None
+
+
 class VolatilitySummary(BaseModel):
     spy_close: float | None = None
     spy_return_pct: float | None = None
@@ -304,6 +311,9 @@ class VolatilitySummary(BaseModel):
     vix3m_spread_pts: float | None = None
     vix3m_spread_pct: float | None = None
     futures_source: Literal["cboe_vx", "vix3m_fallback"] = "cboe_vx"
+    vvix_close: float | None = None
+    vvix_change: float | None = None
+    vvix_avg: float | None = None
 
 
 class VolatilityOverviewResponse(BaseModel):
@@ -315,3 +325,4 @@ class VolatilityOverviewResponse(BaseModel):
     daily_series: list[VolatilityDailyPoint]
     term_structure_history: list[TermStructurePoint]
     current_curve: list[FuturesCurvePoint]
+    vvix_series: list[VvixPoint] = []

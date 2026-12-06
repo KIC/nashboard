@@ -2,13 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { Activity, ArrowDownRight, ArrowUpRight, Loader2, Sliders } from "lucide-react";
 import { api } from "../api/client";
 import type { VolatilityDailyPoint, VolatilityOverviewResponse } from "../types";
-import { ContangoHistoryChart, RollingCorrelationChart } from "./VolatilityCharts";
+import { UnifiedVolatilityChart } from "./VolatilityCharts";
 
 const VOL_PERIODS = [
+  { label: "3M", value: "3mo" },
   { label: "6M", value: "6mo" },
   { label: "1Y", value: "1y" },
   { label: "2Y", value: "2y" },
   { label: "5Y", value: "5y" },
+  { label: "MAX", value: "max" },
 ];
 
 const WINDOW_PRESETS = [10, 20, 30, 60, 120];
@@ -93,6 +95,7 @@ export default function VolatilityTab() {
   const [unit, setUnit] = useState<"pct" | "pts">("pct");
   const [showLegsOverlay, setShowLegsOverlay] = useState<boolean>(false);
   const [showTermSpyOverlay, setShowTermSpyOverlay] = useState<boolean>(false);
+  const [showVvixVixOverlay, setShowVvixVixOverlay] = useState<boolean>(false);
 
   const [data, setData] = useState<VolatilityOverviewResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -162,6 +165,39 @@ export default function VolatilityTab() {
     return new Map((data?.daily_series ?? []).map((p) => [p.time, p.spy_close]));
   }, [data]);
 
+  const alignedDates = useMemo(() => {
+    const dates = new Set<string>();
+    for (const p of liveCorr.displayed) {
+      if (p.rolling_corr !== null) {
+        dates.add(p.time);
+      }
+    }
+    for (const p of data?.term_structure_history ?? []) {
+      const value =
+        metricSource === "vx"
+          ? unit === "pct"
+            ? p.contango_pct
+            : p.contango_pts
+          : unit === "pct"
+            ? p.vix3m_spread_pct
+            : p.vix3m_spread_pts;
+      if (value !== null) {
+        dates.add(p.time);
+      }
+    }
+    for (const p of data?.vvix_series ?? []) {
+      dates.add(p.time);
+    }
+    return Array.from(dates).sort();
+  }, [liveCorr.displayed, data, metricSource, unit]);
+
+  const syncResetKey = `${period}:${alignedDates[0] ?? ""}:${
+    alignedDates[alignedDates.length - 1] ?? ""
+  }:${alignedDates.length}`;
+
+  const activePeriodLabel =
+    VOL_PERIODS.find((p) => p.value === period)?.label ?? period.toUpperCase();
+
   const summary = data?.summary;
   const activeSpreadPct =
     metricSource === "vx" ? summary?.contango_pct ?? null : summary?.vix3m_spread_pct ?? null;
@@ -224,8 +260,8 @@ export default function VolatilityTab() {
         </div>
       )}
 
-      {/* 4 Summary KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      {/* 5 Summary KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {/* Card 1: SPY & VIX */}
         <div className="rounded-xl border border-slate-800 bg-[#131722] p-4 space-y-2">
           <div className="text-xs text-slate-400">SPY &amp; Spot VIX</div>
@@ -345,7 +381,7 @@ export default function VolatilityTab() {
         {/* Card 4: Historical Regime Split */}
         <div className="rounded-xl border border-slate-800 bg-[#131722] p-4 space-y-2.5">
           <div className="text-xs text-slate-400">
-            Regime Split ({period.toUpperCase()})
+            Regime Split ({activePeriodLabel})
           </div>
           <div className="flex items-baseline justify-between text-xs font-mono">
             <span className="text-emerald-400 font-semibold">
@@ -377,199 +413,250 @@ export default function VolatilityTab() {
             Positive spread = calm / carry; negative = stress / spike
           </div>
         </div>
+
+        {/* Card 5: VVIX (Vol of VIX) */}
+        <div className="rounded-xl border border-slate-800 bg-[#131722] p-4 space-y-2">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>VVIX (Vol of VIX)</span>
+            {summary?.vvix_close !== null && summary?.vvix_close !== undefined && (
+              <span
+                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                  summary.vvix_close > 100
+                    ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                    : "bg-violet-500/20 text-violet-300 border border-violet-500/30"
+                }`}
+              >
+                {summary.vvix_close > 100 ? "Elevated" : "Normal"}
+              </span>
+            )}
+          </div>
+          <div
+            className={`text-2xl font-bold font-mono ${
+              summary?.vvix_close === null || summary?.vvix_close === undefined
+                ? "text-slate-400"
+                : summary.vvix_close > 100
+                  ? "text-rose-400"
+                  : "text-violet-300"
+            }`}
+          >
+            {summary?.vvix_close !== null && summary?.vvix_close !== undefined
+              ? summary.vvix_close.toFixed(2)
+              : "—"}
+          </div>
+          <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+            <span>
+              {summary?.vvix_change !== null && summary?.vvix_change !== undefined ? (
+                <span
+                  className={
+                    summary.vvix_change >= 0 ? "text-rose-400" : "text-emerald-400"
+                  }
+                >
+                  {summary.vvix_change >= 0 ? "+" : ""}
+                  {summary.vvix_change.toFixed(2)} pts
+                </span>
+              ) : (
+                "—"
+              )}
+            </span>
+            <span>
+              Avg{" "}
+              {summary?.vvix_avg !== null && summary?.vvix_avg !== undefined
+                ? summary.vvix_avg.toFixed(1)
+                : "—"}
+            </span>
+          </div>
+        </div>
       </div>
 
-      {/* Section 1: Rolling Correlation Chart */}
+      {/* Unified Multi-Panel Volatility Chart */}
       <section className="rounded-xl border border-slate-800 bg-[#131722] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-slate-100">
-              Rolling Correlation: SPY Returns vs VIX Point Change
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Rolling {windowDays}-trading-day Pearson correlation between SPY daily % return and
-              Spot VIX daily change (Δpts)
-            </p>
+        <div className="space-y-3">
+          {/* Panel 1 Controls: Rolling Correlation */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-slate-100">
+                Multi-Panel Volatility Workspace
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Shared timeline &amp; crosshair across Rolling {windowDays}D SPY/ΔVIX Correlation,
+                VIX Term Structure, and VVIX
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="inline-flex items-center rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
+                {WINDOW_PRESETS.map((w) => (
+                  <button
+                    key={w}
+                    onClick={() => setWindowDays(w)}
+                    className={`px-2 py-1 text-xs font-mono rounded-md transition ${
+                      windowDays === w
+                        ? "bg-sky-600 text-white"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {w}D
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0b0f19] px-3 py-1.5">
+                <Sliders className="h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="range"
+                  min={5}
+                  max={252}
+                  step={1}
+                  value={windowDays}
+                  onChange={(e) => setWindowDays(Number(e.target.value))}
+                  className="w-28 sm:w-36 accent-sky-400 cursor-pointer"
+                  aria-label="Rolling correlation window in trading days"
+                />
+                <input
+                  type="number"
+                  min={5}
+                  max={252}
+                  value={windowDays}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (!Number.isNaN(v)) {
+                      setWindowDays(Math.max(5, Math.min(252, Math.round(v))));
+                    }
+                  }}
+                  className="w-14 rounded border border-slate-700 bg-[#131722] px-1.5 py-0.5 text-right text-xs font-mono text-slate-100 focus:border-sky-400 focus:outline-none"
+                  aria-label="Rolling correlation window days"
+                />
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showVixOverlay}
+                  onChange={(e) => setShowVixOverlay(e.target.checked)}
+                  className="accent-pink-400 rounded"
+                />
+                <span>Corr: VIX</span>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showCorrSpyOverlay}
+                  onChange={(e) => setShowCorrSpyOverlay(e.target.checked)}
+                  className="accent-slate-200 rounded"
+                />
+                <span>Corr: SPY</span>
+              </label>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="inline-flex items-center rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
-              {WINDOW_PRESETS.map((w) => (
+          {/* Panel 2 & 3 Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs">
                 <button
-                  key={w}
-                  onClick={() => setWindowDays(w)}
-                  className={`px-2 py-1 text-xs font-mono rounded-md transition ${
-                    windowDays === w
+                  onClick={() => setMetricSource("vx")}
+                  disabled={summary?.futures_source === "vix3m_fallback"}
+                  className={`px-2.5 py-1 rounded-md transition disabled:opacity-40 ${
+                    metricSource === "vx"
                       ? "bg-sky-600 text-white"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
-                  {w}D
+                  VX Futures (M2−M1)
                 </button>
-              ))}
+                <button
+                  onClick={() => setMetricSource("vix3m")}
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    metricSource === "vix3m"
+                      ? "bg-sky-600 text-white"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  VIX3M−VIX
+                </button>
+              </div>
+
+              <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs">
+                <button
+                  onClick={() => setUnit("pct")}
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    unit === "pct"
+                      ? "bg-slate-700 text-white"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  % Spread
+                </button>
+                <button
+                  onClick={() => setUnit("pts")}
+                  className={`px-2.5 py-1 rounded-md transition ${
+                    unit === "pts"
+                      ? "bg-slate-700 text-white"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Pts Spread
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0b0f19] px-3 py-1.5">
-              <Sliders className="h-3.5 w-3.5 text-slate-400" />
-              <input
-                type="range"
-                min={5}
-                max={252}
-                step={1}
-                value={windowDays}
-                onChange={(e) => setWindowDays(Number(e.target.value))}
-                className="w-28 sm:w-36 accent-sky-400 cursor-pointer"
-                aria-label="Rolling correlation window in trading days"
-              />
-              <input
-                type="number"
-                min={5}
-                max={252}
-                value={windowDays}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (!Number.isNaN(v)) {
-                    setWindowDays(Math.max(5, Math.min(252, Math.round(v))));
-                  }
-                }}
-                className="w-14 rounded border border-slate-700 bg-[#131722] px-1.5 py-0.5 text-right text-xs font-mono text-slate-100 focus:border-sky-400 focus:outline-none"
-                aria-label="Rolling correlation window days"
-              />
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showLegsOverlay}
+                  onChange={(e) => setShowLegsOverlay(e.target.checked)}
+                  className="accent-sky-400 rounded"
+                />
+                <span>Term: {metricSource === "vx" ? "M1 / M2" : "VIX / VIX3M"}</span>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showTermSpyOverlay}
+                  onChange={(e) => setShowTermSpyOverlay(e.target.checked)}
+                  className="accent-slate-200 rounded"
+                />
+                <span>Term: SPY</span>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showVvixVixOverlay}
+                  onChange={(e) => setShowVvixVixOverlay(e.target.checked)}
+                  className="accent-pink-400 rounded"
+                />
+                <span>VVIX: VIX</span>
+              </label>
             </div>
-
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showVixOverlay}
-                onChange={(e) => setShowVixOverlay(e.target.checked)}
-                className="accent-pink-400 rounded"
-              />
-              <span>Overlay VIX</span>
-            </label>
-
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showCorrSpyOverlay}
-                onChange={(e) => setShowCorrSpyOverlay(e.target.checked)}
-                className="accent-slate-200 rounded"
-              />
-              <span>Overlay SPY</span>
-            </label>
           </div>
         </div>
 
-        {liveCorr.displayed.some((p) => p.rolling_corr !== null) ? (
-          <RollingCorrelationChart
-            points={liveCorr.displayed}
+        {alignedDates.length > 0 ? (
+          <UnifiedVolatilityChart
+            alignedDates={alignedDates}
+            resetKey={syncResetKey}
+            corrPoints={liveCorr.displayed}
+            termPoints={data?.term_structure_history ?? []}
+            vvixPoints={data?.vvix_series ?? []}
+            spyByTime={spyByTime}
             windowDays={windowDays}
-            showVixOverlay={showVixOverlay}
-            showSpyOverlay={showCorrSpyOverlay}
-          />
-        ) : (
-          <div className="h-[360px] rounded-xl border border-slate-800 bg-[#0f1420] flex items-center justify-center text-sm text-slate-500">
-            {loading ? "Loading SPY & VIX correlation series..." : "No correlation data available."}
-          </div>
-        )}
-      </section>
-
-      {/* Section 2: VIX Futures Contango vs Backwardation */}
-      <section className="rounded-xl border border-slate-800 bg-[#131722] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-slate-100">
-              VIX Futures Term Structure: Contango vs Backwardation
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Positive spread (green) indicates contango (M2 &gt; M1); negative spread (red)
-              indicates backwardation
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs">
-              <button
-                onClick={() => setMetricSource("vx")}
-                disabled={summary?.futures_source === "vix3m_fallback"}
-                className={`px-2.5 py-1 rounded-md transition disabled:opacity-40 ${
-                  metricSource === "vx"
-                    ? "bg-sky-600 text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                VX Futures (M2−M1)
-              </button>
-              <button
-                onClick={() => setMetricSource("vix3m")}
-                className={`px-2.5 py-1 rounded-md transition ${
-                  metricSource === "vix3m"
-                    ? "bg-sky-600 text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                VIX3M−VIX
-              </button>
-            </div>
-
-            <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs">
-              <button
-                onClick={() => setUnit("pct")}
-                className={`px-2.5 py-1 rounded-md transition ${
-                  unit === "pct"
-                    ? "bg-slate-700 text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                % Spread
-              </button>
-              <button
-                onClick={() => setUnit("pts")}
-                className={`px-2.5 py-1 rounded-md transition ${
-                  unit === "pts"
-                    ? "bg-slate-700 text-white"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                Pts Spread
-              </button>
-            </div>
-
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showLegsOverlay}
-                onChange={(e) => setShowLegsOverlay(e.target.checked)}
-                className="accent-sky-400 rounded"
-              />
-              <span>Overlay {metricSource === "vx" ? "M1 / M2" : "VIX / VIX3M"}</span>
-            </label>
-
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showTermSpyOverlay}
-                onChange={(e) => setShowTermSpyOverlay(e.target.checked)}
-                className="accent-slate-200 rounded"
-              />
-              <span>Overlay SPY</span>
-            </label>
-          </div>
-        </div>
-
-        {data && data.term_structure_history.length > 0 ? (
-          <ContangoHistoryChart
-            points={data.term_structure_history}
+            showCorrVixOverlay={showVixOverlay}
+            showCorrSpyOverlay={showCorrSpyOverlay}
             metricSource={metricSource}
             unit={unit}
-            showLegsOverlay={showLegsOverlay}
-            showSpyOverlay={showTermSpyOverlay}
-            spyByTime={spyByTime}
+            showTermLegsOverlay={showLegsOverlay}
+            showTermSpyOverlay={showTermSpyOverlay}
+            showVvixVixOverlay={showVvixVixOverlay}
           />
         ) : (
-          <div className="h-[380px] rounded-xl border border-slate-800 bg-[#0f1420] flex items-center justify-center text-sm text-slate-500">
+          <div className="h-[620px] rounded-xl border border-slate-800 bg-[#0f1420] flex items-center justify-center text-sm text-slate-500">
             {loading
-              ? "Loading CBOE VX futures history..."
-              : "No term-structure data available."}
+              ? "Loading SPY, VIX, VX futures, and VVIX panels..."
+              : "No volatility data available."}
           </div>
         )}
 

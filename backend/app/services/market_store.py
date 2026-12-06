@@ -2,7 +2,7 @@ import asyncio
 import logging
 import math
 import time
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,50 @@ PERIOD_DAYS: dict[str, int | None] = {
     "5y": 1840,
     "max": None,
 }
+VALID_PERIODS = set(PERIOD_DAYS.keys())
+PERIOD_ALIASES = {"3m": "3mo", "6m": "6mo"}
+
+
+def normalize_period(period: str) -> str:
+    norm = PERIOD_ALIASES.get(period.lower(), period.lower())
+    return norm if norm in VALID_PERIODS else "1y"
+
+
+def last_expected_trading_day(today: date | None = None) -> date:
+    ref = today or date.today()
+    if ref.weekday() == 5:  # Saturday -> Friday
+        return ref - timedelta(days=1)
+    if ref.weekday() == 6:  # Sunday -> Friday
+        return ref - timedelta(days=2)
+    return ref
+
+
+def needs_recent_delta_sync(
+    latest_iso: str | None,
+    last_synced_at: float,
+    ttl_seconds: int,
+    *,
+    today: date | None = None,
+    now: float | None = None,
+    eod_only: bool = False,
+) -> bool:
+    if not latest_iso:
+        return True
+    now_ts = time.time() if now is None else now
+    if now_ts - last_synced_at <= ttl_seconds:
+        return False
+    ref = today or date.today()
+    expected_day = last_expected_trading_day(ref)
+    expected_iso = expected_day.isoformat()
+    if latest_iso >= expected_iso:
+        if eod_only:
+            return False
+        # On weekends, once we already have Friday's close and synced on/after Saturday UTC, skip.
+        if ref.weekday() >= 5 and last_synced_at > 0:
+            synced_day = datetime.fromtimestamp(last_synced_at, tz=UTC).date()
+            if synced_day > expected_day:
+                return False
+    return True
 
 _LOCK_REGISTRY: dict[tuple[int, str, str], asyncio.Lock] = {}
 
@@ -325,7 +369,13 @@ async def get_incremental_bars(
             seed_start: str | None = None
             five_y_cutoff = today - timedelta(days=PERIOD_DAYS["5y"] or 1840)
             seed_covered = None if period == "max" else five_y_cutoff.isoformat()
-            if period != "max" and needed_start_dt is not None and needed_start_dt < five_y_cutoff:
+            if period != "max" and extra_warmup_days > 0:
+                warmup_cutoff = today - timedelta(days=(PERIOD_DAYS["5y"] or 1840) + extra_warmup_days)
+                target_start = min(warmup_cutoff, needed_start_dt) if needed_start_dt is not None else warmup_cutoff
+                seed_period = None
+                seed_start = target_start.isoformat()
+                seed_covered = seed_start
+            elif period != "max" and needed_start_dt is not None and needed_start_dt < five_y_cutoff:
                 seed_period = None
                 seed_start = needed_start_dt.isoformat()
                 seed_covered = seed_start
@@ -375,7 +425,7 @@ async def get_incremental_bars(
                         state = update_sync_state(db_path, symbol, interval, has_max_history=True)
                 else:
                     assert needed_start_dt is not None
-                    five_y_ago = today - timedelta(days=PERIOD_DAYS["5y"] or 1840)
+                    five_y_ago = today - timedelta(days=(PERIOD_DAYS["5y"] or 1840) + max(0, extra_warmup_days))
                     backfill_start = min(needed_start_dt, five_y_ago).isoformat()
                     backfill_end = (earliest_dt + timedelta(days=7)).isoformat()
                     bars = await asyncio.to_thread(
@@ -399,8 +449,8 @@ async def get_incremental_bars(
                 logger.warning("Backfill failed for %s (%s): %s", symbol, interval, exc)
 
         # 3. Incremental recent delta sync once TTL expires
-        if time.time() - last_synced > ttl_seconds and latest_iso:
-            overlap_days = 7 if interval == "1d" else 21
+        if latest_iso and needs_recent_delta_sync(latest_iso, last_synced, ttl_seconds, today=today):
+            overlap_days = 4 if interval == "1d" else 14
             delta_start = (date.fromisoformat(latest_iso) - timedelta(days=overlap_days)).isoformat()
             try:
                 delta_bars = await asyncio.to_thread(
@@ -427,9 +477,10 @@ async def sync_recent_quote_bars(
     lock = _get_symbol_lock(symbol, "1d")
     async with lock:
         state = get_sync_state(db_path, symbol, "1d")
-        now = time.time()
 
-        if state and state["latest_date"] and (now - state["last_synced_at"] <= ttl_seconds):
+        if state and state["latest_date"] and not needs_recent_delta_sync(
+            state["latest_date"], state["last_synced_at"], ttl_seconds
+        ):
             with get_conn(db_path) as conn:
                 rows = conn.execute(
                     """
@@ -456,7 +507,7 @@ async def sync_recent_quote_bars(
 
         try:
             if state and state["latest_date"]:
-                delta_start = (date.fromisoformat(state["latest_date"]) - timedelta(days=7)).isoformat()
+                delta_start = (date.fromisoformat(state["latest_date"]) - timedelta(days=4)).isoformat()
                 bars = await asyncio.to_thread(
                     _download_yf_bars_sync,
                     symbol,

@@ -5,3 +5,5 @@ they need to maintain a clear history in case the server wasy down.
 
 * all volatility charts all should line up on the x-axis meaning the stacked charts should align perfectly on the date.
 
+* the github docker container deploy action should only trigger on merge to master. however, every open pr should run the
+  tests to make sure the pr is mergeable

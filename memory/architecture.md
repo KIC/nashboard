@@ -4,7 +4,9 @@
 
 ```text
 nashboard/
-├── .github/workflows/docker-publish.yml   # Check + build/push linux/amd64 image to ghcr.io/kic/nashboard
+├── .github/workflows/
+│   ├── ci.yml                             # Backend lint/tests + frontend typecheck/build on all open PRs
+│   └── docker-publish.yml                 # Check + build/push linux/amd64 image to ghcr.io/kic/nashboard on master
 ├── AGENTS.md                              # Root rules & memory pointer (loaded automatically)
 ├── README.md                              # Setup, local/prod Docker, bind-mount overview
 ├── Dockerfile                             # 2-stage build (node:22-slim pnpm -> python:3.12-slim uv)
@@ -53,8 +55,8 @@ nashboard/
             ├── IndicesTab.tsx             # Tab 3: Watchlist, chart toolbar, percentile & Ichimoku panes
             ├── TradingChart.tsx           # lightweight-charts v5 candlesticks + Kumo + v5 markers
             ├── ichimokuSeries.ts          # Custom ICustomSeriesPaneView cloud renderer
-            ├── VolatilityTab.tsx          # Tab 4: KPIs, live window correlation, curve strip
-            └── VolatilityCharts.tsx       # Baseline correlation + Contango/Backwardation charts + SPY overlay
+            ├── VolatilityTab.tsx          # Tab 4: 5 KPI cards, unified panel controls, curve strip
+            └── VolatilityCharts.tsx       # Single 3-pane chart (Correlation + Contango + VVIX) & full crosshair
 ```
 
 ## API Surface

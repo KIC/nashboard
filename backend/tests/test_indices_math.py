@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -121,3 +122,83 @@ def test_incremental_market_bars_only_pulls_delta_after_restart(tmp_path: Path, 
     assert calls[1]["start"] is not None
     # Delta start must be near the latest previously stored date (within ~7d), NOT full 5y
     assert calls[1]["start"] > all_bars[20]["time"]
+
+
+def test_needs_recent_delta_sync_weekend_and_trading_days():
+    sat_noon = datetime(2026, 12, 5, 12, 0, tzinfo=UTC).timestamp()
+    sun_noon = datetime(2026, 12, 6, 12, 0, tzinfo=UTC).timestamp()
+    mon_noon = datetime(2026, 12, 7, 12, 0, tzinfo=UTC).timestamp()
+
+    # Friday's bar already synced on Saturday -> skip on Sunday even after TTL expires
+    assert (
+        market_store.needs_recent_delta_sync(
+            "2026-12-04",
+            sat_noon,
+            ttl_seconds=900,
+            today=date(2026, 12, 6),
+            now=sun_noon,
+        )
+        is False
+    )
+
+    # Missing Friday's bar -> must sync even on Sunday
+    assert (
+        market_store.needs_recent_delta_sync(
+            "2026-12-03",
+            sat_noon,
+            ttl_seconds=900,
+            today=date(2026, 12, 6),
+            now=sun_noon,
+        )
+        is True
+    )
+
+    # New trading day (Monday) -> must sync after TTL
+    assert (
+        market_store.needs_recent_delta_sync(
+            "2026-12-04",
+            sat_noon,
+            ttl_seconds=900,
+            today=date(2026, 12, 7),
+            now=mon_noon,
+        )
+        is True
+    )
+
+
+def test_incremental_market_bars_heals_multiweek_downtime(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "test_downtime.db"
+    init_db(db_path)
+
+    all_bars = _make_bars(45)
+    calls: list[dict] = []
+
+    def fake_download(symbol: str, interval: str, *, period=None, start=None, end=None):
+        calls.append({"symbol": symbol, "interval": interval, "period": period, "start": start, "end": end})
+        if period is not None:
+            return all_bars[:20]
+        if start is not None:
+            return [b for b in all_bars if b["time"] >= start]
+        return []
+
+    monkeypatch.setattr(market_store, "_download_yf_bars_sync", fake_download)
+
+    first = asyncio.run(
+        market_store.get_incremental_bars(db_path, "^GSPC", period="5y", interval="1d", ttl_seconds=900)
+    )
+    assert len(first) == 20
+    last_before_downtime = all_bars[19]["time"]
+
+    # Simulate multi-week downtime and expired TTL
+    with get_conn(db_path) as conn:
+        conn.execute("UPDATE market_sync_state SET last_synced_at = 0 WHERE symbol = '^GSPC'")
+
+    recovered = asyncio.run(
+        market_store.get_incremental_bars(db_path, "^GSPC", period="5y", interval="1d", ttl_seconds=900)
+    )
+    assert len(recovered) == 45
+    assert [b["time"] for b in recovered] == [b["time"] for b in all_bars]
+    assert len(calls) == 2
+    assert calls[1]["period"] is None
+    expected_delta_start = (date.fromisoformat(last_before_downtime) - timedelta(days=4)).isoformat()
+    assert calls[1]["start"] == expected_delta_start

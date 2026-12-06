@@ -109,8 +109,22 @@ export default function TradingChart({
       },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "#475569", labelBackgroundColor: "#1e293b" },
-        horzLine: { color: "#475569", labelBackgroundColor: "#1e293b" },
+        vertLine: {
+          visible: true,
+          color: "rgba(148, 163, 184, 0.75)",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelVisible: true,
+          labelBackgroundColor: "#0284c7",
+        },
+        horzLine: {
+          visible: true,
+          color: "rgba(148, 163, 184, 0.75)",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelVisible: true,
+          labelBackgroundColor: "#0284c7",
+        },
       },
       rightPriceScale: {
         borderColor: "#1e293b",
@@ -418,7 +432,7 @@ export default function TradingChart({
         )}
       </div>
 
-      <div ref={containerRef} className="w-full h-[520px]" />
+      <div ref={containerRef} className="w-full h-[520px] cursor-crosshair" />
     </div>
   );
 }

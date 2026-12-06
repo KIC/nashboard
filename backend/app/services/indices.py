@@ -17,7 +17,11 @@ from app.models import (
     TimeValuePoint,
     UpBarStats,
 )
-from app.services.market_store import get_incremental_bars, sync_recent_quote_bars
+from app.services.market_store import (
+    get_incremental_bars,
+    normalize_period,
+    sync_recent_quote_bars,
+)
 
 logger = logging.getLogger("nashboard.indices")
 
@@ -47,8 +51,6 @@ WORLD_INDICES: list[dict[str, str]] = [
 
 INDEX_MAP = {item["symbol"]: item for item in WORLD_INDICES}
 
-VALID_PERIODS = {"3mo", "6mo", "1y", "2y", "5y", "max"}
-PERIOD_ALIASES = {"3m": "3mo", "6m": "6mo"}
 VALID_INTERVALS = {"1d", "1wk"}
 
 
@@ -290,9 +292,7 @@ async def get_index_history(
     senkou_b: int = 52,
     displacement: int = 26,
 ) -> IndexHistoryResponse:
-    norm_period = PERIOD_ALIASES.get(period.lower(), period.lower())
-    if norm_period not in VALID_PERIODS:
-        norm_period = "1y"
+    norm_period = normalize_period(period)
     norm_interval = interval.lower() if interval.lower() in VALID_INTERVALS else "1d"
 
     meta = INDEX_MAP.get(

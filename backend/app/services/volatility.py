@@ -20,12 +20,20 @@ from app.models import (
     VolatilityDailyPoint,
     VolatilityOverviewResponse,
     VolatilitySummary,
+    VvixPoint,
 )
-from app.services.market_store import compute_period_start_date, get_incremental_bars
+from app.services.market_store import (
+    VALID_PERIODS,
+    compute_period_start_date,
+    get_incremental_bars,
+    needs_recent_delta_sync,
+    normalize_period,
+)
 
 logger = logging.getLogger("nashboard.volatility")
 
-VALID_VOL_PERIODS = {"6mo", "1y", "2y", "5y"}
+VALID_VOL_PERIODS = VALID_PERIODS
+VX_HISTORY_START_DATE = "2004-05-01"
 CBOE_VX_CSV_TEMPLATE = (
     "https://cdn.cboe.com/data/us/futures/market_statistics/historical_data/VX/VX_{expiry}.csv"
 )
@@ -241,7 +249,7 @@ async def sync_cboe_vx_futures(
     lock = _get_vx_lock()
     async with lock:
         today = date.today()
-        today_iso = today.isoformat()
+        expire_cutoff_iso = (today - timedelta(days=2)).isoformat()
         start_dt = date.fromisoformat(start_date)
         end_y, end_m = _add_months(today.year, today.month, 7)
         end_dt = date(end_y, end_m, 28)
@@ -249,17 +257,28 @@ async def sync_cboe_vx_futures(
 
         with get_conn(db_path) as conn:
             sync_rows = conn.execute(
-                "SELECT expiry_date, contract_month, is_expired, last_synced_at FROM vx_contracts_sync"
+                """
+                SELECT s.expiry_date, s.contract_month, s.is_expired, s.last_synced_at,
+                       MAX(b.trade_date) AS latest_trade_date, COUNT(b.trade_date) AS bar_count
+                FROM vx_contracts_sync s
+                LEFT JOIN vx_futures_bars b ON b.expiry_date = s.expiry_date
+                GROUP BY s.expiry_date, s.contract_month, s.is_expired, s.last_synced_at
+                """
             ).fetchall()
 
-        by_month: dict[str, dict[str, Any]] = {
-            r["contract_month"]: {
-                "expiry_date": r["expiry_date"],
-                "is_expired": bool(r["is_expired"]),
-                "last_synced_at": float(r["last_synced_at"]),
-            }
-            for r in sync_rows
-        }
+        by_month: dict[str, dict[str, Any]] = {}
+        for r in sync_rows:
+            cm = r["contract_month"]
+            bar_count = int(r["bar_count"] or 0)
+            prev = by_month.get(cm)
+            if prev is None or bar_count > prev["bar_count"]:
+                by_month[cm] = {
+                    "expiry_date": r["expiry_date"],
+                    "is_expired": bool(r["is_expired"]),
+                    "last_synced_at": float(r["last_synced_at"]),
+                    "latest_trade_date": r["latest_trade_date"],
+                    "bar_count": bar_count,
+                }
 
         now = time.time()
         to_fetch: list[tuple[int, int]] = []
@@ -269,25 +288,36 @@ async def sync_cboe_vx_futures(
             if info is not None:
                 if info["is_expired"]:
                     continue
-                if now - info["last_synced_at"] <= ttl_seconds:
+                if info["bar_count"] > 0:
+                    if not needs_recent_delta_sync(
+                        info["latest_trade_date"],
+                        info["last_synced_at"],
+                        ttl_seconds,
+                        today=today,
+                        now=now,
+                        eod_only=True,
+                    ):
+                        continue
+                elif now - info["last_synced_at"] <= max(ttl_seconds, 3600):
                     continue
             to_fetch.append((y, m))
 
         if not to_fetch:
             return
 
-        sem = asyncio.Semaphore(8)
+        sem = asyncio.Semaphore(12)
 
         async def _fetch_month(
             client: httpx.AsyncClient, y: int, m: int
-        ) -> tuple[str, str, bool, list[dict[str, Any]]] | None:
+        ) -> tuple[str, str, str, bool, list[dict[str, Any]]] | None:
             cm = f"{y:04d}-{m:02d}"
             cached_info = by_month.get(cm)
-            if cached_info:
+            if cached_info and cached_info["bar_count"] > 0:
                 cands = [date.fromisoformat(cached_info["expiry_date"])]
             else:
                 cands = vx_expiry_candidates(y, m)
 
+            all_404 = True
             async with sem:
                 for cand in cands:
                     exp_iso = cand.isoformat()
@@ -297,10 +327,17 @@ async def sync_cboe_vx_futures(
                         if resp.status_code == 200 and "Trade Date" in resp.text:
                             parsed = parse_vx_csv(resp.text, exp_iso)
                             if parsed:
-                                is_exp = exp_iso < today_iso
-                                return exp_iso, cm, is_exp, parsed
+                                is_exp = exp_iso < expire_cutoff_iso
+                                return "ok", exp_iso, cm, is_exp, parsed
+                            all_404 = False
+                        elif resp.status_code != 404:
+                            all_404 = False
                     except Exception as exc:  # noqa: BLE001
+                        all_404 = False
                         logger.debug("Failed fetching VX %s: %s", exp_iso, exc)
+            if all_404:
+                fallback_exp = cands[0].isoformat()
+                return "not_found", fallback_exp, cm, fallback_exp < expire_cutoff_iso, []
             return None
 
         try:
@@ -313,7 +350,15 @@ async def sync_cboe_vx_futures(
         for res in results:
             if res is None:
                 continue
-            exp_iso, cm, is_exp, rows = res
+            status, exp_iso, cm, is_exp, rows = res
+            if status == "ok":
+                cached = by_month.get(cm)
+                if cached and cached["bar_count"] == 0 and cached["expiry_date"] != exp_iso:
+                    with get_conn(db_path) as conn:
+                        conn.execute(
+                            "DELETE FROM vx_contracts_sync WHERE expiry_date = ?",
+                            (cached["expiry_date"],),
+                        )
             _upsert_vx_bars(db_path, exp_iso, cm, is_exp, rows)
 
 
@@ -454,23 +499,67 @@ def build_continuous_term_structure(
     return history, current_curve, latest_vx_meta
 
 
+def compute_vvix_series(
+    vvix_bars: list[dict[str, Any]],
+    display_start: str | None = None,
+) -> list[VvixPoint]:
+    """Compute daily VVIX closes and day-over-day changes, filtered by display_start."""
+    valid_bars = sorted(
+        (
+            (str(b["time"]), float(b["close"]))
+            for b in vvix_bars
+            if b.get("time") and _parse_optional_float(b.get("close")) is not None
+        ),
+        key=lambda item: item[0],
+    )
+    if not valid_bars:
+        return []
+
+    out: list[VvixPoint] = []
+    prev_close: float | None = None
+    for day, close_val in valid_bars:
+        chg: float | None = None
+        chg_pct: float | None = None
+        if prev_close is not None:
+            chg = round(close_val - prev_close, 4)
+            if prev_close > 0:
+                chg_pct = round(((close_val - prev_close) / prev_close) * 100.0, 4)
+        prev_close = close_val
+
+        if display_start is None or day >= display_start:
+            out.append(
+                VvixPoint(
+                    time=day,
+                    close=round(close_val, 4),
+                    change=chg,
+                    change_pct=chg_pct,
+                )
+            )
+    return out
+
+
 async def get_volatility_overview(
     settings: Settings,
     period: str = "1y",
     window: int = 20,
 ) -> VolatilityOverviewResponse:
-    norm_period = period.lower() if period.lower() in VALID_VOL_PERIODS else "1y"
+    norm_period = normalize_period(period)
     norm_window = max(5, min(252, int(window)))
 
     db_path = settings.resolved_db_path
     ttl = settings.index_cache_ttl_seconds
-    display_start_iso, needed_start_iso = compute_period_start_date(
+    display_start_iso, _ = compute_period_start_date(
         norm_period, extra_warmup_days=380
     )
-    assert display_start_iso is not None
-    assert needed_start_iso is not None
+    if norm_period == "max":
+        vx_sync_start = VX_HISTORY_START_DATE
+    else:
+        five_y_iso, _ = compute_period_start_date("5y")
+        assert display_start_iso is not None
+        assert five_y_iso is not None
+        vx_sync_start = min(display_start_iso, five_y_iso)
 
-    spy_bars, vix_bars, vix3m_bars, _ = await asyncio.gather(
+    spy_bars, vix_bars, vix3m_bars, vvix_bars, _ = await asyncio.gather(
         get_incremental_bars(
             db_path, "SPY", period=norm_period, interval="1d", ttl_seconds=ttl, extra_warmup_days=380
         ),
@@ -480,10 +569,14 @@ async def get_volatility_overview(
         get_incremental_bars(
             db_path, "^VIX3M", period=norm_period, interval="1d", ttl_seconds=ttl, extra_warmup_days=30
         ),
-        sync_cboe_vx_futures(db_path, start_date=display_start_iso, ttl_seconds=ttl),
+        get_incremental_bars(
+            db_path, "^VVIX", period=norm_period, interval="1d", ttl_seconds=ttl, extra_warmup_days=30
+        ),
+        sync_cboe_vx_futures(db_path, start_date=vx_sync_start, ttl_seconds=ttl),
     )
 
     daily_series = compute_spy_vix_correlation(spy_bars, vix_bars, window=norm_window)
+    vvix_series = compute_vvix_series(vvix_bars, display_start=display_start_iso)
     vix_by_date = {b["time"]: float(b["close"]) for b in vix_bars if b.get("close") is not None}
     vix3m_by_date = {b["time"]: float(b["close"]) for b in vix3m_bars if b.get("close") is not None}
 
@@ -492,7 +585,9 @@ async def get_volatility_overview(
         vx_rows, vix_by_date, vix3m_by_date, display_start=display_start_iso
     )
 
-    displayed_daily = [p for p in daily_series if p.time >= display_start_iso]
+    displayed_daily = [
+        p for p in daily_series if display_start_iso is None or p.time >= display_start_iso
+    ]
     corrs = [p.rolling_corr for p in displayed_daily if p.rolling_corr is not None]
     last_daily = daily_series[-1] if daily_series else None
 
@@ -531,6 +626,11 @@ async def get_volatility_overview(
         else:
             regime = "flat"
 
+    last_vvix = vvix_series[-1] if vvix_series else None
+    vvix_avg = (
+        round(float(np.mean([p.close for p in vvix_series])), 4) if vvix_series else None
+    )
+
     summary = VolatilitySummary(
         spy_close=last_daily.spy_close if last_daily else None,
         spy_return_pct=last_daily.spy_return_pct if last_daily else None,
@@ -555,9 +655,20 @@ async def get_volatility_overview(
         vix3m_spread_pts=latest_vix3m_pt.vix3m_spread_pts if latest_vix3m_pt else None,
         vix3m_spread_pct=latest_vix3m_pt.vix3m_spread_pct if latest_vix3m_pt else None,
         futures_source=futures_source,
+        vvix_close=last_vvix.close if last_vvix else None,
+        vvix_change=last_vvix.change if last_vvix else None,
+        vvix_avg=vvix_avg,
     )
 
-    latest_date = last_daily.time if last_daily else (term_history[-1].time if term_history else None)
+    latest_date = (
+        last_daily.time
+        if last_daily
+        else (
+            term_history[-1].time
+            if term_history
+            else (last_vvix.time if last_vvix else None)
+        )
+    )
 
     return VolatilityOverviewResponse(
         period=norm_period,
@@ -568,4 +679,33 @@ async def get_volatility_overview(
         daily_series=daily_series,
         term_structure_history=term_history,
         current_curve=current_curve,
+        vvix_series=vvix_series,
+    )
+
+
+async def sync_market_history(settings: Settings) -> None:
+    """Incrementally sync market indices, volatility series, and CBOE VX futures."""
+    from app.services.indices import list_world_indices
+
+    db_path = settings.resolved_db_path
+    ttl = settings.index_cache_ttl_seconds
+    five_y_iso, _ = compute_period_start_date("5y")
+    assert five_y_iso is not None
+
+    await asyncio.gather(
+        get_incremental_bars(
+            db_path, "SPY", period="5y", interval="1d", ttl_seconds=ttl, extra_warmup_days=380
+        ),
+        get_incremental_bars(
+            db_path, "^VIX", period="5y", interval="1d", ttl_seconds=ttl, extra_warmup_days=380
+        ),
+        get_incremental_bars(
+            db_path, "^VIX3M", period="5y", interval="1d", ttl_seconds=ttl, extra_warmup_days=30
+        ),
+        get_incremental_bars(
+            db_path, "^VVIX", period="5y", interval="1d", ttl_seconds=ttl, extra_warmup_days=30
+        ),
+        sync_cboe_vx_futures(db_path, start_date=five_y_iso, ttl_seconds=ttl),
+        list_world_indices(settings),
+        return_exceptions=True,
     )

@@ -36,6 +36,9 @@ See `.env.example` for template keys (never commit or inspect `.env` in logs):
 ## Docker & Production CI/CD
 - **Local build & run**: `docker compose up --build -d` (listens on `8000`).
 - **Production prebuilt run**: `docker compose -f docker-compose.prod.yml pull && docker compose -f docker-compose.prod.yml up -d` (pulls `ghcr.io/kic/nashboard:latest`, supports `PORT` & `NASHBOARD_IMAGE` overrides, includes Python stdlib `urllib.request` healthcheck).
-- **GitHub Actions (`.github/workflows/docker-publish.yml`)**:
-  - Runs backend (`uv run ruff check app tests`, `pytest -v`) and frontend (`pnpm exec tsc --noEmit`, `pnpm build`), then builds & pushes `linux/amd64` to `ghcr.io/kic/nashboard` on pushes to `main`/`master` or `v*` tags.
+- **GitHub Actions**:
+  - `.github/workflows/ci.yml`: Runs backend (`uv run ruff check app tests`, `pytest -v`) and frontend (`pnpm exec tsc --noEmit`, `pnpm build`) on every open `pull_request` to verify mergeability.
+  - `.github/workflows/docker-publish.yml`: Triggers **only** on `push` / merge to `master`; runs `check` and then builds & pushes `linux/amd64` to `ghcr.io/kic/nashboard` (no PR or non-`master` image pushes).
   - First push note: verify GHCR package visibility is set to **Public** so production `pull` requires no token.
+- **Background Market Sync (`app/main.py`, `sync_market_history`)**:
+  - `AsyncIOScheduler` runs unconditionally (even when `OR_API_KEY` is unset) to incrementally sync the 18 World Indices, `SPY`, `^VIX`, `^VIX3M`, and CBOE VX futures every 4h (plus a 10s startup catch-up outside `pytest`), automatically healing any multi-day downtime gaps without re-downloading full history.
