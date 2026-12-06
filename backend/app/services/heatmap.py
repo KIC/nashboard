@@ -151,9 +151,12 @@ async def collect_snapshot(
     hm_cfg = load_heatmap_config(settings)
     target_model = hm_cfg.model
     max_age_hours = max(1, hm_cfg.max_article_age_hours)
+    max_per_outlet = max(1, hm_cfg.max_items_per_outlet)
+    max_headlines = max(0, hm_cfg.max_headlines_per_run)
     configured_outlets = hm_cfg.outlets
     raw_headlines, failed_outlets = await fetch_rss_headlines(
         outlets=configured_outlets,
+        max_per_outlet=max_per_outlet,
         max_age_hours=max_age_hours,
     )
     succeeded_outlets = max(0, len(configured_outlets) - len(failed_outlets))
@@ -202,17 +205,18 @@ async def collect_snapshot(
             conn.execute("DELETE FROM topic_mentions")
 
         # Score only recent headlines that do not yet have topic_mentions (prevents backfilling old days)
-        pending_rows = conn.execute(
-            """
+        pending_query = """
             SELECT h.id, h.region, h.outlet_id, h.outlet_name, h.title, h.published_day
             FROM headlines h
             LEFT JOIN topic_mentions tm ON tm.headline_id = h.id
             WHERE tm.id IS NULL AND h.published_at >= ?
             ORDER BY h.published_at DESC
-            LIMIT 90
-            """,
-            (recent_cutoff,),
-        ).fetchall()
+        """
+        pending_params: list[Any] = [recent_cutoff]
+        if max_headlines > 0:
+            pending_query += " LIMIT ?"
+            pending_params.append(max_headlines)
+        pending_rows = conn.execute(pending_query, pending_params).fetchall()
 
         topic_rows = conn.execute(
             """

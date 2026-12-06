@@ -1,16 +1,16 @@
 # Domain: Global News Heatmap (Tab 2 — "Heatmap")
 
 ## Key Files
-- RSS outlets catalog: `config/heatmap.yaml` (`outlets:` list, 25 outlets across YAML-driven regions `USA`, `Europe`, `Asia`, `Rest`, `FX` — adding any custom `region:` automatically drives Treemap boxes, Table columns, Streamgraph series, and filter options; includes `zerohedge_geo` with `url_contains: /geopolitical/` and FX feeds `investinglive` + `fxstreet` under `FX`), with `backend/app/services/outlets.py` (`DEFAULT_OUTLETS`) as fallback when omitted.
+- RSS outlets catalog: `config/heatmap.yaml` (`outlets:` list, 27 outlets across YAML-driven regions `USA`, `Europe`, `Asia`, `Rest`, `FX` — adding any custom `region:` automatically drives Treemap boxes, Table columns, Streamgraph series, and filter options; includes `zerohedge_geo` with `url_contains: /geopolitical/`, `arirang` & `taiwanplus` under `Asia`, and FX feeds `investinglive` + `fxstreet` under `FX`), with `backend/app/services/outlets.py` (`DEFAULT_OUTLETS`) as fallback when omitted.
 - Collection, freshness & aggregation: `backend/app/services/heatmap.py`.
 - Two-pass LLM clustering: `backend/app/services/openrouter.py` (`discover_story_topics`, `cluster_and_score_headlines`, `_parse_assignments_json`).
 - Config & API: `config/heatmap.yaml`, `backend/app/routers/heatmap.py`.
 - Frontend: `frontend/src/components/HeatmapTab.tsx`, `NewsTreemap.tsx`, `TopicStreamgraph.tsx`, `frontend/src/utils/sentiment.ts`.
 
 ## Data Collection & Two-Pass Pipeline
-1. Fetches all enabled RSS feeds configured in `config/heatmap.yaml` concurrently; `is_fresh_timestamp` rejects entries with missing timestamps, >2h future timestamps, or age > `max_article_age_hours` (36h default).
+1. Fetches all enabled RSS feeds configured in `config/heatmap.yaml` concurrently (capped at `max_items_per_outlet`, default `8`); `is_fresh_timestamp` rejects entries with missing timestamps, >2h future timestamps, or age > `max_article_age_hours` (36h default).
 2. Deduplicates headlines against `headlines(outlet_id, url)`.
-3. Selects only recent unscored headlines (`published_at >= cutoff`) to prevent old rows from re-entering history.
+3. Selects only recent unscored headlines (`published_at >= cutoff`, capped at `max_headlines_per_run`, default `90`, `0` = unlimited) to prevent old rows from re-entering history.
 4. **Pass 1 (`discover_story_topics`)**: Generates canonical story slugs/labels without a fixed bucket cap and forbids vague geography buckets.
 5. **Pass 2 (`cluster_and_score_headlines`)**: Processes 30-headline chunks sequentially into SQLite `topic_mentions`, enforcing canonical topics with an `"other"` (`"Other / One-Off"`) fallback, `"reasoning": {"enabled": False}`, `max_tokens: 8192`, `allow_fallback=False`, and truncated JSON salvage.
 
@@ -18,4 +18,4 @@
 - **Treemap (`NewsTreemap.tsx`)**: Squarified layout where tile area = outlet count; `By Region` or `Global` grouping; sentiment color diverges red → slate → green; tiles with outlet disagreement fade horizontally red→green (hover card shows stats; click opens Source Inspector drawer).
 - **Table view**: Regional or per-outlet matrix view toggle (`Treemap | Table`).
 - **Historic Evolution (`TopicStreamgraph.tsx`)**: Pure SVG stacked streamgraph (`543px` tall) supporting `By topics | By regions`, `Color: Sentiment` (per-day horizontal SVG `<linearGradient>`) or `Color: Topic`, region filter, moving-average window slider (`1d–30d`), and `history_max_topics` cap configured in `config/heatmap.yaml` (default `8`, `0` = unlimited).
-- **Filters**: `2+ Outlets Only` default-excludes unclustered singles cleanly, `Show Other / One-Offs` optional toggle.
+- **Filters**: `Min Outlets` integer selector (default `2`, presets `1, 2, 3, 5` + custom integer `1–50`), `Show Other / One-Offs` optional toggle.

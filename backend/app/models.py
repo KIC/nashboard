@@ -88,6 +88,8 @@ class HeatmapConfigResponse(BaseModel):
     next_run_at: str | None = None
     max_article_age_hours: int
     history_max_topics: int = 8
+    max_items_per_outlet: int = 8
+    max_headlines_per_run: int = 90
     regions: list[str] = []
     config_path: str
 

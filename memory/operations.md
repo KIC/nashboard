@@ -23,6 +23,8 @@ YAML configs are read fresh from disk by `app/config.py` — host edits take eff
 | `schedule_reference_time` | `"06:00"` | Wall-clock anchor `"HH:MM"` |
 | `schedule_timezone` | `UTC` | IANA timezone for recurring slots |
 | `max_article_age_hours` | `36` | Rejects RSS items older than 36h, undated, or >2h future |
+| `max_items_per_outlet` | `8` | Max fresh RSS entries collected per outlet per snapshot (`>= 1`) |
+| `max_headlines_per_run` | `90` | Max unscored headlines sent to LLM per snapshot (`0` = unlimited) |
 | `history_max_topics` | `8` | Max top topics in Historic Evolution timeseries (`0` = unlimited) |
 | `outlets` | `DEFAULT_OUTLETS` (22) | List of RSS feeds (`name`, `region` — any YAML-driven group such as `USA`, `Europe`, `Asia`, `Rest`, `FX`, `rss_url`, optional `id`, `country`, `homepage_url`, `enabled`, `url_contains`) |
 

@@ -57,7 +57,7 @@ export default function HeatmapTab() {
   const [windowDays, setWindowDays] = useState<number>(3);
   const [groupBy, setGroupBy] = useState<"region" | "outlet">("region");
   const [sortBy, setSortBy] = useState<"coverage" | "disagreement" | "sentiment">("coverage");
-  const [minOutlets, setMinOutlets] = useState<1 | 2>(1);
+  const [minOutlets, setMinOutlets] = useState<number>(2);
   const [includeOther, setIncludeOther] = useState<boolean>(false);
   const [historyRegion, setHistoryRegion] = useState<string>("ALL");
   const [streamColorMode, setStreamColorMode] = useState<"sentiment" | "topic">("sentiment");
@@ -373,16 +373,40 @@ export default function HeatmapTab() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={() => setMinOutlets((v) => (v === 1 ? 2 : 1))}
-            className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-              minOutlets === 2
-                ? "border-sky-500/70 bg-sky-500/15 text-sky-300"
-                : "border-slate-800 bg-[#131722] text-slate-400 hover:text-slate-200"
-            }`}
-          >
-            2+ Outlets Only
-          </button>
+          <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#131722] px-2 py-1 text-xs">
+            <span className="text-slate-400 font-medium">Min Outlets</span>
+            <div className="inline-flex rounded-md border border-slate-800 bg-[#0b0f19] p-0.5">
+              {[1, 2, 3, 5].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setMinOutlets(n)}
+                  className={`px-2 py-0.5 text-[11px] font-mono font-medium rounded transition ${
+                    minOutlets === n
+                      ? "bg-sky-600 text-white"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              step={1}
+              aria-label="Minimum outlets"
+              value={minOutlets}
+              onChange={(e) => {
+                const parsed = Number.parseInt(e.target.value, 10);
+                if (!Number.isNaN(parsed)) {
+                  setMinOutlets(Math.max(1, Math.min(50, parsed)));
+                }
+              }}
+              className="w-12 rounded border border-slate-700 bg-[#0b0f19] px-1.5 py-0.5 text-center font-mono text-[11px] text-slate-100 focus:border-sky-500 focus:outline-none"
+            />
+          </div>
 
           <label className="inline-flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer select-none">
             <input

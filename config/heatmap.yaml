@@ -18,6 +18,12 @@ schedule_timezone: UTC
 # Maximum age (in hours) for RSS feed items; older, undated, or future-dated entries are dropped.
 max_article_age_hours: 36
 
+# Maximum number of fresh RSS items collected per outlet per snapshot.
+max_items_per_outlet: 8
+
+# Maximum number of recent unscored headlines sent to LLM topic discovery/scoring per snapshot (0 = unlimited).
+max_headlines_per_run: 90
+
 # Maximum number of top topics shown in the Historic Evolution timeseries (0 = show all topics).
 history_max_topics: 12
 
@@ -150,6 +156,20 @@ outlets:
     rss_url: https://www.scmp.com/rss/91/feed
     homepage_url: https://www.scmp.com/news/world
 
+  - id: arirang
+    name: Arirang TV
+    region: Asia
+    country: South Korea
+    rss_url: https://www.youtube.com/feeds/videos.xml?channel_id=UCzznO4xSV8BKnUBPyswtCUw
+    homepage_url: https://www.arirang.com/news
+
+  - id: taiwanplus
+    name: Taiwan+
+    region: Asia
+    country: Taiwan
+    rss_url: https://news.google.com/rss/search?q=site:taiwanplus.com&hl=en-US&gl=US&ceid=US:en
+    homepage_url: https://www.taiwanplus.com/news
+
   # Rest of World
   - id: aljazeera
     name: Al Jazeera
@@ -213,3 +233,5 @@ outlets:
   # - https://investinglive.com/feed/centralbank
   # - https://www.investing.com/rss/news_1.rss
   # - https://www.actionforex.com/feed/
+
+  # Create rss resources from x.com - https://keep.md/tools/twitter-rss-feed
