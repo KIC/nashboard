@@ -4,6 +4,7 @@ from pathlib import Path
 from app.config import Settings, load_heatmap_config
 from app.db import get_conn, init_db
 from app.main import is_snapshot_stale
+from app.routers import heatmap as heatmap_router
 from app.services.heatmap import (
     compute_heatmap_history,
     compute_heatmap_matrix,
@@ -198,7 +199,8 @@ def test_load_heatmap_config_reads_yaml_file(tmp_path: Path):
         "refresh_hours: 4\n"
         "schedule_reference_time: 05:15\n"
         "schedule_timezone: Europe/Madrid\n"
-        "max_article_age_hours: 24\n",
+        "max_article_age_hours: 24\n"
+        "history_max_topics: 14\n",
         encoding="utf-8",
     )
     settings = Settings(heatmap_config_path=str(cfg_file))
@@ -208,3 +210,107 @@ def test_load_heatmap_config_reads_yaml_file(tmp_path: Path):
     assert cfg.schedule_reference_time == "05:15"
     assert cfg.schedule_timezone == "Europe/Madrid"
     assert cfg.max_article_age_hours == 24
+    assert cfg.history_max_topics == 14
+
+    # 0 must be preserved (unlimited), not clobbered to fallback 8
+    cfg_file.write_text("history_max_topics: 0\n", encoding="utf-8")
+    assert load_heatmap_config(settings).history_max_topics == 0
+
+    # Null / empty key falls back cleanly to default 8
+    cfg_file.write_text("history_max_topics:\n", encoding="utf-8")
+    assert load_heatmap_config(settings).history_max_topics == 8
+
+
+def _seed_many_topics_db(db_path: Path, topic_count: int = 10) -> None:
+    init_db(db_path)
+    with get_conn(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO heatmap_snapshots (collected_at, outlet_count, failed_outlets_json, headline_count, model)
+            VALUES ('2026-12-04T09:00:00Z', 4, '[]', 50, 'test-model')
+            """
+        )
+        snap_id = cur.lastrowid
+
+        for rank in range(1, topic_count + 1):
+            slug = f"topic-{rank:02d}"
+            label = f"Topic {rank:02d}"
+            mentions = topic_count + 1 - rank
+            for m in range(mentions):
+                hcur = conn.execute(
+                    """
+                    INSERT INTO headlines (snapshot_id, region, outlet_id, outlet_name, title, url, published_at, published_day)
+                    VALUES (?, 'USA', 'cnn', 'CNN', ?, ?, '2026-12-04T08:00:00Z', '2026-12-04')
+                    """,
+                    (snap_id, f"{label} #{m}", f"https://cnn.com/{slug}/{m}"),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO topic_mentions (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day)
+                    VALUES (?, ?, ?, ?, 'USA', 'cnn', 'CNN', 0.2, 'note', '2026-12-04')
+                    """,
+                    (snap_id, hcur.lastrowid, slug, label),
+                )
+
+
+def test_history_max_topics_cap_and_unlimited(tmp_path: Path):
+    db_path = tmp_path / "heatmap_many.db"
+    _seed_many_topics_db(db_path, topic_count=10)
+    ref = date(2026, 12, 4)
+
+    hist_8 = compute_heatmap_history(
+        db_path, timeframe_days=7, window_days=1, max_topics=8, reference_day=ref
+    )
+    assert [s.key for s in hist_8.topic_series] == [f"topic-{i:02d}" for i in range(1, 9)]
+
+    hist_4 = compute_heatmap_history(
+        db_path, timeframe_days=7, window_days=1, max_topics=4, reference_day=ref
+    )
+    assert [s.key for s in hist_4.topic_series] == [f"topic-{i:02d}" for i in range(1, 5)]
+
+    hist_0 = compute_heatmap_history(
+        db_path, timeframe_days=7, window_days=1, max_topics=0, reference_day=ref
+    )
+    assert len(hist_0.topic_series) == 10
+
+    hist_none = compute_heatmap_history(
+        db_path, timeframe_days=7, window_days=1, max_topics=None, reference_day=ref
+    )
+    assert len(hist_none.topic_series) == 10
+
+
+def test_heatmap_router_uses_yaml_history_max_topics(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "heatmap_router.db"
+    _seed_many_topics_db(db_path, topic_count=10)
+    cfg_file = tmp_path / "heatmap.yaml"
+    cfg_file.write_text("history_max_topics: 5\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        heatmap_router,
+        "get_settings",
+        lambda: Settings(db_path=str(db_path), heatmap_config_path=str(cfg_file)),
+    )
+
+    cfg_resp = heatmap_router.api_heatmap_config()
+    assert cfg_resp.history_max_topics == 5
+
+    hist_resp = heatmap_router.api_heatmap_history(
+        timeframe_days=0,
+        window_days=1,
+        region="ALL",
+        topics=None,
+        include_other=False,
+        max_topics=None,
+    )
+    assert [s.key for s in hist_resp.topic_series] == [f"topic-{i:02d}" for i in range(1, 6)]
+
+    # Explicit query override (0 = all) overrides YAML
+    hist_all = heatmap_router.api_heatmap_history(
+        timeframe_days=0,
+        window_days=1,
+        region="ALL",
+        topics=None,
+        include_other=False,
+        max_topics=0,
+    )
+    assert len(hist_all.topic_series) == 10

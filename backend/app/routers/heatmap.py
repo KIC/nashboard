@@ -51,6 +51,7 @@ def api_heatmap_config():
         schedule_slots=slots,
         next_run_at=next_run_at,
         max_article_age_hours=cfg.max_article_age_hours,
+        history_max_topics=cfg.history_max_topics,
         config_path=str(settings.resolved_heatmap_config_path),
     )
 
@@ -103,13 +104,18 @@ def api_heatmap_history(
     region: str = Query(default="ALL"),
     topics: str | None = Query(default=None, description="Comma-separated topic slugs"),
     include_other: bool = Query(default=False),
+    max_topics: int | None = Query(default=None, ge=0, le=500),
 ):
+    settings = get_settings()
+    cfg = load_heatmap_config(settings)
+    effective_max_topics = cfg.history_max_topics if max_topics is None else max_topics
     topic_list = [t.strip() for t in topics.split(",") if t.strip()] if topics else None
     return compute_heatmap_history(
-        db_path=get_settings().resolved_db_path,
+        db_path=settings.resolved_db_path,
         timeframe_days=timeframe_days,
         window_days=window_days,
         region=region,
         topic_slugs=topic_list,
         include_other=include_other,
+        max_topics=effective_max_topics,
     )

@@ -86,6 +86,7 @@ class HeatmapConfigResponse(BaseModel):
     schedule_slots: list[str] = []
     next_run_at: str | None = None
     max_article_age_hours: int
+    history_max_topics: int = 8
     config_path: str
 
 
@@ -176,6 +177,19 @@ class IndexQuote(BaseModel):
     region: Literal["Americas", "Europe", "Asia-Pacific"]
     country: str
     currency: str
+    last_close: float | None = None
+    prev_close: float | None = None
+    change_pct: float | None = None
+    last_date: str | None = None
+
+
+class RatioQuote(BaseModel):
+    id: str
+    name: str
+    numerator: str
+    denominator: str
+    expression: str
+    description: str = ""
     last_close: float | None = None
     prev_close: float | None = None
     change_pct: float | None = None
@@ -280,6 +294,13 @@ class FuturesCurvePoint(BaseModel):
     is_spot: bool = False
 
 
+class VvixPoint(BaseModel):
+    time: str
+    close: float
+    change: float | None = None
+    change_pct: float | None = None
+
+
 class VolatilitySummary(BaseModel):
     spy_close: float | None = None
     spy_return_pct: float | None = None
@@ -304,6 +325,9 @@ class VolatilitySummary(BaseModel):
     vix3m_spread_pts: float | None = None
     vix3m_spread_pct: float | None = None
     futures_source: Literal["cboe_vx", "vix3m_fallback"] = "cboe_vx"
+    vvix_close: float | None = None
+    vvix_change: float | None = None
+    vvix_avg: float | None = None
 
 
 class VolatilityOverviewResponse(BaseModel):
@@ -315,3 +339,4 @@ class VolatilityOverviewResponse(BaseModel):
     daily_series: list[VolatilityDailyPoint]
     term_structure_history: list[TermStructurePoint]
     current_curve: list[FuturesCurvePoint]
+    vvix_series: list[VvixPoint] = []

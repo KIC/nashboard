@@ -3,17 +3,76 @@ import {
   CandlestickChart,
   Layers,
   Loader2,
+  Scale,
   Sliders,
   TrendingUp,
 } from "lucide-react";
-import { api } from "../api/client";
+import { api, type HistoryQueryParams } from "../api/client";
 import type {
   CandleBar,
   FlaggedUpBar,
   IndexHistoryResponse,
   IndexQuote,
+  RatioQuote,
 } from "../types";
+import { formatPrice, getBarsPricePrecision } from "../utils/format";
 import TradingChart from "./TradingChart";
+
+type ChartSelection =
+  | { kind: "index"; symbol: string }
+  | { kind: "ratio"; id: string };
+
+interface WatchlistRowProps {
+  name: string;
+  subtitle: string;
+  lastClose: number | null;
+  changePct: number | null;
+  active: boolean;
+  onClick: () => void;
+  formatClose?: (val: number) => string;
+}
+
+function WatchlistRow({
+  name,
+  subtitle,
+  lastClose,
+  changePct,
+  active,
+  onClick,
+  formatClose = (val) => val.toLocaleString(),
+}: WatchlistRowProps) {
+  const pos = (changePct ?? 0) >= 0;
+  return (
+    <button
+      onClick={onClick}
+      className={`w-full rounded-lg border px-2.5 py-2 text-left transition ${
+        active
+          ? "border-sky-500/70 bg-sky-500/10"
+          : "border-transparent hover:border-slate-800 hover:bg-[#0b0f19]/60"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-slate-100 truncate">{name}</span>
+        {lastClose !== null && (
+          <span className="font-mono text-xs text-slate-200">{formatClose(lastClose)}</span>
+        )}
+      </div>
+      <div className="flex items-center justify-between gap-2 text-[11px] mt-0.5">
+        <span className="text-slate-500 truncate">{subtitle}</span>
+        {changePct !== null && (
+          <span
+            className={`font-mono font-medium shrink-0 ${
+              pos ? "text-emerald-400" : "text-rose-400"
+            }`}
+          >
+            {pos ? "+" : ""}
+            {changePct.toFixed(2)}%
+          </span>
+        )}
+      </div>
+    </button>
+  );
+}
 
 const PERIODS = [
   { label: "3M", value: "3mo" },
@@ -89,7 +148,11 @@ function computeUpBarClient(
 
 export default function IndicesTab() {
   const [quotes, setQuotes] = useState<IndexQuote[]>([]);
-  const [selectedSymbol, setSelectedSymbol] = useState<string>("^GSPC");
+  const [ratios, setRatios] = useState<RatioQuote[]>([]);
+  const [selection, setSelection] = useState<ChartSelection>({
+    kind: "index",
+    symbol: "^GSPC",
+  });
   const [period, setPeriod] = useState<string>("1y");
   const [interval, setInterval] = useState<"1d" | "1wk">("1d");
 
@@ -112,12 +175,14 @@ export default function IndicesTab() {
 
   const [history, setHistory] = useState<IndexHistoryResponse | null>(null);
   const [loadingQuotes, setLoadingQuotes] = useState<boolean>(true);
+  const [loadingRatios, setLoadingRatios] = useState<boolean>(true);
   const [loadingChart, setLoadingChart] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoadingQuotes(true);
+    setLoadingRatios(true);
     api
       .listIndices()
       .then((res) => {
@@ -128,6 +193,18 @@ export default function IndicesTab() {
       })
       .finally(() => {
         if (!cancelled) setLoadingQuotes(false);
+      });
+
+    api
+      .listRatios()
+      .then((res) => {
+        if (!cancelled) setRatios(res);
+      })
+      .catch(() => {
+        // Ratios box stays usable even if quote batch fails partially
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRatios(false);
       });
     return () => {
       cancelled = true;
@@ -140,18 +217,23 @@ export default function IndicesTab() {
     setError(null);
     setFocusDate(null);
 
-    api
-      .getIndexHistory({
-        symbol: selectedSymbol,
-        period,
-        interval,
-        percentile,
-        return_mode: returnMode,
-        tenkan,
-        kijun,
-        senkou_b: senkouB,
-        displacement,
-      })
+    const commonParams: HistoryQueryParams = {
+      period,
+      interval,
+      percentile,
+      return_mode: returnMode,
+      tenkan,
+      kijun,
+      senkou_b: senkouB,
+      displacement,
+    };
+
+    const request =
+      selection.kind === "index"
+        ? api.getIndexHistory({ ...commonParams, symbol: selection.symbol })
+        : api.getRatioHistory({ ...commonParams, ratioId: selection.id });
+
+    request
       .then((res) => {
         if (!cancelled) setHistory(res);
       })
@@ -167,7 +249,7 @@ export default function IndicesTab() {
     return () => {
       cancelled = true;
     };
-  }, [selectedSymbol, period, interval, tenkan, kijun, senkouB, displacement]);
+  }, [selection, period, interval, tenkan, kijun, senkouB, displacement]);
 
   // Live instant percentile computation from cached bars
   const liveUpBars = useMemo(() => {
@@ -177,73 +259,84 @@ export default function IndicesTab() {
     return computeUpBarClient(history.bars, percentile, returnMode);
   }, [history, percentile, returnMode]);
 
+  const tablePrecision = useMemo(
+    () => (history ? getBarsPricePrecision(history.bars) : 2),
+    [history]
+  );
+
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-      {/* Left Watchlist */}
-      <aside className="xl:col-span-3 rounded-xl border border-slate-800 bg-[#131722] p-3.5 space-y-4 max-h-[820px] overflow-y-auto">
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <CandlestickChart className="h-4 w-4 text-sky-400" />
-            <span>World Indices</span>
-          </div>
-          {loadingQuotes && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />}
-        </div>
-
-        {REGIONS.map((reg) => {
-          const items = quotes.filter((q) => q.region === reg);
-          if (items.length === 0) return null;
-          return (
-            <div key={reg} className="space-y-1.5">
-              <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                {reg}
-              </div>
-              <div className="space-y-1">
-                {items.map((q) => {
-                  const active = q.symbol === selectedSymbol;
-                  const pos = (q.change_pct ?? 0) >= 0;
-                  return (
-                    <button
-                      key={q.symbol}
-                      onClick={() => setSelectedSymbol(q.symbol)}
-                      className={`w-full rounded-lg border px-2.5 py-2 text-left transition ${
-                        active
-                          ? "border-sky-500/70 bg-sky-500/10"
-                          : "border-transparent hover:border-slate-800 hover:bg-[#0b0f19]/60"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-100 truncate">
-                          {q.name}
-                        </span>
-                        {q.last_close !== null && (
-                          <span className="font-mono text-xs text-slate-200">
-                            {q.last_close.toLocaleString()}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center justify-between text-[11px] mt-0.5">
-                        <span className="text-slate-500">
-                          {q.symbol} · {q.country}
-                        </span>
-                        {q.change_pct !== null && (
-                          <span
-                            className={`font-mono font-medium ${
-                              pos ? "text-emerald-400" : "text-rose-400"
-                            }`}
-                          >
-                            {pos ? "+" : ""}
-                            {q.change_pct.toFixed(2)}%
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+      {/* Left Sidebar: World Indices box + Ratios box */}
+      <div className="xl:col-span-3 space-y-5">
+        <aside className="rounded-xl border border-slate-800 bg-[#131722] p-3.5 space-y-4 max-h-[560px] overflow-y-auto">
+          <div className="flex items-center justify-between px-1">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <CandlestickChart className="h-4 w-4 text-sky-400" />
+              <span>World Indices</span>
             </div>
-          );
-        })}
-      </aside>
+            {loadingQuotes && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />}
+          </div>
+
+          {REGIONS.map((reg) => {
+            const items = quotes.filter((q) => q.region === reg);
+            if (items.length === 0) return null;
+            return (
+              <div key={reg} className="space-y-1.5">
+                <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  {reg}
+                </div>
+                <div className="space-y-1">
+                  {items.map((q) => (
+                    <WatchlistRow
+                      key={q.symbol}
+                      name={q.name}
+                      subtitle={`${q.symbol} · ${q.country}`}
+                      lastClose={q.last_close}
+                      changePct={q.change_pct}
+                      active={selection.kind === "index" && selection.symbol === q.symbol}
+                      onClick={() => setSelection({ kind: "index", symbol: q.symbol })}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </aside>
+
+        {/* Ratios Box */}
+        <aside className="rounded-xl border border-slate-800 bg-[#131722] p-3.5 space-y-3 max-h-[360px] overflow-y-auto">
+          <div className="flex items-center justify-between px-1">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <Scale className="h-4 w-4 text-sky-400" />
+              <span>Ratios</span>
+            </div>
+            {loadingRatios && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />}
+          </div>
+
+          {!loadingRatios && ratios.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-slate-800 bg-[#0b0f19]/60 px-3 py-3 text-xs text-slate-400">
+              No ratios configured. Add entries under{" "}
+              <span className="font-mono text-slate-300">ratios:</span> in{" "}
+              <span className="font-mono text-slate-300">config/ratios.yaml</span>.
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {ratios.map((r) => (
+                <WatchlistRow
+                  key={r.id}
+                  name={r.name}
+                  subtitle={r.description ? `${r.expression} · ${r.description}` : r.expression}
+                  lastClose={r.last_close}
+                  changePct={r.change_pct}
+                  active={selection.kind === "ratio" && selection.id === r.id}
+                  onClick={() => setSelection({ kind: "ratio", id: r.id })}
+                  formatClose={(val) => formatPrice(val)}
+                />
+              ))}
+            </div>
+          )}
+        </aside>
+      </div>
 
       {/* Main Chart + Control Panes */}
       <div className="xl:col-span-9 space-y-5">
@@ -444,10 +537,10 @@ export default function IndicesTab() {
                         +{b.return_pct.toFixed(2)}%
                       </td>
                       <td className="px-3 py-1.5 text-right font-mono text-slate-400">
-                        {b.open.toLocaleString()}
+                        {formatPrice(b.open, tablePrecision)}
                       </td>
                       <td className="px-3 py-1.5 text-right font-mono text-slate-200">
-                        {b.close.toLocaleString()}
+                        {formatPrice(b.close, tablePrecision)}
                       </td>
                     </tr>
                   ))}

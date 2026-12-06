@@ -2,7 +2,7 @@
 
 ## Bind-Mounted Configuration Files (`./config:/app/config:ro`)
 
-Both YAML configs are read fresh from disk by `app/config.py` — host edits take effect immediately without rebuilding the container (restart only if changing `refresh_hours` / `schedule_reference_time` / `schedule_timezone` for already-registered APScheduler triggers).
+YAML configs are read fresh from disk by `app/config.py` — host edits take effect immediately without rebuilding the container (restart only if changing `refresh_hours` / `schedule_reference_time` / `schedule_timezone` for already-registered APScheduler triggers).
 
 ### `config/news.yaml`
 | Field | Default | Purpose |
@@ -23,12 +23,16 @@ Both YAML configs are read fresh from disk by `app/config.py` — host edits tak
 | `schedule_reference_time` | `"06:00"` | Wall-clock anchor `"HH:MM"` |
 | `schedule_timezone` | `UTC` | IANA timezone for recurring slots |
 | `max_article_age_hours` | `36` | Rejects RSS items older than 36h, undated, or >2h future |
+| `history_max_topics` | `8` | Max top topics in Historic Evolution timeseries (`0` = unlimited) |
+
+### `config/ratios.yaml`
+Configurable watchlist ratios (`ratios:` list) for the **Ratios** box on the **Indices** tab. Accepts mapping entries (`numerator`, `denominator`, optional `name`, `description`, `id`), `expression: "A/B"` mappings, or bare `"A/B"` strings. Pre-configured defaults: `GDX/GLD`, `SPY/GLD`, `LBR=F/GLD`, `GLD/SLV`.
 
 ## Environment Variables (`.env`)
 See `.env.example` for template keys (never commit or inspect `.env` in logs):
 - `OR_API_KEY` — OpenRouter API key (enables schedulers & `web_search`).
 - `ADMIN_API_TOKEN` — Optional secret enabling `X-Admin-Token` access to `POST /api/news/generate` and `POST /api/heatmap/collect` (when empty, both endpoints return `403`).
-- `DB_PATH`, `NEWS_PROMPT_PATH`, `NEWS_CONFIG_PATH`, `HEATMAP_CONFIG_PATH`, `STATIC_DIR`, `INDEX_CACHE_TTL_SECONDS`.
+- `DB_PATH`, `NEWS_PROMPT_PATH`, `NEWS_CONFIG_PATH`, `HEATMAP_CONFIG_PATH`, `RATIOS_CONFIG_PATH`, `STATIC_DIR`, `INDEX_CACHE_TTL_SECONDS`.
 
 ## Persistence & Backups (`./data:/app/data`)
 - `./data/nashboard.db` (+ `-wal` / `-shm`) is bind-mounted on the host. Back up safely using SQLite's online backup (`sqlite3 data/nashboard.db ".backup 'backup.db'"`).
@@ -36,6 +40,9 @@ See `.env.example` for template keys (never commit or inspect `.env` in logs):
 ## Docker & Production CI/CD
 - **Local build & run**: `docker compose up --build -d` (listens on `8000`).
 - **Production prebuilt run**: `docker compose -f docker-compose.prod.yml pull && docker compose -f docker-compose.prod.yml up -d` (pulls `ghcr.io/kic/nashboard:latest`, supports `PORT` & `NASHBOARD_IMAGE` overrides, includes Python stdlib `urllib.request` healthcheck).
-- **GitHub Actions (`.github/workflows/docker-publish.yml`)**:
-  - Runs backend (`uv run ruff check app tests`, `pytest -v`) and frontend (`pnpm exec tsc --noEmit`, `pnpm build`), then builds & pushes `linux/amd64` to `ghcr.io/kic/nashboard` on pushes to `main`/`master` or `v*` tags.
+- **GitHub Actions**:
+  - `.github/workflows/ci.yml`: Runs backend (`uv run ruff check app tests`, `pytest -v`) and frontend (`pnpm exec tsc --noEmit`, `pnpm build`) on every open `pull_request` to verify mergeability.
+  - `.github/workflows/docker-publish.yml`: Triggers **only** on `push` / merge to `master`; runs `check` and then builds & pushes `linux/amd64` to `ghcr.io/kic/nashboard` (no PR or non-`master` image pushes).
   - First push note: verify GHCR package visibility is set to **Public** so production `pull` requires no token.
+- **Background Market Sync (`app/main.py`, `sync_market_history`)**:
+  - `AsyncIOScheduler` runs unconditionally (even when `OR_API_KEY` is unset) to incrementally sync the 18 World Indices, configured Ratio component tickers, `SPY`, `^VIX`, `^VIX3M`, and CBOE VX futures every 4h (plus a 10s startup catch-up outside `pytest`), automatically healing any multi-day downtime gaps without re-downloading full history.

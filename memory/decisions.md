@@ -35,4 +35,8 @@
    - *Why*: `@tailwindcss/typography` is not installed, so `prose` classes had no effect against Tailwind v4 Preflight.
 
 9. **Classic Docker Builder Compatibility + GHCR CI/CD**
-   - *Decision*: Avoid BuildKit-only `Dockerfile` directives so classic local Docker builds succeed, while `.github/workflows/docker-publish.yml` uses Buildx + GHA cache to publish `ghcr.io/kic/nashboard` paired with `docker-compose.prod.yml`.
+   - *Decision*: Avoid BuildKit-only `Dockerfile` directives so classic local Docker builds succeed, while `.github/workflows/ci.yml` runs backend/frontend checks on every open PR and `.github/workflows/docker-publish.yml` builds/pushes `ghcr.io/kic/nashboard` strictly on pushes/merges to `master`.
+
+10. **Unified Multi-Pane Volatility Chart (`chart.addPane()`) + Full-Chart Crosshair**
+    - *Decision*: Render Volatility panels inside a single native `lightweight-charts` v5 multi-pane `UnifiedVolatilityChart` (`Pane 0`: SPY/ΔVIX Correlation, `Pane 1`: VX/VIX3M Term Structure, `Pane 2`: `^VVIX`), padded across a shared `alignedDates` union with `WhitespaceData` and fitted with a crisp dashed full-chart crosshair (also enabled on `TradingChart.tsx`).
+    - *Why*: Separate chart instances with independent left/right price-scale widths cannot guarantee pixel-identical horizontal alignment when overlays differ across panels; a single multi-pane chart shares one `timeScale`, one unified crosshair, and draggable panel dividers natively.

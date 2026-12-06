@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,6 +23,7 @@ from app.services.scheduler import (
     is_run_stale_for_schedule,
     resolve_timezone,
 )
+from app.services.volatility import sync_market_history
 
 logger = logging.getLogger("nashboard")
 
@@ -119,16 +121,36 @@ async def lifespan(_app: FastAPI):
 
     hm_cfg = load_heatmap_config(settings)
     news_cfg = load_news_config(settings)
-    scheduler: AsyncIOScheduler | None = None
+    scheduler = AsyncIOScheduler()
+    base_job_kwargs: dict[str, Any] = {
+        "coalesce": True,
+        "max_instances": 1,
+        "misfire_grace_time": None,
+    }
 
-    if settings.api_key and (hm_cfg.refresh_hours > 0 or news_cfg.refresh_hours > 0):
-        scheduler = AsyncIOScheduler()
-        base_job_kwargs: dict[str, Any] = {
-            "coalesce": True,
-            "max_instances": 1,
-            "misfire_grace_time": None,
-        }
+    async def _scheduled_market_sync():
+        try:
+            await sync_market_history(settings)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Scheduled incremental market sync failed: %s", exc)
 
+    scheduler.add_job(
+        _scheduled_market_sync,
+        "interval",
+        hours=4,
+        id="market_incremental_sync",
+        **base_job_kwargs,
+    )
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        scheduler.add_job(
+            _scheduled_market_sync,
+            "date",
+            run_date=datetime.now(UTC) + timedelta(seconds=10),
+            id="market_incremental_sync_startup",
+            **base_job_kwargs,
+        )
+
+    if settings.api_key:
         if hm_cfg.refresh_hours > 0:
             async def _scheduled_collect():
                 try:
@@ -189,7 +211,7 @@ async def lifespan(_app: FastAPI):
                 base_job_kwargs=base_job_kwargs,
             )
 
-        scheduler.start()
+    scheduler.start()
 
     try:
         yield
