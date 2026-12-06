@@ -18,6 +18,7 @@ class HeatmapConfig(BaseModel):
     schedule_reference_time: str = "06:00"
     schedule_timezone: str = "UTC"
     max_article_age_hours: int = 36
+    history_max_topics: int = 8
 
 
 class NewsConfig(BaseModel):
@@ -55,6 +56,7 @@ class Settings(BaseSettings):
     news_lookback_days: int = 1
     heatmap_refresh_hours: int = 6
     heatmap_max_article_age_hours: int = 36
+    heatmap_history_max_topics: int = 8
     schedule_reference_time: str = "06:00"
     schedule_timezone: str = "UTC"
     index_cache_ttl_seconds: int = 900
@@ -127,6 +129,7 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
         schedule_reference_time=settings.schedule_reference_time,
         schedule_timezone=settings.schedule_timezone,
         max_article_age_hours=settings.heatmap_max_article_age_hours,
+        history_max_topics=max(0, int(settings.heatmap_history_max_topics)),
     )
     if not cfg_path.is_file():
         return fallback
@@ -134,6 +137,12 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
         raw = _load_yaml_mapping(cfg_path)
         if raw is None:
             return fallback
+        raw_max_topics = raw.get("history_max_topics")
+        history_max_topics = (
+            fallback.history_max_topics
+            if raw_max_topics is None
+            else max(0, int(raw_max_topics))
+        )
         return HeatmapConfig(
             model=str(raw.get("model") or fallback.model).strip(),
             refresh_hours=int(raw.get("refresh_hours", fallback.refresh_hours)),
@@ -146,6 +155,7 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
             max_article_age_hours=int(
                 raw.get("max_article_age_hours", fallback.max_article_age_hours)
             ),
+            history_max_topics=history_max_topics,
         )
     except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
         logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)

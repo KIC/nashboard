@@ -72,6 +72,7 @@ export interface HeatmapConfigResponse {
   schedule_slots: string[];
   next_run_at: string | null;
   max_article_age_hours: number;
+  history_max_topics: number;
   config_path: string;
 }
 

@@ -17,5 +17,5 @@
 ## Visualization (`HeatmapTab.tsx`)
 - **Treemap (`NewsTreemap.tsx`)**: Squarified layout where tile area = outlet count; `By Region` or `Global` grouping; sentiment color diverges red → slate → green; tiles with outlet disagreement fade horizontally red→green (hover card shows stats; click opens Source Inspector drawer).
 - **Table view**: Regional or per-outlet matrix view toggle (`Treemap | Table`).
-- **Historic Evolution (`TopicStreamgraph.tsx`)**: Pure SVG stacked streamgraph supporting `By topics | By regions`, `Color: Sentiment` (per-day horizontal SVG `<linearGradient>`) or `Color: Topic`, region filter, and moving-average window slider (`1d–30d`).
+- **Historic Evolution (`TopicStreamgraph.tsx`)**: Pure SVG stacked streamgraph (`543px` tall) supporting `By topics | By regions`, `Color: Sentiment` (per-day horizontal SVG `<linearGradient>`) or `Color: Topic`, region filter, moving-average window slider (`1d–30d`), and `history_max_topics` cap configured in `config/heatmap.yaml` (default `8`, `0` = unlimited).
 - **Filters**: `2+ Outlets Only` default-excludes unclustered singles cleanly, `Show Other / One-Offs` optional toggle.

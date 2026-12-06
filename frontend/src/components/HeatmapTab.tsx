@@ -39,6 +39,14 @@ const LINE_COLORS = [
   "#fb923c",
   "#2dd4bf",
   "#f87171",
+  "#818cf8",
+  "#4ade80",
+  "#fb7185",
+  "#fde047",
+  "#c084fc",
+  "#fdba74",
+  "#22d3ee",
+  "#a3e635",
 ];
 
 export default function HeatmapTab() {
@@ -112,9 +120,12 @@ export default function HeatmapTab() {
   ]);
 
   const toggleTopicFocus = (slug: string) => {
-    setSelectedTopicSlugs((prev) =>
-      prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug].slice(0, 6)
-    );
+    const maxFocus = heatmapConfig?.history_max_topics ?? 8;
+    setSelectedTopicSlugs((prev) => {
+      if (prev.includes(slug)) return prev.filter((s) => s !== slug);
+      const next = [...prev, slug];
+      return maxFocus > 0 ? next.slice(0, maxFocus) : next;
+    });
   };
 
   const activeSeriesList = useMemo(() => {

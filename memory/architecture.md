@@ -68,7 +68,7 @@ nashboard/
 | `GET /api/news/briefings` | Public | Cached daily briefings metadata list |
 | `GET /api/news/briefings/{briefing_date}` | Public | Full Markdown briefing, rendered prompt, and web-search citations |
 | `POST /api/news/generate` | `X-Admin-Token` (`403` default) | Force/run briefing generation on demand |
-| `GET /api/heatmap/config` | Public | Resolved `config/heatmap.yaml`, `schedule_slots`, `next_run_at`, `max_article_age_hours` |
+| `GET /api/heatmap/config` | Public | Resolved `config/heatmap.yaml`, `schedule_slots`, `next_run_at`, `max_article_age_hours`, `history_max_topics` |
 | `GET /api/heatmap/outlets` | Public | List of 22 RSS outlets |
 | `GET /api/heatmap/snapshots` | Public | Recent collection runs + failed outlets |
 | `POST /api/heatmap/collect` | `X-Admin-Token` (`403` default) | Trigger immediate RSS collection & scoring |

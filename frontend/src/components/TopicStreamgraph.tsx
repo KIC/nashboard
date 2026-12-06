@@ -93,7 +93,7 @@ export default function TopicStreamgraph({
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const svgHeight = 310;
+  const svgHeight = 543;
   const padL = 24;
   const padR = 24;
   const padT = 16;
@@ -199,7 +199,10 @@ export default function TopicStreamgraph({
 
   if (days.length === 0 || series.length === 0) {
     return (
-      <div className="h-72 flex items-center justify-center text-xs text-slate-500">
+      <div
+        style={{ height: svgHeight }}
+        className="flex items-center justify-center text-xs text-slate-500"
+      >
         Collect snapshots to view historical moving-average trends across days.
       </div>
     );
@@ -241,12 +244,33 @@ export default function TopicStreamgraph({
           .sort((a, b) => (b.pt?.ma_volume ?? 0) - (a.pt?.ma_volume ?? 0))
       : [];
 
+  const maxTooltipItems = 14;
+  let visibleTooltipItems = tooltipItems.slice(0, maxTooltipItems);
+  if (
+    hoveredKey !== null &&
+    !visibleTooltipItems.some((item) => item.key === hoveredKey)
+  ) {
+    const hoveredItem = tooltipItems.find((item) => item.key === hoveredKey);
+    if (hoveredItem) {
+      visibleTooltipItems = [
+        ...visibleTooltipItems.slice(0, maxTooltipItems - 1),
+        hoveredItem,
+      ];
+    }
+  }
+  const hiddenTooltipCount = Math.max(0, tooltipItems.length - visibleTooltipItems.length);
+  const estimatedTooltipH =
+    44 + visibleTooltipItems.length * 22 + (hiddenTooltipCount > 0 ? 20 : 0);
+
   const tooltipW = 290;
   const tooltipLeft = Math.min(
     Math.max(8, pointerPos.x + 14),
     Math.max(8, width - tooltipW - 8)
   );
-  const tooltipTop = Math.min(Math.max(8, pointerPos.y - 20), svgHeight - 170);
+  const tooltipTop = Math.max(
+    8,
+    Math.min(pointerPos.y - 20, svgHeight - estimatedTooltipH - 8)
+  );
 
   return (
     <div ref={wrapRef} className="relative space-y-3 select-none">
@@ -380,7 +404,7 @@ export default function TopicStreamgraph({
               <span className="text-[10px] text-slate-400">MA Vol · Sentiment</span>
             </div>
             <div className="space-y-1">
-              {tooltipItems.slice(0, 7).map((item) => {
+              {visibleTooltipItems.map((item) => {
                 const sent = item.pt?.ma_sentiment ?? 0;
                 const vol = item.pt?.ma_volume ?? 0;
                 const spread = item.pt?.ma_spread ?? 0;
@@ -420,6 +444,11 @@ export default function TopicStreamgraph({
                   </div>
                 );
               })}
+              {hiddenTooltipCount > 0 && (
+                <div className="pt-0.5 text-center text-[10px] text-slate-500">
+                  +{hiddenTooltipCount} more topics
+                </div>
+              )}
             </div>
           </div>
         )}

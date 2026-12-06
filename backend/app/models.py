@@ -86,6 +86,7 @@ class HeatmapConfigResponse(BaseModel):
     schedule_slots: list[str] = []
     next_run_at: str | None = None
     max_article_age_hours: int
+    history_max_topics: int = 8
     config_path: str
 
 

@@ -516,6 +516,7 @@ def compute_heatmap_history(
     region: str = "ALL",
     topic_slugs: list[str] | None = None,
     include_other: bool = False,
+    max_topics: int | None = 8,
     reference_day: date | None = None,
 ) -> HeatmapHistoryResponse:
     cutoff = _cutoff_day(timeframe_days, reference_day=reference_day)
@@ -573,9 +574,14 @@ def compute_heatmap_history(
     if topic_slugs:
         selected_slugs = [s for s in topic_slugs if s in topic_daily]
     else:
-        selected_slugs = [
-            slug for slug, _ in sorted(topic_counts.items(), key=lambda kv: kv[1], reverse=True)[:8]
+        ranked_slugs = [
+            slug
+            for slug, _ in sorted(topic_counts.items(), key=lambda kv: kv[1], reverse=True)
         ]
+        if max_topics is not None and max_topics > 0:
+            selected_slugs = ranked_slugs[:max_topics]
+        else:
+            selected_slugs = ranked_slugs
 
     topic_series = [
         _build_moving_series(

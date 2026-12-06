@@ -23,6 +23,7 @@ Both YAML configs are read fresh from disk by `app/config.py` — host edits tak
 | `schedule_reference_time` | `"06:00"` | Wall-clock anchor `"HH:MM"` |
 | `schedule_timezone` | `UTC` | IANA timezone for recurring slots |
 | `max_article_age_hours` | `36` | Rejects RSS items older than 36h, undated, or >2h future |
+| `history_max_topics` | `8` | Max top topics in Historic Evolution timeseries (`0` = unlimited) |
 
 ## Environment Variables (`.env`)
 See `.env.example` for template keys (never commit or inspect `.env` in logs):

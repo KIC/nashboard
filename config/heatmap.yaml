@@ -17,3 +17,6 @@ schedule_timezone: UTC
 
 # Maximum age (in hours) for RSS feed items; older, undated, or future-dated entries are dropped.
 max_article_age_hours: 36
+
+# Maximum number of top topics shown in the Historic Evolution timeseries (0 = show all topics).
+history_max_topics: 12
