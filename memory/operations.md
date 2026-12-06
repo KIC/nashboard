@@ -24,7 +24,7 @@ YAML configs are read fresh from disk by `app/config.py` — host edits take eff
 | `schedule_timezone` | `UTC` | IANA timezone for recurring slots |
 | `max_article_age_hours` | `36` | Rejects RSS items older than 36h, undated, or >2h future |
 | `history_max_topics` | `8` | Max top topics in Historic Evolution timeseries (`0` = unlimited) |
-| `outlets` | `DEFAULT_OUTLETS` (22) | List of RSS feeds (`name`, `region`, `rss_url`, optional `id`, `country`, `homepage_url`, `enabled`, `url_contains`) |
+| `outlets` | `DEFAULT_OUTLETS` (22) | List of RSS feeds (`name`, `region` — any YAML-driven group such as `USA`, `Europe`, `Asia`, `Rest`, `FX`, `rss_url`, optional `id`, `country`, `homepage_url`, `enabled`, `url_contains`) |
 
 ### `config/ratios.yaml`
 Configurable watchlist ratios (`ratios:` list) for the **Ratios** box on the **Indices** tab. Accepts mapping entries (`numerator`, `denominator`, optional `name`, `description`, `id`), `expression: "A/B"` mappings, or bare `"A/B"` strings. Pre-configured defaults: `GDX/GLD`, `SPY/GLD`, `LBR=F/GLD`, `GLD/SLV`.

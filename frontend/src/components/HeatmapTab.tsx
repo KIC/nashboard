@@ -133,6 +133,34 @@ export default function HeatmapTab() {
     return historyMode === "topics" ? history.topic_series : history.region_series;
   }, [history, historyMode]);
 
+  const availableRegions = useMemo(() => {
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    const add = (reg: string | undefined) => {
+      if (reg && !seen.has(reg)) {
+        seen.add(reg);
+        ordered.push(reg);
+      }
+    };
+    for (const r of heatmapConfig?.regions ?? []) add(r);
+    if (effectiveGroupBy === "region") {
+      for (const c of matrix?.columns ?? []) add(c.key);
+    }
+    for (const s of history?.region_series ?? []) add(s.key);
+    return ordered;
+  }, [heatmapConfig, matrix, history, effectiveGroupBy]);
+
+  useEffect(() => {
+    if (
+      historyRegion !== "ALL" &&
+      heatmapConfig &&
+      availableRegions.length > 0 &&
+      !availableRegions.includes(historyRegion)
+    ) {
+      setHistoryRegion("ALL");
+    }
+  }, [historyRegion, heatmapConfig, availableRegions]);
+
   return (
     <div className="space-y-6">
       {/* Top Controls */}
@@ -391,9 +419,11 @@ export default function HeatmapTab() {
             </h3>
             <p className="text-sm text-slate-400 max-w-md mx-auto">
               Snapshots are collected automatically every{" "}
-              {heatmapConfig?.refresh_hours ?? 6} hours across USA, Europe, Asia,
-              and Rest of World outlets. Try expanding the timeframe or check back
-              shortly.
+              {heatmapConfig?.refresh_hours ?? 6} hours across{" "}
+              {heatmapConfig?.regions?.length
+                ? heatmapConfig.regions.join(", ")
+                : "configured"}{" "}
+              outlets. Try expanding the timeframe or check back shortly.
             </p>
           </div>
         ) : viewMode === "treemap" ? (
@@ -575,10 +605,11 @@ export default function HeatmapTab() {
                 className="rounded-lg border border-slate-800 bg-[#0b0f19] px-2.5 py-1 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
               >
                 <option value="ALL">All Regions</option>
-                <option value="USA">USA</option>
-                <option value="Europe">Europe</option>
-                <option value="Asia">Asia</option>
-                <option value="Rest">Rest</option>
+                {availableRegions.map((reg) => (
+                  <option key={reg} value={reg}>
+                    {reg}
+                  </option>
+                ))}
               </select>
             </div>
           </div>

@@ -51,6 +51,7 @@ def api_heatmap_config():
         next_run_at=next_run_at,
         max_article_age_hours=cfg.max_article_age_hours,
         history_max_topics=cfg.history_max_topics,
+        regions=cfg.regions,
         config_path=str(settings.resolved_heatmap_config_path),
     )
 
@@ -120,4 +121,5 @@ def api_heatmap_history(
         topic_slugs=topic_list,
         include_other=include_other,
         max_topics=effective_max_topics,
+        outlets=cfg.outlets,
     )

@@ -22,7 +22,8 @@ max_article_age_hours: 36
 history_max_topics: 12
 
 # RSS media outlets collected on each heatmap snapshot.
-# Required fields: name, region (USA | Europe | Asia | Rest), rss_url.
+# Required fields: name, region (any group name, e.g. USA, Europe, Asia, Rest, FX, Macro), rss_url.
+# Each distinct `region` automatically creates a Treemap box, Table column, Streamgraph series, and filter option.
 # Optional fields: id (auto-slugified from name if omitted), country, homepage_url,
 #                  enabled (default true), url_contains (case-insensitive link filter).
 outlets:
@@ -70,13 +71,6 @@ outlets:
     homepage_url: https://www.zerohedge.com/geopolitical
     url_contains: /geopolitical/
 
-  - id: investinglive
-    name: investingLive (ForexLive)
-    region: USA
-    country: Global
-    rss_url: https://investinglive.com/feed/news
-    homepage_url: https://investinglive.com/news/
-
   # Europe
   - id: bbc
     name: BBC News
@@ -119,13 +113,6 @@ outlets:
     country: Spain
     rss_url: https://feeds.elpais.com/mrss-s/pages/ep/site/english.elpais.com/portada
     homepage_url: https://english.elpais.com/
-
-  - id: fxstreet
-    name: FXStreet News
-    region: Europe
-    country: Spain/Global
-    rss_url: https://www.fxstreet.com/rss/news
-    homepage_url: https://www.fxstreet.com/news
 
   # Asia
   - id: japantimes
@@ -205,6 +192,21 @@ outlets:
     country: Argentina
     rss_url: https://www.batimes.com.ar/feed
     homepage_url: https://www.batimes.com.ar/
+
+  # FX
+  - id: investinglive
+    name: investingLive (ForexLive)
+    region: FX
+    country: Global
+    rss_url: https://investinglive.com/feed/news
+    homepage_url: https://investinglive.com/news/
+
+  - id: fxstreet
+    name: FXStreet News
+    region: FX
+    country: Global
+    rss_url: https://www.fxstreet.com/rss/news
+    homepage_url: https://www.fxstreet.com/news
 
   # Additional verified free FX RSS feeds you can enable as needed:
   # - https://investinglive.com/feed/forex

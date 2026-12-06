@@ -329,7 +329,10 @@ def test_load_heatmap_config_outlets_yaml_and_live_reload(tmp_path: Path):
         assert by_id[d.id].rss_url == d.rss_url
     assert by_id["zerohedge_geo"].url_contains == "/geopolitical/"
     assert by_id["investinglive"].rss_url == "https://investinglive.com/feed/news"
+    assert by_id["investinglive"].region == "FX"
     assert by_id["fxstreet"].rss_url == "https://www.fxstreet.com/rss/news"
+    assert by_id["fxstreet"].region == "FX"
+    assert repo_cfg.regions == ["USA", "Europe", "Asia", "Rest", "FX"]
 
     # Omitting `outlets:` falls back to DEFAULT_OUTLETS
     cfg_file = tmp_path / "heatmap.yaml"
@@ -337,7 +340,7 @@ def test_load_heatmap_config_outlets_yaml_and_live_reload(tmp_path: Path):
     settings = Settings(heatmap_config_path=str(cfg_file))
     assert len(load_heatmap_config(settings).outlets) == len(DEFAULT_OUTLETS)
 
-    # Custom `outlets:` list parses optional fields, auto-IDs, region case, enabled=false, and skips malformed
+    # Custom `outlets:` list parses optional fields, auto-IDs, custom regions & case folding, enabled=false
     cfg_file.write_text(
         """
 outlets:
@@ -347,6 +350,15 @@ outlets:
   - name: Custom Daily
     region: USA
     rss_url: https://example.com/rss2.xml
+  - name: FX Desk
+    region: FX
+    rss_url: https://example.com/fx.xml
+  - name: FX Alt
+    region: fx
+    rss_url: https://example.com/fx2.xml
+  - name: Macro Wire
+    region: Macro
+    rss_url: https://example.com/macro.xml
   - id: disabled_feed
     name: Disabled Feed
     region: Asia
@@ -358,9 +370,19 @@ outlets:
         encoding="utf-8",
     )
     custom = load_heatmap_config(settings)
-    assert [o.id for o in custom.outlets] == ["custom_daily", "custom_daily-2"]
+    assert [o.id for o in custom.outlets] == [
+        "custom_daily",
+        "custom_daily-2",
+        "fx_desk",
+        "fx_alt",
+        "macro_wire",
+    ]
     assert custom.outlets[0].region == "Europe"
     assert custom.outlets[1].region == "USA"
+    assert custom.outlets[2].region == "FX"
+    assert custom.outlets[3].region == "FX"
+    assert custom.outlets[4].region == "Macro"
+    assert custom.regions == ["Europe", "USA", "FX", "Macro"]
 
     # Explicit empty list disables all outlets without reverting to defaults
     cfg_file.write_text("outlets: []\n", encoding="utf-8")
@@ -455,3 +477,90 @@ def test_fetch_single_outlet_respects_url_contains_filter():
     assert len(items) == 1
     assert items[0]["title"] == "Geopolitical Flashpoint"
     assert items[0]["url"] == "https://www.zerohedge.com/geopolitical/flashpoint-update"
+
+
+def test_custom_yaml_regions_flow_to_config_matrix_and_history(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "heatmap_custom_regions.db"
+    init_db(db_path)
+    with get_conn(db_path) as conn:
+        snap_id = conn.execute(
+            """
+            INSERT INTO heatmap_snapshots (collected_at, outlet_count, failed_outlets_json, headline_count, model)
+            VALUES ('2026-12-06T10:00:00Z', 2, '[]', 2, 'test-model')
+            """
+        ).lastrowid
+        rows = [
+            ("FX", "investinglive", "investingLive", "USD/JPY rallies on Fed path", "https://il.com/1", "2026-12-06T08:00:00Z", "2026-12-06", "fed-rates", "Fed Rates", 0.6),
+            ("Macro", "macro_wire", "Macro Wire", "US CPI expectations climb", "https://mw.com/1", "2026-12-06T09:00:00Z", "2026-12-06", "fed-rates", "Fed Rates", -0.3),
+        ]
+        for reg, oid, oname, title, url, pat, pday, slug, label, sent in rows:
+            hid = conn.execute(
+                """
+                INSERT INTO headlines (snapshot_id, region, outlet_id, outlet_name, title, url, published_at, published_day)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (snap_id, reg, oid, oname, title, url, pat, pday),
+            ).lastrowid
+            conn.execute(
+                """
+                INSERT INTO topic_mentions (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'note', ?)
+                """,
+                (snap_id, hid, slug, label, reg, oid, oname, sent, pday),
+            )
+
+    cfg_file = tmp_path / "heatmap.yaml"
+    cfg_file.write_text(
+        """
+outlets:
+  - id: investinglive
+    name: investingLive
+    region: FX
+    rss_url: https://investinglive.com/feed/news
+  - id: macro_wire
+    name: Macro Wire
+    region: Macro
+    rss_url: https://example.com/macro.xml
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        heatmap_router,
+        "get_settings",
+        lambda: Settings(db_path=str(db_path), heatmap_config_path=str(cfg_file)),
+    )
+
+    cfg_resp = heatmap_router.api_heatmap_config()
+    assert cfg_resp.regions == ["FX", "Macro"]
+
+    matrix = heatmap_router.api_heatmap_matrix(
+        timeframe_days=0,
+        group_by="region",
+        sort_by="coverage",
+        min_mentions=1,
+        min_outlets=1,
+        include_other=False,
+    )
+    assert [c.key for c in matrix.columns] == ["FX", "Macro"]
+    assert set(matrix.topics[0].cells.keys()) == {"FX", "Macro"}
+
+    hist_all = heatmap_router.api_heatmap_history(
+        timeframe_days=0,
+        window_days=1,
+        region="ALL",
+        topics=None,
+        include_other=False,
+        max_topics=None,
+    )
+    assert [s.key for s in hist_all.region_series] == ["FX", "Macro"]
+
+    hist_fx = heatmap_router.api_heatmap_history(
+        timeframe_days=0,
+        window_days=1,
+        region="FX",
+        topics=None,
+        include_other=False,
+        max_topics=None,
+    )
+    assert [s.key for s in hist_fx.region_series] == ["FX"]
+    assert hist_fx.region_series[0].points[0].raw_sentiment == 0.6

@@ -3,6 +3,7 @@ import json
 import logging
 import math
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -30,7 +31,7 @@ from app.services.openrouter import (
     cluster_and_score_headlines,
     discover_story_topics,
 )
-from app.services.outlets import DEFAULT_OUTLETS, REGIONS
+from app.services.outlets import DEFAULT_OUTLETS
 
 logger = logging.getLogger("nashboard.heatmap")
 
@@ -334,6 +335,21 @@ def _cutoff_day(timeframe_days: int, reference_day: date | None = None) -> str |
     return (ref - timedelta(days=timeframe_days - 1)).isoformat()
 
 
+def _ordered_regions(
+    outlets: list[OutletInfo] | None,
+    db_regions: Iterable[str],
+) -> list[str]:
+    """Return configured regions in YAML order, appending any historical DB regions."""
+    active_outlets = DEFAULT_OUTLETS if outlets is None else outlets
+    ordered = list(dict.fromkeys(o.region for o in active_outlets))
+    known = set(ordered)
+    for reg in db_regions:
+        if reg and reg not in known:
+            known.add(reg)
+            ordered.append(reg)
+    return ordered
+
+
 def compute_heatmap_matrix(
     db_path: Path,
     timeframe_days: int = 7,
@@ -370,7 +386,10 @@ def compute_heatmap_matrix(
     latest_snapshot = snapshots[0] if snapshots else None
 
     if group_by == "region":
-        columns = [HeatmapColumn(key=r, label=r, region=r) for r in REGIONS]
+        columns = [
+            HeatmapColumn(key=reg, label=reg, region=reg)
+            for reg in _ordered_regions(outlets, (r["region"] for r in rows))
+        ]
     else:
         active_outlets = DEFAULT_OUTLETS if outlets is None else outlets
         seen_outlets = {r["outlet_id"] for r in rows}
@@ -542,6 +561,7 @@ def compute_heatmap_history(
     include_other: bool = False,
     max_topics: int | None = 8,
     reference_day: date | None = None,
+    outlets: list[OutletInfo] | None = None,
 ) -> HeatmapHistoryResponse:
     cutoff = _cutoff_day(timeframe_days, reference_day=reference_day)
 
@@ -626,7 +646,7 @@ def compute_heatmap_history(
             daily_sentiments=region_daily[reg],
             window_days=window_days,
         )
-        for reg in REGIONS
+        for reg in _ordered_regions(outlets, region_daily.keys())
         if reg in region_daily
     ]
 

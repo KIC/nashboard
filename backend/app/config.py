@@ -25,6 +25,10 @@ class HeatmapConfig(BaseModel):
     history_max_topics: int = 8
     outlets: list[OutletInfo] = Field(default_factory=lambda: list(DEFAULT_OUTLETS))
 
+    @property
+    def regions(self) -> list[str]:
+        return list(dict.fromkeys(o.region for o in self.outlets))
+
 
 class NewsConfig(BaseModel):
     """Daily briefing configuration loaded fresh from the bind-mounted config JSON."""
@@ -196,7 +200,7 @@ def _parse_heatmap_outlets(raw_outlets: Any, cfg_path: Path) -> list[OutletInfo]
         logger.warning("'outlets' must be a list in %s; using default outlets", cfg_path)
         return list(DEFAULT_OUTLETS)
 
-    region_map = {r.lower(): r for r in REGIONS}
+    region_case_map = {r.lower(): r for r in REGIONS}
     outlets: list[OutletInfo] = []
     seen_ids: dict[str, int] = {}
 
@@ -210,10 +214,10 @@ def _parse_heatmap_outlets(raw_outlets: Any, cfg_path: Path) -> list[OutletInfo]
         name = str(entry.get("name") or "").strip()
         rss_url = str(entry.get("rss_url") or "").strip()
         raw_region = str(entry.get("region") or "").strip()
-        canonical_region = region_map.get(raw_region.lower())
-        if not name or not rss_url or canonical_region is None:
+        if not name or not rss_url or not raw_region:
             logger.warning("Skipping malformed outlet entry %r in %s", entry, cfg_path)
             continue
+        canonical_region = region_case_map.setdefault(raw_region.lower(), raw_region)
 
         raw_id = str(entry.get("id") or "").strip()
         base_id = raw_id or (re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "outlet")
@@ -228,7 +232,7 @@ def _parse_heatmap_outlets(raw_outlets: Any, cfg_path: Path) -> list[OutletInfo]
             OutletInfo(
                 id=outlet_id,
                 name=name,
-                region=canonical_region,  # type: ignore[arg-type]
+                region=canonical_region,
                 country=country,
                 rss_url=rss_url,
                 homepage_url=homepage_url,
