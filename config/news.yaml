@@ -1,0 +1,23 @@
+# Scheduled Daily Briefing ("News as List" tab) configuration.
+# Mounted read-only at /app/config/news.yaml — edits apply automatically on the next check/run.
+
+# Pinned OpenRouter model used to generate the daily briefing with server-side web search.
+model: nvidia/nemotron-3.5-super-vl:free
+
+# Interval in hours between scheduled briefings (0 disables scheduled runs).
+refresh_hours: 6
+
+# Number of calendar days prior to edition date `t` covered by `[DATE]` in news.prompt.
+# Example: 1 covers yesterday (`t-1`) through today (`t`) so morning runs catch overnight news.
+lookback_days: 1
+
+# Wall-clock reference time ("HH:MM") anchoring recurring slots instead of container start time.
+# With refresh_hours: 6 and "06:00", runs lock to 00:00, 06:00, 12:00, 18:00.
+schedule_reference_time: "06:00"
+
+# IANA timezone name for schedule_reference_time and daily edition rollover (e.g. "UTC", "Europe/Madrid").
+schedule_timezone: UTC
+
+# OpenRouter web_search server-tool budget per briefing run.
+web_search_max_results: 5
+web_search_max_total_results: 40

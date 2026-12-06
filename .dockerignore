@@ -1,5 +1,11 @@
 .env
 .git
+.github
+memory
+AGENTS.md
+backend/AGENTS.md
+frontend/AGENTS.md
+CLAUDE.md
 data
 backend/.venv
 backend/__pycache__

@@ -64,6 +64,56 @@ CREATE TABLE IF NOT EXISTS index_cache (
     fetched_at REAL NOT NULL,
     payload_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS market_bars (
+    symbol TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    bar_date TEXT NOT NULL,
+    open REAL NOT NULL,
+    high REAL NOT NULL,
+    low REAL NOT NULL,
+    close REAL NOT NULL,
+    volume REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (symbol, interval, bar_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_market_bars_lookup
+    ON market_bars(symbol, interval, bar_date);
+
+CREATE TABLE IF NOT EXISTS market_sync_state (
+    symbol TEXT NOT NULL,
+    interval TEXT NOT NULL,
+    earliest_date TEXT,
+    latest_date TEXT,
+    covered_since TEXT,
+    has_max_history INTEGER NOT NULL DEFAULT 0,
+    last_synced_at REAL NOT NULL,
+    PRIMARY KEY (symbol, interval)
+);
+
+CREATE TABLE IF NOT EXISTS vx_futures_bars (
+    expiry_date TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    contract_label TEXT NOT NULL,
+    open REAL,
+    high REAL,
+    low REAL,
+    close REAL,
+    settle REAL NOT NULL,
+    volume REAL NOT NULL DEFAULT 0,
+    open_interest REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (expiry_date, trade_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_vx_futures_trade_date
+    ON vx_futures_bars(trade_date, expiry_date);
+
+CREATE TABLE IF NOT EXISTS vx_contracts_sync (
+    expiry_date TEXT PRIMARY KEY,
+    contract_month TEXT NOT NULL,
+    is_expired INTEGER NOT NULL DEFAULT 0,
+    last_synced_at REAL NOT NULL
+);
 """
 
 

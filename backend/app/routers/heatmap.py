@@ -1,15 +1,17 @@
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.config import get_settings
+from app.config import get_settings, load_heatmap_config
 from app.models import (
     CollectHeatmapRequest,
+    HeatmapConfigResponse,
     HeatmapHistoryResponse,
     HeatmapMatrixResponse,
     OutletInfo,
     SnapshotSummary,
 )
+from app.security import require_admin_token
 from app.services.heatmap import (
     collect_snapshot,
     compute_heatmap_history,
@@ -18,6 +20,7 @@ from app.services.heatmap import (
 )
 from app.services.openrouter import OpenRouterError
 from app.services.outlets import WORLD_OUTLETS
+from app.services.scheduler import compute_schedule_slots
 
 router = APIRouter(prefix="/api/heatmap", tags=["heatmap"])
 
@@ -27,16 +30,48 @@ def api_list_outlets():
     return WORLD_OUTLETS
 
 
+@router.get("/config", response_model=HeatmapConfigResponse)
+def api_heatmap_config():
+    settings = get_settings()
+    cfg = load_heatmap_config(settings)
+    slots: list[str] = []
+    next_run_at: str | None = None
+    if cfg.refresh_hours > 0:
+        _, next_slot, slots = compute_schedule_slots(
+            cfg.refresh_hours,
+            reference_time=cfg.schedule_reference_time,
+            timezone_name=cfg.schedule_timezone,
+        )
+        next_run_at = next_slot.isoformat()
+    return HeatmapConfigResponse(
+        model=cfg.model,
+        refresh_hours=cfg.refresh_hours,
+        schedule_reference_time=cfg.schedule_reference_time,
+        schedule_timezone=cfg.schedule_timezone,
+        schedule_slots=slots,
+        next_run_at=next_run_at,
+        max_article_age_hours=cfg.max_article_age_hours,
+        config_path=str(settings.resolved_heatmap_config_path),
+    )
+
+
 @router.get("/snapshots", response_model=list[SnapshotSummary])
 def api_list_snapshots(limit: int = Query(default=25, ge=1, le=200)):
     return list_snapshots(get_settings().resolved_db_path, limit=limit)
 
 
-@router.post("/collect", response_model=SnapshotSummary)
+@router.post(
+    "/collect",
+    response_model=SnapshotSummary,
+    dependencies=[Depends(require_admin_token)],
+)
 async def api_collect_snapshot(req: CollectHeatmapRequest | None = None):
     settings = get_settings()
     try:
-        return await collect_snapshot(settings=settings, model=req.model if req else None)
+        return await collect_snapshot(
+            settings=settings,
+            rescore=req.rescore if req else False,
+        )
     except OpenRouterError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -47,6 +82,8 @@ def api_heatmap_matrix(
     group_by: Literal["region", "outlet"] = Query(default="region"),
     sort_by: Literal["coverage", "disagreement", "sentiment"] = Query(default="coverage"),
     min_mentions: int = Query(default=1, ge=1, le=50),
+    min_outlets: int = Query(default=1, ge=1, le=20),
+    include_other: bool = Query(default=False),
 ):
     return compute_heatmap_matrix(
         db_path=get_settings().resolved_db_path,
@@ -54,6 +91,8 @@ def api_heatmap_matrix(
         group_by=group_by,
         sort_by=sort_by,
         min_mentions=min_mentions,
+        min_outlets=min_outlets,
+        include_other=include_other,
     )
 
 
@@ -63,6 +102,7 @@ def api_heatmap_history(
     window_days: int = Query(default=3, ge=1, le=60),
     region: str = Query(default="ALL"),
     topics: str | None = Query(default=None, description="Comma-separated topic slugs"),
+    include_other: bool = Query(default=False),
 ):
     topic_list = [t.strip() for t in topics.split(",") if t.strip()] if topics else None
     return compute_heatmap_history(
@@ -71,4 +111,5 @@ def api_heatmap_history(
         window_days=window_days,
         region=region,
         topic_slugs=topic_list,
+        include_other=include_other,
     )

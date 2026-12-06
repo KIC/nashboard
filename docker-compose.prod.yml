@@ -1,0 +1,31 @@
+services:
+  nashboard:
+    image: ${NASHBOARD_IMAGE:-ghcr.io/kic/nashboard:latest}
+    container_name: nashboard
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      - DB_PATH=/app/data/nashboard.db
+      - NEWS_PROMPT_PATH=/app/prompts/news.prompt
+      - NEWS_CONFIG_PATH=/app/config/news.yaml
+      - HEATMAP_CONFIG_PATH=/app/config/heatmap.yaml
+      - STATIC_DIR=/app/static
+    volumes:
+      - ./data:/app/data
+      - ./prompts:/app/prompts:ro
+      - ./config:/app/config:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped

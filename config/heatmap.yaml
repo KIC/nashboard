@@ -1,0 +1,19 @@
+# Scheduled Global News Heatmap ("Heatmap" tab) configuration.
+# Mounted read-only at /app/config/heatmap.yaml — edits apply automatically on the next check/run.
+
+# Pinned OpenRouter model used for two-pass topic discovery and headline sentiment scoring.
+# Kept single-model (no silent cross-model fallback) so longitudinal history stays comparable.
+model: nvidia/nemotron-3.5-super-vl:free
+
+# Interval in hours between scheduled RSS collection and scoring snapshots (0 disables scheduled runs).
+refresh_hours: 6
+
+# Wall-clock reference time ("HH:MM") anchoring recurring slots instead of container start time.
+# With refresh_hours: 6 and "06:00", runs lock to 00:00, 06:00, 12:00, 18:00.
+schedule_reference_time: "06:00"
+
+# IANA timezone name for schedule_reference_time (e.g. "UTC", "Europe/Madrid").
+schedule_timezone: UTC
+
+# Maximum age (in hours) for RSS feed items; older, undated, or future-dated entries are dropped.
+max_article_age_hours: 36

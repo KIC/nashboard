@@ -1,75 +1,45 @@
 import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import {
-  Calendar,
-  ExternalLink,
-  History,
-  Loader2,
-  Newspaper,
-  RefreshCw,
-  Sparkles,
-} from "lucide-react";
+import { Clock, ExternalLink, History, Newspaper } from "lucide-react";
 import { api } from "../api/client";
-import {
-  ALL_PRESET_MODEL_IDS,
-  DEFAULT_MODEL,
-  FREE_MODELS,
-  PAID_MODELS,
-} from "../constants/models";
-import type { BriefingResponse, BriefingSummary } from "../types";
+import type {
+  BriefingResponse,
+  BriefingSummary,
+  NewsConfigResponse,
+} from "../types";
 
-interface NewsListTabProps {
-  defaultModel: string;
-  openrouterConfigured: boolean;
-}
-
-export default function NewsListTab({
-  defaultModel,
-  openrouterConfigured,
-}: NewsListTabProps) {
-  const todayIso = new Date().toISOString().slice(0, 10);
-
-  const [selectedDate, setSelectedDate] = useState<string>(todayIso);
-  const [model, setModel] = useState<string>(defaultModel || DEFAULT_MODEL);
-  const [customModel, setCustomModel] = useState<string>("");
+export default function NewsListTab() {
+  const [newsConfig, setNewsConfig] = useState<NewsConfigResponse | null>(null);
   const [history, setHistory] = useState<BriefingSummary[]>([]);
   const [briefing, setBriefing] = useState<BriefingResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
   const [loadingList, setLoadingList] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [showPrompt, setShowPrompt] = useState<boolean>(false);
-
-  const activeModel = customModel.trim() || model;
 
   useEffect(() => {
-    if (defaultModel) setModel(defaultModel);
-  }, [defaultModel]);
+    api.getNewsConfig().then(setNewsConfig).catch(() => {});
 
-  const loadHistory = async () => {
-    setLoadingList(true);
-    try {
-      const list = await api.listBriefings();
-      setHistory(list);
-      if (list.length > 0 && !briefing) {
-        const latest = await api.getBriefing(list[0].briefing_date, list[0].model);
-        setBriefing(latest);
-        setSelectedDate(latest.briefing_date);
+    const loadHistory = async () => {
+      setLoadingList(true);
+      try {
+        const list = await api.listBriefings();
+        setHistory(list);
+        if (list.length > 0) {
+          const latest = await api.getBriefing(list[0].briefing_date, list[0].model);
+          setBriefing(latest);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load briefings");
+      } finally {
+        setLoadingList(false);
       }
-    } catch {
-      // No saved briefings yet is fine
-    } finally {
-      setLoadingList(false);
-    }
-  };
+    };
 
-  useEffect(() => {
     void loadHistory();
   }, []);
 
   const handleSelectCached = async (item: BriefingSummary) => {
     setError(null);
-    setSelectedDate(item.briefing_date);
     try {
       const data = await api.getBriefing(item.briefing_date, item.model);
       setBriefing(data);
@@ -78,114 +48,61 @@ export default function NewsListTab({
     }
   };
 
-  const handleGenerate = async (force: boolean) => {
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await api.generateBriefing({
-        date: selectedDate,
-        model: activeModel,
-        force,
-      });
-      setBriefing(res);
-      const list = await api.listBriefings();
-      setHistory(list);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to generate briefing");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      {/* Left Sidebar: Controls + Past Briefings */}
+      {/* Left Sidebar: Schedule Status + Past Briefings */}
       <aside className="lg:col-span-4 xl:col-span-3 space-y-5">
-        <div className="rounded-xl border border-slate-800 bg-[#131722] p-4 space-y-4">
+        <div className="rounded-xl border border-slate-800 bg-[#131722] p-4 space-y-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <Newspaper className="h-4 w-4 text-sky-400" />
-            <span>Daily Briefing Controls</span>
+            <Clock className="h-4 w-4 text-sky-400" />
+            <span>Scheduled Briefing</span>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-slate-400">
-              <Calendar className="h-3.5 w-3.5" />
-              Briefing Date ([DATE])
-            </label>
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-slate-400">
-              OpenRouter Model
-            </label>
-            <select
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-[#0b0f19] px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
-            >
-              {!ALL_PRESET_MODEL_IDS.has(model) && (
-                <option value={model}>{model}</option>
+          {newsConfig ? (
+            <div className="space-y-2 text-xs text-slate-400">
+              <div className="flex items-center justify-between">
+                <span>Cadence</span>
+                <span className="font-medium text-emerald-300">
+                  Every {newsConfig.refresh_hours}h
+                </span>
+              </div>
+              {newsConfig.schedule_slots.length > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span>Schedule</span>
+                  <span className="text-right font-mono text-[11px] text-slate-200">
+                    {newsConfig.schedule_slots.join(", ")} {newsConfig.schedule_timezone}
+                  </span>
+                </div>
               )}
-              <optgroup label="Free Models (Web Search &amp; Tools)">
-                {FREE_MODELS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Paid Models">
-                {PAID_MODELS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-            <input
-              type="text"
-              placeholder="Or custom model slug..."
-              value={customModel}
-              onChange={(e) => setCustomModel(e.target.value)}
-              className="w-full rounded-lg border border-slate-800 bg-[#0b0f19] px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 focus:border-sky-500 focus:outline-none"
-            />
-          </div>
+              <div className="flex items-center justify-between">
+                <span>News window</span>
+                <span className="text-slate-200 font-mono">
+                  {newsConfig.lookback_days > 0
+                    ? `t-${newsConfig.lookback_days} → t`
+                    : "Today only"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>Pinned model</span>
+                <code className="truncate text-[11px] text-sky-300 font-mono">
+                  {newsConfig.model}
+                </code>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Search budget</span>
+                <span className="text-slate-200 font-mono">
+                  {newsConfig.web_search_max_total_results} results
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500">Loading schedule config...</div>
+          )}
 
-          <div className="flex gap-2 pt-1">
-            <button
-              onClick={() => handleGenerate(false)}
-              disabled={loading || !openrouterConfigured}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed px-3 py-2.5 text-sm font-medium text-white transition"
-            >
-              {loading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Sparkles className="h-4 w-4" />
-              )}
-              <span>{loading ? "Searching Web..." : "Get Briefing"}</span>
-            </button>
-            <button
-              onClick={() => handleGenerate(true)}
-              disabled={loading || !openrouterConfigured}
-              title="Force fresh OpenRouter web search"
-              className="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-800/70 hover:bg-slate-700 disabled:opacity-50 px-3 py-2.5 text-slate-200 transition"
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            </button>
-          </div>
-
-          <p className="text-[11px] text-slate-500 leading-relaxed">
-            Uses <code className="text-slate-300">prompts/news.prompt</code> with{" "}
-            <code className="text-slate-300">[DATE]</code> substituted and
-            OpenRouter&apos;s{" "}
-            <code className="text-sky-400">openrouter:web_search</code> server
-            tool. Free models have $0 token cost; web search queries may still
-            use minimal search credits.
+          <p className="text-[11px] text-slate-500 leading-relaxed pt-1 border-t border-slate-800/80">
+            Briefings are generated automatically on the server schedule configured in{" "}
+            <code className="text-slate-300">config/news.yaml</code> and{" "}
+            <code className="text-slate-300">prompts/news.prompt</code>.
           </p>
         </div>
 
@@ -194,7 +111,7 @@ export default function NewsListTab({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
               <History className="h-4 w-4 text-slate-400" />
-              <span>Saved Briefings</span>
+              <span>Briefings Archive</span>
             </div>
             <span className="text-xs text-slate-500">{history.length}</span>
           </div>
@@ -205,11 +122,11 @@ export default function NewsListTab({
             </div>
           ) : history.length === 0 ? (
             <div className="text-xs text-slate-500 py-4 text-center">
-              No saved briefings yet. Click &ldquo;Get Briefing&rdquo; to run your first
-              web-grounded briefing.
+              No scheduled briefings saved yet. The next scheduled run will populate this
+              archive automatically.
             </div>
           ) : (
-            <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+            <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
               {history.map((item) => {
                 const isActive =
                   briefing?.briefing_date === item.briefing_date &&
@@ -253,57 +170,111 @@ export default function NewsListTab({
           <div className="rounded-xl border border-slate-800 bg-[#131722] p-12 text-center space-y-3">
             <Newspaper className="h-10 w-10 text-slate-600 mx-auto" />
             <h2 className="text-lg font-semibold text-slate-200">
-              Your Daily Briefing
+              Daily International Briefing
             </h2>
             <p className="text-sm text-slate-400 max-w-md mx-auto">
-              Select a date and click <strong>Get Briefing</strong> to collect today&apos;s
-              calm, web-verified briefing using <code className="text-slate-300">prompts/news.prompt</code>.
+              Briefings are collected automatically every{" "}
+              {newsConfig?.refresh_hours ?? 6} hours. Check back shortly for the latest
+              edition.
             </p>
           </div>
         ) : (
-          <article className="rounded-xl border border-slate-800 bg-[#131722] p-6 space-y-6">
+          <article className="rounded-xl border border-slate-800 bg-[#131722] p-6 sm:p-8 space-y-7">
             <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
               <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-xl font-bold text-slate-100">
-                    Daily Briefing — {briefing.briefing_date}
-                  </h2>
-                  {briefing.cached && (
-                    <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-300">
-                      Cached
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-400 mt-1">
+                <h2 className="text-2xl font-bold text-slate-100">
+                  Daily Briefing — {briefing.briefing_date}
+                </h2>
+                <p className="text-sm text-slate-400 mt-1.5">
                   Model: <span className="text-slate-200">{briefing.model}</span> ·
-                  Generated {new Date(briefing.created_at).toLocaleString()}
+                  Updated {new Date(briefing.created_at).toLocaleString()}
                 </p>
               </div>
-
-              <button
-                onClick={() => setShowPrompt((v) => !v)}
-                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 transition"
-              >
-                {showPrompt ? "Hide Rendered Prompt" : "View Rendered Prompt"}
-              </button>
             </header>
 
-            {showPrompt && (
-              <pre className="whitespace-pre-wrap rounded-lg border border-slate-800 bg-[#0b0f19] p-4 text-xs text-slate-300 font-mono max-h-64 overflow-y-auto">
-                {briefing.prompt_rendered}
-              </pre>
-            )}
-
-            <div className="prose prose-invert prose-slate max-w-none prose-headings:text-sky-300 prose-h2:text-lg prose-h3:text-base prose-a:text-sky-400 prose-a:no-underline hover:prose-a:underline prose-li:my-1 text-sm leading-relaxed">
+            <div className="max-w-4xl text-base leading-7 text-slate-200">
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 components={{
+                  h1: ({ children }) => (
+                    <h1 className="text-2xl font-bold text-slate-100 mt-8 mb-4 pb-2 border-b border-slate-800 first:mt-0">
+                      {children}
+                    </h1>
+                  ),
+                  h2: ({ children }) => (
+                    <h2 className="text-xl font-semibold text-sky-300 mt-9 mb-4 pb-2 border-b border-slate-800/80 first:mt-0">
+                      {children}
+                    </h2>
+                  ),
+                  h3: ({ children }) => (
+                    <h3 className="text-lg font-semibold text-sky-300 mt-8 mb-4 pb-2 border-b border-slate-800/60 first:mt-0">
+                      {children}
+                    </h3>
+                  ),
+                  h4: ({ children }) => (
+                    <h4 className="text-base font-semibold text-slate-100 mt-6 mb-3">
+                      {children}
+                    </h4>
+                  ),
+                  p: ({ children }) => (
+                    <p className="text-base leading-7 text-slate-200 my-3.5 first:mt-0 last:mb-0">
+                      {children}
+                    </p>
+                  ),
+                  strong: ({ children }) => (
+                    <strong className="font-semibold text-slate-100">
+                      {children}
+                    </strong>
+                  ),
+                  hr: () => <hr className="my-6 border-slate-800" />,
+                  ul: ({ children }) => (
+                    <ul className="my-4 space-y-3.5 list-none pl-0 [&_ul]:mt-3 [&_ul]:mb-1 [&_ul]:pl-5 [&_ul]:list-disc [&_ul]:space-y-2 [&_ol]:mt-3 [&_ol]:mb-1 [&_ol]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-2">
+                      {children}
+                    </ul>
+                  ),
+                  ol: ({ children }) => (
+                    <ol className="my-4 space-y-3.5 list-decimal pl-5 marker:text-sky-400 marker:font-semibold [&_ul]:mt-3 [&_ul]:mb-1 [&_ul]:pl-5 [&_ul]:list-disc [&_ul]:space-y-2">
+                      {children}
+                    </ol>
+                  ),
+                  li: ({ children }) => (
+                    <li className="rounded-lg border border-slate-800/80 bg-[#0b0f19]/60 px-5 py-4 text-base leading-7 text-slate-200 [&_li]:border-0 [&_li]:bg-transparent [&_li]:p-0 [&_li]:rounded-none">
+                      {children}
+                    </li>
+                  ),
+                  blockquote: ({ children }) => (
+                    <blockquote className="my-4 border-l-2 border-sky-500/60 pl-4 py-1 text-slate-300 italic">
+                      {children}
+                    </blockquote>
+                  ),
+                  code: ({ children }) => (
+                    <code className="rounded bg-slate-800/80 px-1.5 py-0.5 text-sm font-mono text-sky-200">
+                      {children}
+                    </code>
+                  ),
+                  table: ({ children }) => (
+                    <div className="my-5 overflow-x-auto">
+                      <table className="w-full text-left text-sm border-collapse">
+                        {children}
+                      </table>
+                    </div>
+                  ),
+                  th: ({ children }) => (
+                    <th className="border-b border-slate-700 px-3 py-2 font-semibold text-slate-200">
+                      {children}
+                    </th>
+                  ),
+                  td: ({ children }) => (
+                    <td className="border-b border-slate-800/80 px-3 py-2 text-slate-300">
+                      {children}
+                    </td>
+                  ),
                   a: ({ href, children }) => (
                     <a
                       href={href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-sky-400 hover:underline inline-flex items-center gap-0.5"
+                      className="text-sky-400 hover:text-sky-300 underline decoration-sky-400/40 underline-offset-2 hover:decoration-sky-300 break-words"
                     >
                       {children}
                     </a>
@@ -319,27 +290,27 @@ export default function NewsListTab({
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                   Verified Web Search Citations ({briefing.citations.length})
                 </h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {briefing.citations.map((c, idx) => (
                     <a
                       key={`${c.url}-${idx}`}
                       href={c.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="group rounded-lg border border-slate-800 bg-[#0b0f19]/70 p-3 hover:border-sky-500/50 transition"
+                      className="group rounded-lg border border-slate-800 bg-[#0b0f19]/70 p-3.5 hover:border-sky-500/50 transition"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className="text-xs font-medium text-slate-200 group-hover:text-sky-300 line-clamp-1">
+                        <span className="text-sm font-medium text-slate-200 group-hover:text-sky-300 line-clamp-1">
                           {c.title || c.url}
                         </span>
                         <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-500 group-hover:text-sky-400" />
                       </div>
                       {c.snippet && (
-                        <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+                        <p className="text-xs text-slate-400 mt-1.5 leading-relaxed line-clamp-2">
                           {c.snippet}
                         </p>
                       )}
-                      <div className="text-[10px] text-slate-500 mt-1 truncate">
+                      <div className="text-[11px] text-slate-500 mt-1.5 truncate">
                         {c.url}
                       </div>
                     </a>

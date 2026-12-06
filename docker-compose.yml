@@ -9,11 +9,11 @@ services:
     environment:
       - DB_PATH=/app/data/nashboard.db
       - NEWS_PROMPT_PATH=/app/prompts/news.prompt
+      - NEWS_CONFIG_PATH=/app/config/news.yaml
+      - HEATMAP_CONFIG_PATH=/app/config/heatmap.yaml
       - STATIC_DIR=/app/static
     volumes:
-      - nashboard_data:/app/data
+      - ./data:/app/data
       - ./prompts:/app/prompts:ro
+      - ./config:/app/config:ro
     restart: unless-stopped
-
-volumes:
-  nashboard_data:

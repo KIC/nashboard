@@ -1,0 +1,500 @@
+import asyncio
+import logging
+import math
+import time
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import yfinance as yf
+
+from app.db import get_conn
+
+logger = logging.getLogger("nashboard.market_store")
+
+PERIOD_DAYS: dict[str, int | None] = {
+    "3mo": 95,
+    "6mo": 190,
+    "1y": 375,
+    "2y": 745,
+    "5y": 1840,
+    "max": None,
+}
+
+_LOCK_REGISTRY: dict[tuple[int, str, str], asyncio.Lock] = {}
+
+
+def _get_symbol_lock(symbol: str, interval: str) -> asyncio.Lock:
+    loop_id = id(asyncio.get_running_loop())
+    key = (loop_id, symbol, interval)
+    lock = _LOCK_REGISTRY.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _LOCK_REGISTRY[key] = lock
+    return lock
+
+
+def _safe_float(val: Any) -> float | None:
+    try:
+        f = float(val)
+        if math.isnan(f) or math.isinf(f):
+            return None
+        return f
+    except (TypeError, ValueError):
+        return None
+
+
+def normalize_df(df: pd.DataFrame | None) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame()
+    if isinstance(df.columns, pd.MultiIndex):
+        df = df.copy()
+        df.columns = df.columns.get_level_values(0)
+    return df
+
+
+def df_to_raw_bars(df: pd.DataFrame | None) -> list[dict[str, Any]]:
+    df_norm = normalize_df(df)
+    if df_norm.empty:
+        return []
+
+    bars_by_day: dict[str, dict[str, Any]] = {}
+    for idx, row in df_norm.iterrows():
+        o = _safe_float(row.get("Open"))
+        h = _safe_float(row.get("High"))
+        low_v = _safe_float(row.get("Low"))
+        c = _safe_float(row.get("Close"))
+        v = _safe_float(row.get("Volume")) or 0.0
+        if o is None or h is None or low_v is None or c is None:
+            continue
+        day_str = pd.Timestamp(idx).strftime("%Y-%m-%d")
+        bars_by_day[day_str] = {
+            "time": day_str,
+            "open": round(o, 4),
+            "high": round(h, 4),
+            "low": round(low_v, 4),
+            "close": round(c, 4),
+            "volume": round(max(0.0, v), 2),
+        }
+
+    return [bars_by_day[k] for k in sorted(bars_by_day.keys())]
+
+
+def _download_yf_bars_sync(
+    symbol: str,
+    interval: str,
+    *,
+    period: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> list[dict[str, Any]]:
+    kwargs: dict[str, Any] = {"interval": interval, "auto_adjust": False}
+    if start is not None:
+        kwargs["start"] = start
+        if end is not None:
+            kwargs["end"] = end
+    elif period is not None:
+        kwargs["period"] = period
+    else:
+        kwargs["period"] = "1y"
+
+    df = yf.Ticker(symbol).history(**kwargs)
+    return df_to_raw_bars(df)
+
+
+def upsert_market_bars(
+    db_path: Path,
+    symbol: str,
+    interval: str,
+    bars: list[dict[str, Any]],
+) -> int:
+    if not bars:
+        return 0
+    rows = [
+        (
+            symbol,
+            interval,
+            str(b["time"]),
+            float(b["open"]),
+            float(b["high"]),
+            float(b["low"]),
+            float(b["close"]),
+            float(b.get("volume", 0.0) or 0.0),
+        )
+        for b in bars
+    ]
+    with get_conn(db_path) as conn:
+        conn.executemany(
+            """
+            INSERT INTO market_bars (symbol, interval, bar_date, open, high, low, close, volume)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(symbol, interval, bar_date) DO UPDATE SET
+                open = excluded.open,
+                high = excluded.high,
+                low = excluded.low,
+                close = excluded.close,
+                volume = excluded.volume
+            """,
+            rows,
+        )
+    return len(rows)
+
+
+def get_sync_state(db_path: Path, symbol: str, interval: str) -> dict[str, Any] | None:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT symbol, interval, earliest_date, latest_date, covered_since, has_max_history, last_synced_at
+            FROM market_sync_state
+            WHERE symbol = ? AND interval = ?
+            """,
+            (symbol, interval),
+        ).fetchone()
+        bounds = conn.execute(
+            """
+            SELECT MIN(bar_date) AS earliest_date, MAX(bar_date) AS latest_date
+            FROM market_bars
+            WHERE symbol = ? AND interval = ?
+            """,
+            (symbol, interval),
+        ).fetchone()
+    if row is None and (bounds is None or bounds["earliest_date"] is None):
+        return None
+    earliest = bounds["earliest_date"] if bounds else (row["earliest_date"] if row else None)
+    covered = (row["covered_since"] if row and row["covered_since"] else None) or earliest
+    return {
+        "symbol": symbol,
+        "interval": interval,
+        "earliest_date": earliest,
+        "latest_date": bounds["latest_date"] if bounds else (row["latest_date"] if row else None),
+        "covered_since": covered,
+        "has_max_history": bool(row["has_max_history"]) if row else False,
+        "last_synced_at": float(row["last_synced_at"]) if row else 0.0,
+    }
+
+
+def update_sync_state(
+    db_path: Path,
+    symbol: str,
+    interval: str,
+    *,
+    covered_since: str | None = None,
+    has_max_history: bool | None = None,
+) -> dict[str, Any]:
+    now = time.time()
+    with get_conn(db_path) as conn:
+        bounds = conn.execute(
+            """
+            SELECT MIN(bar_date) AS earliest_date, MAX(bar_date) AS latest_date
+            FROM market_bars
+            WHERE symbol = ? AND interval = ?
+            """,
+            (symbol, interval),
+        ).fetchone()
+        prev = conn.execute(
+            "SELECT covered_since, has_max_history FROM market_sync_state WHERE symbol = ? AND interval = ?",
+            (symbol, interval),
+        ).fetchone()
+        earliest = bounds["earliest_date"] if bounds else None
+        latest = bounds["latest_date"] if bounds else None
+        prev_covered = prev["covered_since"] if prev and prev["covered_since"] else None
+        eff_covered = covered_since or prev_covered or earliest
+        if prev_covered and covered_since:
+            eff_covered = min(prev_covered, covered_since)
+        max_flag = (
+            1
+            if (has_max_history is True or (has_max_history is None and prev and prev["has_max_history"]))
+            else 0
+        )
+        conn.execute(
+            """
+            INSERT INTO market_sync_state
+                (symbol, interval, earliest_date, latest_date, covered_since, has_max_history, last_synced_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(symbol, interval) DO UPDATE SET
+                earliest_date = excluded.earliest_date,
+                latest_date = excluded.latest_date,
+                covered_since = CASE
+                    WHEN market_sync_state.covered_since IS NULL THEN excluded.covered_since
+                    WHEN excluded.covered_since IS NULL THEN market_sync_state.covered_since
+                    WHEN excluded.covered_since < market_sync_state.covered_since THEN excluded.covered_since
+                    ELSE market_sync_state.covered_since
+                END,
+                has_max_history = CASE
+                    WHEN excluded.has_max_history = 1 THEN 1
+                    ELSE market_sync_state.has_max_history
+                END,
+                last_synced_at = excluded.last_synced_at
+            """,
+            (symbol, interval, earliest, latest, eff_covered, max_flag, now),
+        )
+    return {
+        "symbol": symbol,
+        "interval": interval,
+        "earliest_date": earliest,
+        "latest_date": latest,
+        "covered_since": eff_covered,
+        "has_max_history": bool(max_flag),
+        "last_synced_at": now,
+    }
+
+
+def load_market_bars(
+    db_path: Path,
+    symbol: str,
+    interval: str,
+    start_date: str | None = None,
+) -> list[dict[str, Any]]:
+    with get_conn(db_path) as conn:
+        if start_date:
+            rows = conn.execute(
+                """
+                SELECT bar_date, open, high, low, close, volume
+                FROM market_bars
+                WHERE symbol = ? AND interval = ? AND bar_date >= ?
+                ORDER BY bar_date ASC
+                """,
+                (symbol, interval, start_date),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT bar_date, open, high, low, close, volume
+                FROM market_bars
+                WHERE symbol = ? AND interval = ?
+                ORDER BY bar_date ASC
+                """,
+                (symbol, interval),
+            ).fetchall()
+    return [
+        {
+            "time": r["bar_date"],
+            "open": float(r["open"]),
+            "high": float(r["high"]),
+            "low": float(r["low"]),
+            "close": float(r["close"]),
+            "volume": float(r["volume"]),
+        }
+        for r in rows
+    ]
+
+
+def compute_period_start_date(
+    period: str,
+    extra_warmup_days: int = 0,
+    today: date | None = None,
+) -> tuple[str | None, str | None]:
+    """Return (display_start_iso, needed_start_iso) for a period string."""
+    days = PERIOD_DAYS.get(period, PERIOD_DAYS["1y"])
+    if days is None:
+        return None, None
+    ref = today or date.today()
+    display_start = ref - timedelta(days=days)
+    needed_start = display_start - timedelta(days=max(0, extra_warmup_days))
+    return display_start.isoformat(), needed_start.isoformat()
+
+
+async def get_incremental_bars(
+    db_path: Path,
+    symbol: str,
+    period: str = "1y",
+    interval: str = "1d",
+    ttl_seconds: int = 900,
+    extra_warmup_days: int = 0,
+) -> list[dict[str, Any]]:
+    """Return OHLCV bars from SQLite, pulling only historical gaps or recent deltas."""
+    lock = _get_symbol_lock(symbol, interval)
+    async with lock:
+        today = date.today()
+        _, needed_start_iso = compute_period_start_date(
+            period, extra_warmup_days=extra_warmup_days, today=today
+        )
+        needed_start_dt = date.fromisoformat(needed_start_iso) if needed_start_iso else None
+
+        state = get_sync_state(db_path, symbol, interval)
+        earliest_iso = state["earliest_date"] if state else None
+        latest_iso = state["latest_date"] if state else None
+        covered_iso = state["covered_since"] if state else None
+        has_max = state["has_max_history"] if state else False
+        last_synced = state["last_synced_at"] if state else 0.0
+
+        # 1. Initial seed when no bars exist in DB for (symbol, interval)
+        if not earliest_iso or not latest_iso:
+            seed_period: str | None = "max" if period == "max" else "5y"
+            seed_start: str | None = None
+            five_y_cutoff = today - timedelta(days=PERIOD_DAYS["5y"] or 1840)
+            seed_covered = None if period == "max" else five_y_cutoff.isoformat()
+            if period != "max" and needed_start_dt is not None and needed_start_dt < five_y_cutoff:
+                seed_period = None
+                seed_start = needed_start_dt.isoformat()
+                seed_covered = seed_start
+
+            try:
+                bars = await asyncio.to_thread(
+                    _download_yf_bars_sync,
+                    symbol,
+                    interval,
+                    period=seed_period,
+                    start=seed_start,
+                )
+                if bars:
+                    upsert_market_bars(db_path, symbol, interval, bars)
+                    update_sync_state(
+                        db_path,
+                        symbol,
+                        interval,
+                        covered_since=seed_covered,
+                        has_max_history=(period == "max"),
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Initial download failed for %s (%s): %s", symbol, interval, exc)
+
+            return load_market_bars(db_path, symbol, interval, start_date=needed_start_iso)
+
+        # 2. Historical backfill if requested period/warmup predates stored coverage
+        earliest_dt = date.fromisoformat(earliest_iso)
+        covered_dt = date.fromisoformat(covered_iso) if covered_iso else earliest_dt
+        needs_max_backfill = period == "max" and not has_max
+        needs_range_backfill = (
+            needed_start_dt is not None
+            and not has_max
+            and needed_start_dt < covered_dt - timedelta(days=14)
+        )
+        if needs_max_backfill or needs_range_backfill:
+            try:
+                if needs_max_backfill:
+                    bars = await asyncio.to_thread(
+                        _download_yf_bars_sync,
+                        symbol,
+                        interval,
+                        period="max",
+                    )
+                    if bars:
+                        upsert_market_bars(db_path, symbol, interval, bars)
+                        state = update_sync_state(db_path, symbol, interval, has_max_history=True)
+                else:
+                    assert needed_start_dt is not None
+                    five_y_ago = today - timedelta(days=PERIOD_DAYS["5y"] or 1840)
+                    backfill_start = min(needed_start_dt, five_y_ago).isoformat()
+                    backfill_end = (earliest_dt + timedelta(days=7)).isoformat()
+                    bars = await asyncio.to_thread(
+                        _download_yf_bars_sync,
+                        symbol,
+                        interval,
+                        start=backfill_start,
+                        end=backfill_end,
+                    )
+                    if bars:
+                        upsert_market_bars(db_path, symbol, interval, bars)
+                    state = update_sync_state(
+                        db_path,
+                        symbol,
+                        interval,
+                        covered_since=backfill_start,
+                    )
+                latest_iso = state["latest_date"]
+                last_synced = state["last_synced_at"]
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Backfill failed for %s (%s): %s", symbol, interval, exc)
+
+        # 3. Incremental recent delta sync once TTL expires
+        if time.time() - last_synced > ttl_seconds and latest_iso:
+            overlap_days = 7 if interval == "1d" else 21
+            delta_start = (date.fromisoformat(latest_iso) - timedelta(days=overlap_days)).isoformat()
+            try:
+                delta_bars = await asyncio.to_thread(
+                    _download_yf_bars_sync,
+                    symbol,
+                    interval,
+                    start=delta_start,
+                )
+                if delta_bars:
+                    upsert_market_bars(db_path, symbol, interval, delta_bars)
+                update_sync_state(db_path, symbol, interval)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Delta sync failed for %s (%s), serving cached bars: %s", symbol, interval, exc)
+
+        return load_market_bars(db_path, symbol, interval, start_date=needed_start_iso)
+
+
+async def sync_recent_quote_bars(
+    db_path: Path,
+    symbol: str,
+    ttl_seconds: int = 900,
+) -> list[dict[str, Any]]:
+    """Fetch only the last ~7-10d delta for watchlist quotes, using SQLite for restarts."""
+    lock = _get_symbol_lock(symbol, "1d")
+    async with lock:
+        state = get_sync_state(db_path, symbol, "1d")
+        now = time.time()
+
+        if state and state["latest_date"] and (now - state["last_synced_at"] <= ttl_seconds):
+            with get_conn(db_path) as conn:
+                rows = conn.execute(
+                    """
+                    SELECT bar_date, open, high, low, close, volume
+                    FROM market_bars
+                    WHERE symbol = ? AND interval = '1d'
+                    ORDER BY bar_date DESC
+                    LIMIT 2
+                    """,
+                    (symbol,),
+                ).fetchall()
+            if rows:
+                return [
+                    {
+                        "time": r["bar_date"],
+                        "open": float(r["open"]),
+                        "high": float(r["high"]),
+                        "low": float(r["low"]),
+                        "close": float(r["close"]),
+                        "volume": float(r["volume"]),
+                    }
+                    for r in reversed(rows)
+                ]
+
+        try:
+            if state and state["latest_date"]:
+                delta_start = (date.fromisoformat(state["latest_date"]) - timedelta(days=7)).isoformat()
+                bars = await asyncio.to_thread(
+                    _download_yf_bars_sync,
+                    symbol,
+                    "1d",
+                    start=delta_start,
+                )
+            else:
+                bars = await asyncio.to_thread(
+                    _download_yf_bars_sync,
+                    symbol,
+                    "1d",
+                    period="10d",
+                )
+            if bars:
+                upsert_market_bars(db_path, symbol, "1d", bars)
+            update_sync_state(db_path, symbol, "1d")
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Quote sync failed for %s: %s", symbol, exc)
+
+        with get_conn(db_path) as conn:
+            rows = conn.execute(
+                """
+                SELECT bar_date, open, high, low, close, volume
+                FROM market_bars
+                WHERE symbol = ? AND interval = '1d'
+                ORDER BY bar_date DESC
+                LIMIT 2
+                """,
+                (symbol,),
+            ).fetchall()
+        return [
+            {
+                "time": r["bar_date"],
+                "open": float(r["open"]),
+                "high": float(r["high"]),
+                "low": float(r["low"]),
+                "close": float(r["close"]),
+                "volume": float(r["volume"]),
+            }
+            for r in reversed(rows)
+        ]

@@ -1,11 +1,19 @@
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from app.config import Settings
+from app.config import Settings, load_news_config
 from app.db import get_conn
 from app.models import BriefingResponse, BriefingSummary, Citation
 from app.services.openrouter import generate_web_search_briefing
+from app.services.scheduler import resolve_timezone
+
+
+def compute_prompt_date_window(edition_date: str, lookback_days: int = 1) -> tuple[str, str]:
+    """Return (start_date, edition_date) where start_date = edition_date - lookback_days."""
+    edition_dt = date.fromisoformat(edition_date)
+    start_dt = edition_dt - timedelta(days=max(0, int(lookback_days)))
+    return start_dt.isoformat(), edition_dt.isoformat()
 
 
 def format_briefing_date(iso_date: str) -> str:
@@ -14,10 +22,18 @@ def format_briefing_date(iso_date: str) -> str:
     return f"{parsed.isoformat()} ({parsed.strftime('%A, %B %-d, %Y')})"
 
 
-def render_news_prompt(briefing_date: str, prompt_path: Path) -> str:
-    """Load news.prompt and replace [DATE] placeholder."""
+def render_news_prompt(
+    briefing_date: str,
+    prompt_path: Path,
+    today_date: str | None = None,
+) -> str:
+    """Load news.prompt and replace [DATE] (start date) and [TODAY] (current date) placeholders."""
     template = prompt_path.read_text(encoding="utf-8")
-    return template.replace("[DATE]", format_briefing_date(briefing_date))
+    current_iso = today_date or date.today().isoformat()
+    return (
+        template.replace("[TODAY]", format_briefing_date(current_iso))
+        .replace("[DATE]", format_briefing_date(briefing_date))
+    )
 
 
 def _row_to_response(row, cached: bool) -> BriefingResponse:
@@ -57,6 +73,14 @@ def list_briefings(settings: Settings) -> list[BriefingSummary]:
     ]
 
 
+def latest_briefing_created_at(db_path: Path) -> str | None:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            "SELECT created_at FROM briefings ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+    return str(row["created_at"]) if row else None
+
+
 def get_briefing(
     settings: Settings,
     briefing_date: str,
@@ -85,24 +109,31 @@ def get_briefing(
 async def generate_briefing(
     settings: Settings,
     briefing_date: str | None = None,
-    model: str | None = None,
     force: bool = False,
 ) -> BriefingResponse:
-    target_date = briefing_date or date.today().isoformat()
-    # Validate ISO date format cleanly
-    date.fromisoformat(target_date)
-    target_model = (model or settings.or_model).strip()
+    news_cfg = load_news_config(settings)
+    tz = resolve_timezone(news_cfg.schedule_timezone)
+    target_date = briefing_date or datetime.now(tz).date().isoformat()
+    # Validate ISO date format cleanly and compute [DATE] = t - lookback_days, [TODAY] = t
+    start_date, today_date = compute_prompt_date_window(
+        target_date, lookback_days=news_cfg.lookback_days
+    )
+    target_model = news_cfg.model
 
     if not force:
         existing = get_briefing(settings, target_date, target_model)
         if existing:
             return existing
 
-    rendered = render_news_prompt(target_date, settings.resolved_news_prompt_path)
+    rendered = render_news_prompt(
+        start_date, settings.resolved_news_prompt_path, today_date=today_date
+    )
     content_markdown, citations = await generate_web_search_briefing(
         api_key=settings.api_key,
         prompt=rendered,
         model=target_model,
+        max_results=news_cfg.web_search_max_results,
+        max_total_results=news_cfg.web_search_max_total_results,
     )
     created_at = datetime.now(UTC).isoformat()
     citations_json = json.dumps([c.model_dump() for c in citations])

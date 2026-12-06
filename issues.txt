@@ -1,0 +1,7 @@
+* the volaitility tab re-retches all data on the fly but should act like the world indices. both should hold the history and only fetch the missing current day
+they need to maintain a clear history in case the server wasy down.
+
+* the volatility tab should use the same logic as the world indices and allow tome frames: 3M, 6M, 1Y, 2Y, 5Y, MAX
+
+* all volatility charts all should line up on the x-axis meaning the stacked charts should align perfectly on the date.
+

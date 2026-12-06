@@ -2,12 +2,15 @@ import type {
   BriefingResponse,
   BriefingSummary,
   HealthResponse,
+  HeatmapConfigResponse,
   HeatmapHistoryResponse,
   HeatmapMatrixResponse,
   IndexHistoryResponse,
   IndexQuote,
+  NewsConfigResponse,
   OutletInfo,
   SnapshotSummary,
+  VolatilityOverviewResponse,
 } from "../types";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -34,36 +37,36 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => requestJson<HealthResponse>("/api/health"),
 
-  // Tab 1: News as List
+  // Tab 1: News as List (read-only scheduled archive)
+  getNewsConfig: () => requestJson<NewsConfigResponse>("/api/news/config"),
   listBriefings: () => requestJson<BriefingSummary[]>("/api/news/briefings"),
   getBriefing: (date: string, model?: string) => {
     const qs = model ? `?model=${encodeURIComponent(model)}` : "";
     return requestJson<BriefingResponse>(`/api/news/briefings/${encodeURIComponent(date)}${qs}`);
   },
-  generateBriefing: (payload: { date?: string; model?: string; force?: boolean }) =>
-    requestJson<BriefingResponse>("/api/news/generate", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
 
-  // Tab 2: Heatmap
+  // Tab 2: Heatmap (read-only scheduled archive)
+  getHeatmapConfig: () => requestJson<HeatmapConfigResponse>("/api/heatmap/config"),
   listOutlets: () => requestJson<OutletInfo[]>("/api/heatmap/outlets"),
   listSnapshots: () => requestJson<SnapshotSummary[]>("/api/heatmap/snapshots"),
-  collectHeatmap: (model?: string) =>
-    requestJson<SnapshotSummary>("/api/heatmap/collect", {
-      method: "POST",
-      body: JSON.stringify(model ? { model } : {}),
-    }),
   getHeatmapMatrix: (params: {
     timeframe_days: number;
     group_by: "region" | "outlet";
     sort_by: "coverage" | "disagreement" | "sentiment";
+    min_outlets?: number;
+    include_other?: boolean;
   }) => {
     const qs = new URLSearchParams({
       timeframe_days: String(params.timeframe_days),
       group_by: params.group_by,
       sort_by: params.sort_by,
     });
+    if (params.min_outlets !== undefined) {
+      qs.set("min_outlets", String(params.min_outlets));
+    }
+    if (params.include_other !== undefined) {
+      qs.set("include_other", String(params.include_other));
+    }
     return requestJson<HeatmapMatrixResponse>(`/api/heatmap/matrix?${qs.toString()}`);
   },
   getHeatmapHistory: (params: {
@@ -71,6 +74,7 @@ export const api = {
     window_days: number;
     region: string;
     topics?: string[];
+    include_other?: boolean;
   }) => {
     const qs = new URLSearchParams({
       timeframe_days: String(params.timeframe_days),
@@ -79,6 +83,9 @@ export const api = {
     });
     if (params.topics && params.topics.length > 0) {
       qs.set("topics", params.topics.join(","));
+    }
+    if (params.include_other !== undefined) {
+      qs.set("include_other", String(params.include_other));
     }
     return requestJson<HeatmapHistoryResponse>(`/api/heatmap/history?${qs.toString()}`);
   },
@@ -108,6 +115,17 @@ export const api = {
     });
     return requestJson<IndexHistoryResponse>(
       `/api/indices/${encodeURIComponent(params.symbol)}/history?${qs.toString()}`
+    );
+  },
+
+  // Tab 4: Volatility
+  getVolatilityOverview: (params: { period: string; window: number }) => {
+    const qs = new URLSearchParams({
+      period: params.period,
+      window: String(params.window),
+    });
+    return requestJson<VolatilityOverviewResponse>(
+      `/api/volatility/overview?${qs.toString()}`
     );
   },
 };

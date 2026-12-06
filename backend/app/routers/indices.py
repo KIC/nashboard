@@ -1,10 +1,10 @@
 from typing import Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from app.config import get_settings
 from app.models import IndexHistoryResponse, IndexQuote
-from app.services.indices import get_index_history, list_world_indices
+from app.services.indices import INDEX_MAP, get_index_history, list_world_indices
 
 router = APIRouter(prefix="/api/indices", tags=["indices"])
 
@@ -26,6 +26,8 @@ async def api_index_history(
     senkou_b: int = Query(default=52, ge=2, le=300),
     displacement: int = Query(default=26, ge=1, le=120),
 ):
+    if symbol not in INDEX_MAP:
+        raise HTTPException(status_code=404, detail=f"Unsupported index symbol: {symbol}")
     return await get_index_history(
         settings=get_settings(),
         symbol=symbol,

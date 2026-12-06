@@ -1,5 +1,12 @@
-import pandas as pd
+import asyncio
+from pathlib import Path
 
+import pandas as pd
+from fastapi.testclient import TestClient
+
+from app.db import get_conn, init_db
+from app.main import app
+from app.services import market_store
 from app.services.indices import compute_ichimoku, compute_up_bars
 
 
@@ -67,3 +74,50 @@ def test_compute_ichimoku_displacements_and_cloud():
     # Cloud aligns Span A and Span B where both exist
     assert len(ichi.cloud) > 0
     assert ichi.cloud[-1].time == ichi.senkou_b_line[-1].time
+
+
+def test_unknown_index_symbol_returns_404():
+    client = TestClient(app)
+    resp = client.get("/api/indices/RANDOM_FAKE_TICKER/history")
+    assert resp.status_code == 404
+
+
+def test_incremental_market_bars_only_pulls_delta_after_restart(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "test_market.db"
+    init_db(db_path)
+
+    all_bars = _make_bars(40)
+    calls: list[dict] = []
+
+    def fake_download(symbol: str, interval: str, *, period=None, start=None, end=None):
+        calls.append({"symbol": symbol, "interval": interval, "period": period, "start": start, "end": end})
+        if period is not None:
+            return all_bars[:38]
+        if start is not None:
+            return [b for b in all_bars if b["time"] >= start]
+        return []
+
+    monkeypatch.setattr(market_store, "_download_yf_bars_sync", fake_download)
+
+    # First run seeds SQLite with initial bars
+    first = asyncio.run(
+        market_store.get_incremental_bars(db_path, "^GSPC", period="5y", interval="1d", ttl_seconds=900)
+    )
+    assert len(first) == 38
+    assert len(calls) == 1
+    assert calls[0]["period"] == "5y"
+    assert calls[0]["start"] is None
+
+    # Simulate container restart where TTL has expired
+    with get_conn(db_path) as conn:
+        conn.execute("UPDATE market_sync_state SET last_synced_at = 0 WHERE symbol = '^GSPC'")
+
+    second = asyncio.run(
+        market_store.get_incremental_bars(db_path, "^GSPC", period="5y", interval="1d", ttl_seconds=900)
+    )
+    assert len(second) == 40
+    assert len(calls) == 2
+    assert calls[1]["period"] is None
+    assert calls[1]["start"] is not None
+    # Delta start must be near the latest previously stored date (within ~7d), NOT full 5y
+    assert calls[1]["start"] > all_bars[20]["time"]
