@@ -53,6 +53,7 @@ export interface OutletInfo {
   country: string;
   rss_url: string;
   homepage_url: string;
+  url_contains?: string | null;
 }
 
 export interface SnapshotSummary {

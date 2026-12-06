@@ -84,6 +84,7 @@ async def _fetch_single_outlet(
         resp.raise_for_status()
         parsed = feedparser.parse(resp.text)
         entries = getattr(parsed, "entries", []) or []
+        url_filter = (outlet.url_contains or "").strip().lower()
         results: list[dict[str, Any]] = []
         for entry in entries:
             if len(results) >= max_items:
@@ -91,6 +92,8 @@ async def _fetch_single_outlet(
             title = str(entry.get("title", "")).strip()
             url = str(entry.get("link", "")).strip()
             if not title or not url:
+                continue
+            if url_filter and url_filter not in url.lower():
                 continue
             dt = _parse_entry_datetime(entry)
             if not is_fresh_timestamp(dt, now_dt, max_age_hours=max_age_hours):

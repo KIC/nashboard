@@ -63,6 +63,7 @@ class OutletInfo(BaseModel):
     country: str
     rss_url: str
     homepage_url: str
+    url_contains: str | None = None
 
 
 class SnapshotSummary(BaseModel):

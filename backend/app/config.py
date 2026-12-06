@@ -223,6 +223,7 @@ def _parse_heatmap_outlets(raw_outlets: Any, cfg_path: Path) -> list[OutletInfo]
 
         country = str(entry.get("country") or "").strip()
         homepage_url = str(entry.get("homepage_url") or "").strip()
+        raw_filter = str(entry.get("url_contains") or "").strip()
         outlets.append(
             OutletInfo(
                 id=outlet_id,
@@ -231,6 +232,7 @@ def _parse_heatmap_outlets(raw_outlets: Any, cfg_path: Path) -> list[OutletInfo]
                 country=country,
                 rss_url=rss_url,
                 homepage_url=homepage_url,
+                url_contains=raw_filter or None,
             )
         )
     return outlets

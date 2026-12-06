@@ -319,13 +319,17 @@ def test_heatmap_router_uses_yaml_history_max_topics(tmp_path: Path, monkeypatch
 def test_load_heatmap_config_outlets_yaml_and_live_reload(tmp_path: Path):
     from app.services.outlets import DEFAULT_OUTLETS
 
-    # Real repo config/heatmap.yaml must load all 22 migrated outlets matching DEFAULT_OUTLETS
+    # Real repo config/heatmap.yaml must load all 25 outlets (22 defaults + ZeroHedge Geo + 2 FX feeds)
     repo_heatmap_yaml = Path(__file__).resolve().parents[2] / "config" / "heatmap.yaml"
     repo_cfg = load_heatmap_config(Settings(heatmap_config_path=str(repo_heatmap_yaml)))
-    assert len(repo_cfg.outlets) == 22
-    assert [(o.id, o.name, o.region, o.rss_url) for o in repo_cfg.outlets] == [
-        (o.id, o.name, o.region, o.rss_url) for o in DEFAULT_OUTLETS
-    ]
+    assert len(repo_cfg.outlets) == 25
+    by_id = {o.id: o for o in repo_cfg.outlets}
+    for d in DEFAULT_OUTLETS:
+        assert d.id in by_id
+        assert by_id[d.id].rss_url == d.rss_url
+    assert by_id["zerohedge_geo"].url_contains == "/geopolitical/"
+    assert by_id["investinglive"].rss_url == "https://investinglive.com/feed/news"
+    assert by_id["fxstreet"].rss_url == "https://www.fxstreet.com/rss/news"
 
     # Omitting `outlets:` falls back to DEFAULT_OUTLETS
     cfg_file = tmp_path / "heatmap.yaml"
@@ -405,3 +409,49 @@ outlets:
     assert "fox" in col_keys
     assert "bbc" in col_keys
     assert "nhk" in col_keys
+
+
+def test_fetch_single_outlet_respects_url_contains_filter():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.models import OutletInfo
+    from app.services.heatmap import _fetch_single_outlet
+
+    now_rfc = datetime.now(UTC).strftime("%a, %d %b %Y %H:%M:%S +0000")
+    rss_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>ZeroHedge</title>
+  <item>
+    <title>Markets Rally</title>
+    <link>https://www.zerohedge.com/markets/markets-rally</link>
+    <pubDate>{now_rfc}</pubDate>
+  </item>
+  <item>
+    <title>Geopolitical Flashpoint</title>
+    <link>https://www.zerohedge.com/geopolitical/flashpoint-update</link>
+    <pubDate>{now_rfc}</pubDate>
+  </item>
+</channel></rss>"""
+
+    mock_resp = MagicMock()
+    mock_resp.text = rss_xml
+    mock_resp.raise_for_status = MagicMock()
+    mock_client = AsyncMock()
+    mock_client.get = AsyncMock(return_value=mock_resp)
+
+    outlet = OutletInfo(
+        id="zerohedge_geo",
+        name="ZeroHedge Geopolitical",
+        region="USA",
+        country="USA",
+        rss_url="https://feeds.feedburner.com/zerohedge/feed",
+        homepage_url="https://www.zerohedge.com/geopolitical",
+        url_contains="/geopolitical/",
+    )
+
+    outlet_id, items, err = asyncio.run(_fetch_single_outlet(mock_client, outlet))
+    assert outlet_id == "zerohedge_geo"
+    assert err is None
+    assert len(items) == 1
+    assert items[0]["title"] == "Geopolitical Flashpoint"
+    assert items[0]["url"] == "https://www.zerohedge.com/geopolitical/flashpoint-update"

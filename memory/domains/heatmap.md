@@ -1,7 +1,7 @@
 # Domain: Global News Heatmap (Tab 2 — "Heatmap")
 
 ## Key Files
-- RSS outlets catalog: `config/heatmap.yaml` (`outlets:` list, 22 migrated outlets across `USA`, `Europe`, `Asia`, `Rest`), with `backend/app/services/outlets.py` (`DEFAULT_OUTLETS`) as fallback when omitted.
+- RSS outlets catalog: `config/heatmap.yaml` (`outlets:` list, 25 outlets across `USA`, `Europe`, `Asia`, `Rest` including `zerohedge_geo` with `url_contains: /geopolitical/` and FX feeds `investinglive` + `fxstreet`), with `backend/app/services/outlets.py` (`DEFAULT_OUTLETS`) as fallback when omitted.
 - Collection, freshness & aggregation: `backend/app/services/heatmap.py`.
 - Two-pass LLM clustering: `backend/app/services/openrouter.py` (`discover_story_topics`, `cluster_and_score_headlines`, `_parse_assignments_json`).
 - Config & API: `config/heatmap.yaml`, `backend/app/routers/heatmap.py`.
