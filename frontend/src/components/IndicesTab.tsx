@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   CandlestickChart,
   Layers,
@@ -21,6 +21,41 @@ import TradingChart from "./TradingChart";
 type ChartSelection =
   | { kind: "index"; symbol: string }
   | { kind: "ratio"; id: string };
+
+interface WatchlistBoxProps {
+  icon: ReactNode;
+  title: string;
+  loading?: boolean;
+  maxHeightClass: string;
+  bodyClassName?: string;
+  children: ReactNode;
+}
+
+function WatchlistBox({
+  icon,
+  title,
+  loading = false,
+  maxHeightClass,
+  bodyClassName = "",
+  children,
+}: WatchlistBoxProps) {
+  return (
+    <aside
+      className={`rounded-xl border border-slate-800 bg-[#131722] flex flex-col overflow-hidden ${maxHeightClass}`}
+    >
+      <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-slate-800/80">
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+          {icon}
+          <span>{title}</span>
+        </div>
+        {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />}
+      </div>
+      <div className={`flex-1 min-h-0 overflow-y-auto p-3.5 ${bodyClassName}`}>
+        {children}
+      </div>
+    </aside>
+  );
+}
 
 interface WatchlistRowProps {
   name: string;
@@ -268,15 +303,13 @@ export default function IndicesTab() {
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
       {/* Left Sidebar: World Indices box + Ratios box */}
       <div className="xl:col-span-3 space-y-5">
-        <aside className="rounded-xl border border-slate-800 bg-[#131722] p-3.5 space-y-4 max-h-[560px] overflow-y-auto">
-          <div className="flex items-center justify-between px-1">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-              <CandlestickChart className="h-4 w-4 text-sky-400" />
-              <span>World Indices</span>
-            </div>
-            {loadingQuotes && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />}
-          </div>
-
+        <WatchlistBox
+          icon={<CandlestickChart className="h-4 w-4 text-sky-400" />}
+          title="World Indices"
+          loading={loadingQuotes}
+          maxHeightClass="max-h-[560px]"
+          bodyClassName="space-y-4"
+        >
           {REGIONS.map((reg) => {
             const items = quotes.filter((q) => q.region === reg);
             if (items.length === 0) return null;
@@ -301,18 +334,16 @@ export default function IndicesTab() {
               </div>
             );
           })}
-        </aside>
+        </WatchlistBox>
 
         {/* Ratios Box */}
-        <aside className="rounded-xl border border-slate-800 bg-[#131722] p-3.5 space-y-3 max-h-[360px] overflow-y-auto">
-          <div className="flex items-center justify-between px-1">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-              <Scale className="h-4 w-4 text-sky-400" />
-              <span>Ratios</span>
-            </div>
-            {loadingRatios && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />}
-          </div>
-
+        <WatchlistBox
+          icon={<Scale className="h-4 w-4 text-sky-400" />}
+          title="Ratios"
+          loading={loadingRatios}
+          maxHeightClass="max-h-[360px]"
+          bodyClassName="space-y-1"
+        >
           {!loadingRatios && ratios.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-800 bg-[#0b0f19]/60 px-3 py-3 text-xs text-slate-400">
               No ratios configured. Add entries under{" "}
@@ -320,22 +351,20 @@ export default function IndicesTab() {
               <span className="font-mono text-slate-300">config/ratios.yaml</span>.
             </div>
           ) : (
-            <div className="space-y-1">
-              {ratios.map((r) => (
-                <WatchlistRow
-                  key={r.id}
-                  name={r.name}
-                  subtitle={r.description ? `${r.expression} · ${r.description}` : r.expression}
-                  lastClose={r.last_close}
-                  changePct={r.change_pct}
-                  active={selection.kind === "ratio" && selection.id === r.id}
-                  onClick={() => setSelection({ kind: "ratio", id: r.id })}
-                  formatClose={(val) => formatPrice(val)}
-                />
-              ))}
-            </div>
+            ratios.map((r) => (
+              <WatchlistRow
+                key={r.id}
+                name={r.name}
+                subtitle={r.description ? `${r.expression} · ${r.description}` : r.expression}
+                lastClose={r.last_close}
+                changePct={r.change_pct}
+                active={selection.kind === "ratio" && selection.id === r.id}
+                onClick={() => setSelection({ kind: "ratio", id: r.id })}
+                formatClose={(val) => formatPrice(val)}
+              />
+            ))
           )}
-        </aside>
+        </WatchlistBox>
       </div>
 
       {/* Main Chart + Control Panes */}
