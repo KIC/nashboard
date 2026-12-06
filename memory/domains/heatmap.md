@@ -1,0 +1,21 @@
+# Domain: Global News Heatmap (Tab 2 — "Heatmap")
+
+## Key Files
+- RSS outlets catalog: `backend/app/services/outlets.py` (22 live outlets across `USA`, `Europe`, `Asia`, `Rest`).
+- Collection, freshness & aggregation: `backend/app/services/heatmap.py`.
+- Two-pass LLM clustering: `backend/app/services/openrouter.py` (`discover_story_topics`, `cluster_and_score_headlines`, `_parse_assignments_json`).
+- Config & API: `config/heatmap.yaml`, `backend/app/routers/heatmap.py`.
+- Frontend: `frontend/src/components/HeatmapTab.tsx`, `NewsTreemap.tsx`, `TopicStreamgraph.tsx`, `frontend/src/utils/sentiment.ts`.
+
+## Data Collection & Two-Pass Pipeline
+1. Fetches all 22 RSS feeds concurrently; `is_fresh_timestamp` rejects entries with missing timestamps, >2h future timestamps, or age > `max_article_age_hours` (36h default).
+2. Deduplicates headlines against `headlines(outlet_id, url)`.
+3. Selects only recent unscored headlines (`published_at >= cutoff`) to prevent old rows from re-entering history.
+4. **Pass 1 (`discover_story_topics`)**: Generates canonical story slugs/labels without a fixed bucket cap and forbids vague geography buckets.
+5. **Pass 2 (`cluster_and_score_headlines`)**: Processes 30-headline chunks sequentially into SQLite `topic_mentions`, enforcing canonical topics with an `"other"` (`"Other / One-Off"`) fallback, `"reasoning": {"enabled": False}`, `max_tokens: 8192`, `allow_fallback=False`, and truncated JSON salvage.
+
+## Visualization (`HeatmapTab.tsx`)
+- **Treemap (`NewsTreemap.tsx`)**: Squarified layout where tile area = outlet count; `By Region` or `Global` grouping; sentiment color diverges red → slate → green; tiles with outlet disagreement fade horizontally red→green (hover card shows stats; click opens Source Inspector drawer).
+- **Table view**: Regional or per-outlet matrix view toggle (`Treemap | Table`).
+- **Historic Evolution (`TopicStreamgraph.tsx`)**: Pure SVG stacked streamgraph supporting `By topics | By regions`, `Color: Sentiment` (per-day horizontal SVG `<linearGradient>`) or `Color: Topic`, region filter, and moving-average window slider (`1d–30d`).
+- **Filters**: `2+ Outlets Only` default-excludes unclustered singles cleanly, `Show Other / One-Offs` optional toggle.

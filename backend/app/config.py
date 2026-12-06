@@ -1,8 +1,9 @@
-import json
 import logging
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
+import yaml
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -47,8 +48,8 @@ class Settings(BaseSettings):
     or_web_search_max_total_results: int = 40
     db_path: str = "../data/nashboard.db"
     news_prompt_path: str = "../prompts/news.prompt"
-    news_config_path: str = "../config/news.json"
-    heatmap_config_path: str = "../config/heatmap.json"
+    news_config_path: str = "../config/news.yaml"
+    heatmap_config_path: str = "../config/heatmap.yaml"
     static_dir: str = "../frontend/dist"
     news_refresh_hours: int = 6
     news_lookback_days: int = 1
@@ -84,7 +85,7 @@ class Settings(BaseSettings):
         if p.exists():
             return p.resolve()
         root = Path(__file__).resolve().parents[2]
-        return root / "config" / "news.json"
+        return root / "config" / "news.yaml"
 
     @property
     def resolved_heatmap_config_path(self) -> Path:
@@ -92,11 +93,29 @@ class Settings(BaseSettings):
         if p.exists():
             return p.resolve()
         root = Path(__file__).resolve().parents[2]
-        return root / "config" / "heatmap.json"
+        return root / "config" / "heatmap.yaml"
 
     @property
     def resolved_static_dir(self) -> Path:
         return Path(self.static_dir).expanduser().resolve()
+
+
+def _load_yaml_mapping(path: Path) -> dict[str, Any] | None:
+    """Parse a YAML config file and return its top-level mapping, or None if empty."""
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        return raw
+    return None
+
+
+def _normalize_reference_time(raw_val: object, fallback: str) -> str:
+    """Normalize YAML reference time, handling YAML 1.1 unquoted sexagesimal ints (e.g. 06:00 -> 360)."""
+    if raw_val is None:
+        return fallback
+    if isinstance(raw_val, int) and not isinstance(raw_val, bool) and 0 <= raw_val < 1440:
+        return f"{raw_val // 60:02d}:{raw_val % 60:02d}"
+    text = str(raw_val).strip()
+    return text or fallback
 
 
 def load_heatmap_config(settings: Settings) -> HeatmapConfig:
@@ -112,13 +131,15 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
     if not cfg_path.is_file():
         return fallback
     try:
-        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        raw = _load_yaml_mapping(cfg_path)
+        if raw is None:
+            return fallback
         return HeatmapConfig(
             model=str(raw.get("model") or fallback.model).strip(),
             refresh_hours=int(raw.get("refresh_hours", fallback.refresh_hours)),
-            schedule_reference_time=str(
-                raw.get("schedule_reference_time") or fallback.schedule_reference_time
-            ).strip(),
+            schedule_reference_time=_normalize_reference_time(
+                raw.get("schedule_reference_time"), fallback.schedule_reference_time
+            ),
             schedule_timezone=str(
                 raw.get("schedule_timezone") or fallback.schedule_timezone
             ).strip(),
@@ -126,7 +147,7 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
                 raw.get("max_article_age_hours", fallback.max_article_age_hours)
             ),
         )
-    except (OSError, ValueError, TypeError) as exc:
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
         logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
         return fallback
 
@@ -146,14 +167,16 @@ def load_news_config(settings: Settings) -> NewsConfig:
     if not cfg_path.is_file():
         return fallback
     try:
-        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        raw = _load_yaml_mapping(cfg_path)
+        if raw is None:
+            return fallback
         return NewsConfig(
             model=str(raw.get("model") or fallback.model).strip(),
             refresh_hours=int(raw.get("refresh_hours", fallback.refresh_hours)),
             lookback_days=max(0, int(raw.get("lookback_days", fallback.lookback_days))),
-            schedule_reference_time=str(
-                raw.get("schedule_reference_time") or fallback.schedule_reference_time
-            ).strip(),
+            schedule_reference_time=_normalize_reference_time(
+                raw.get("schedule_reference_time"), fallback.schedule_reference_time
+            ),
             schedule_timezone=str(
                 raw.get("schedule_timezone") or fallback.schedule_timezone
             ).strip(),
@@ -164,7 +187,7 @@ def load_news_config(settings: Settings) -> NewsConfig:
                 raw.get("web_search_max_total_results", fallback.web_search_max_total_results)
             ),
         )
-    except (OSError, ValueError, TypeError) as exc:
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
         logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
         return fallback
 

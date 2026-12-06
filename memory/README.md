@@ -1,0 +1,17 @@
+# Nashboard Hierarchical Memory Index
+
+This directory is the git-tracked architectural and operational memory for **The Nashboard**. It is designed so every new session can orient immediately via `AGENTS.md` and read only the relevant domain/ops files on demand.
+
+## File Map & Update Matrix
+
+| File | Scope | Update When You Change... |
+| :--- | :--- | :--- |
+| [../AGENTS.md](../AGENTS.md) | Root rules, toolchain constraints, memory index | Top-level tabs, critical invariants, or verification commands |
+| [../backend/AGENTS.md](../backend/AGENTS.md) | Backend conventions & pitfalls | Python dependencies, core backend patterns, test commands |
+| [../frontend/AGENTS.md](../frontend/AGENTS.md) | Frontend conventions & build constraints | JS dependencies, chart libraries, UI lockdown rules |
+| [architecture.md](architecture.md) | Directory tree, FastAPI routes, SQLite schema | Files/modules, API endpoints, Pydantic schemas, SQLite tables |
+| [decisions.md](decisions.md) | Chronological ADRs & resolved pitfalls | Any major technical choice, bug root cause, or regression guard |
+| [operations.md](operations.md) | YAML configs, scheduler, Docker, Compose, GHCR CI | `config/*.yaml`, env vars, Compose files, GitHub Actions, backups |
+| [domains/news-briefing.md](domains/news-briefing.md) | Tab 1 (**News as List**) implementation details | Briefing prompt rules, `t - lookback_days`, OpenRouter search |
+| [domains/heatmap.md](domains/heatmap.md) | Tab 2 (**Heatmap**) RSS, clustering, Treemap & Streamgraph | `outlets.py`, 36h freshness filter, clustering prompts, UI viz |
+| [domains/markets-volatility.md](domains/markets-volatility.md) | Tabs 3 & 4 (**Indices** & **Volatility**) math & data sync | `market_store.py`, indices list, Ichimoku/up-bars, CBOE VX sync |

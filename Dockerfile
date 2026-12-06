@@ -24,8 +24,8 @@ ENV UV_COMPILE_BYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DB_PATH=/app/data/nashboard.db \
     NEWS_PROMPT_PATH=/app/prompts/news.prompt \
-    NEWS_CONFIG_PATH=/app/config/news.json \
-    HEATMAP_CONFIG_PATH=/app/config/heatmap.json \
+    NEWS_CONFIG_PATH=/app/config/news.yaml \
+    HEATMAP_CONFIG_PATH=/app/config/heatmap.yaml \
     STATIC_DIR=/app/static
 
 COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./

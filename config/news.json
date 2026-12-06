@@ -1,9 +1,0 @@
-{
-  "model": "nvidia/nemotron-3.5-super-vl:free",
-  "refresh_hours": 6,
-  "lookback_days": 1,
-  "schedule_reference_time": "06:00",
-  "schedule_timezone": "UTC",
-  "web_search_max_results": 5,
-  "web_search_max_total_results": 40
-}

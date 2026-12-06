@@ -92,7 +92,7 @@ async def test_generate_briefing_persists_and_caches(tmp_path: Path):
         or_model="openai/gpt-4o-mini",
         db_path=str(db_path),
         news_prompt_path=str(prompt_file),
-        news_config_path=str(tmp_path / "missing_news.json"),
+        news_config_path=str(tmp_path / "missing_news.yaml"),
     )
 
     mock_response = {
@@ -324,12 +324,17 @@ async def test_cluster_headlines_strict_no_fallback_keeps_same_model():
     assert result[0]["topic_slug"] == "global-markets"
 
 
-def test_load_news_config_reads_json_file(tmp_path: Path):
-    cfg_file = tmp_path / "news.json"
+def test_load_news_config_reads_yaml_file(tmp_path: Path):
+    cfg_file = tmp_path / "news.yaml"
     cfg_file.write_text(
-        '{"model": "nvidia/nemotron-3.5-super-vl:free", "refresh_hours": 6, '
-        '"lookback_days": 2, "schedule_reference_time": "07:30", "schedule_timezone": "Europe/Madrid", '
-        '"web_search_max_results": 4, "web_search_max_total_results": 32}',
+        "# Commented YAML news config\n"
+        "model: nvidia/nemotron-3.5-super-vl:free\n"
+        "refresh_hours: 6\n"
+        "lookback_days: 2\n"
+        'schedule_reference_time: "07:30"\n'
+        "schedule_timezone: Europe/Madrid\n"
+        "web_search_max_results: 4\n"
+        "web_search_max_total_results: 32\n",
         encoding="utf-8",
     )
     settings = Settings(news_config_path=str(cfg_file))
@@ -342,6 +347,12 @@ def test_load_news_config_reads_json_file(tmp_path: Path):
     assert cfg.web_search_max_results == 4
     assert cfg.web_search_max_total_results == 32
 
+    # Unquoted YAML 1.1 sexagesimal time (06:00 -> 360) normalizes cleanly
+    sexagesimal_file = tmp_path / "news_unquoted.yaml"
+    sexagesimal_file.write_text("schedule_reference_time: 06:00\n", encoding="utf-8")
+    cfg2 = load_news_config(Settings(news_config_path=str(sexagesimal_file)))
+    assert cfg2.schedule_reference_time == "06:00"
+
 
 @pytest.mark.asyncio
 async def test_generate_briefing_uses_lookback_window_in_prompt(tmp_path: Path):
@@ -349,8 +360,11 @@ async def test_generate_briefing_uses_lookback_window_in_prompt(tmp_path: Path):
     init_db(db_path)
     prompt_file = tmp_path / "news.prompt"
     prompt_file.write_text("Today=[TODAY] WindowStart=[DATE]", encoding="utf-8")
-    cfg_file = tmp_path / "news.json"
-    cfg_file.write_text('{"model": "nvidia/nemotron-3.5-super-vl:free", "lookback_days": 1}', encoding="utf-8")
+    cfg_file = tmp_path / "news.yaml"
+    cfg_file.write_text(
+        "model: nvidia/nemotron-3.5-super-vl:free\nlookback_days: 1\n",
+        encoding="utf-8",
+    )
 
     settings = Settings(
         or_api_key="test-key-not-real",

@@ -101,7 +101,7 @@ export default function NewsListTab() {
 
           <p className="text-[11px] text-slate-500 leading-relaxed pt-1 border-t border-slate-800/80">
             Briefings are generated automatically on the server schedule configured in{" "}
-            <code className="text-slate-300">config/news.json</code> and{" "}
+            <code className="text-slate-300">config/news.yaml</code> and{" "}
             <code className="text-slate-300">prompts/news.prompt</code>.
           </p>
         </div>

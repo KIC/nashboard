@@ -190,12 +190,15 @@ def test_is_fresh_timestamp_blocks_stale_missing_and_future():
     assert is_fresh_timestamp(now - timedelta(hours=12), now, max_age_hours=36) is True
 
 
-def test_load_heatmap_config_reads_json_file(tmp_path: Path):
-    cfg_file = tmp_path / "heatmap.json"
+def test_load_heatmap_config_reads_yaml_file(tmp_path: Path):
+    cfg_file = tmp_path / "heatmap.yaml"
     cfg_file.write_text(
-        '{"model": "nvidia/nemotron-3.5-super-vl:free", "refresh_hours": 4, '
-        '"schedule_reference_time": "05:15", "schedule_timezone": "Europe/Madrid", '
-        '"max_article_age_hours": 24}',
+        "# Commented YAML heatmap config\n"
+        "model: nvidia/nemotron-3.5-super-vl:free\n"
+        "refresh_hours: 4\n"
+        "schedule_reference_time: 05:15\n"
+        "schedule_timezone: Europe/Madrid\n"
+        "max_article_age_hours: 24\n",
         encoding="utf-8",
     )
     settings = Settings(heatmap_config_path=str(cfg_file))

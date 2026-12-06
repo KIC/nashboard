@@ -1,0 +1,38 @@
+# Architectural Decisions & Resolved Pitfalls
+
+1. **Pinned OpenRouter Free Model + Reasoning Token Fix**
+   - *Decision*: Pin `nvidia/nemotron-3.5-super-vl:free` across `config/news.yaml` and `config/heatmap.yaml`, and pass `"reasoning": {"enabled": False}` with `max_tokens: 8192` in clustering calls.
+   - *Why*: `google/gemma-4-31b-it:free` frequently returned upstream HTTP 429; `nemotron-3.5-super-vl:free` exhausted a 4096-token budget on hidden reasoning leaving `content` empty until reasoning was disabled.
+   - *Invariant*: Keep `allow_fallback=False` for Heatmap (`app/services/heatmap.py`) so longitudinal sentiment history never mixes different scoring models.
+
+2. **Commented YAML Bind-Mounted Configs (`config/*.yaml`)**
+   - *Decision*: Use `config/news.yaml` and `config/heatmap.yaml` parsed via PyYAML on demand (`app/config.py`) instead of JSON.
+   - *Why*: Operators need inline `#` comments documenting tuning parameters and wall-clock schedules.
+   - *Pitfall Guard*: PyYAML (`yaml.safe_load`, YAML 1.1) parses unquoted `HH:MM` values such as `06:00` as sexagesimal integers (`360`). `_normalize_reference_time` converts integer minutes `< 1440` back to `"HH:MM"`.
+
+3. **Prompt Lookback Window (`t - lookback_days`) & Wall-Clock Reference Scheduler**
+   - *Decision*: Substitute `[DATE]` with `t - lookback_days` (default `1`) and `[TODAY]` with `t` while storing the briefing under edition date `t`. Anchor APScheduler jobs to `schedule_reference_time` + `schedule_timezone` (`CronTrigger` for 24h divisors, anchored `IntervalTrigger` otherwise) with one-shot startup catch-up if a scheduled slot was missed.
+   - *Why*: Morning runs at e.g. `06:00` would miss overnight news if constrained to `t` only; container-startup-relative timers drifted after every deploy/reboot.
+
+4. **Public Lockdown & Whitelisted Market Tickers**
+   - *Decision*: Remove manual trigger buttons and model selectors from `NewsListTab.tsx` and `HeatmapTab.tsx`; enforce `require_admin_token` (`403` when `ADMIN_API_TOKEN` is unset or mismatched) on `POST /api/news/generate` and `POST /api/heatmap/collect`; restrict `GET /api/indices/{symbol}/history` to `INDEX_MAP` (`404` otherwise).
+   - *Why*: Safe public deployment without exposing LLM token spend or arbitrary Yahoo Finance scraping.
+
+5. **Two-Pass Story-First Clustering & 36h RSS Freshness Gate**
+   - *Decision*: `discover_story_topics` builds a canonical story list (no rigid bucket cap, forbids geography-generic buckets like `asia-crime`); `cluster_and_score_headlines` assigns headlines in 30-item incremental chunks with an `"other"` (`"Other / One-Off"`) escape hatch and `_parse_assignments_json` truncation salvage. `is_fresh_timestamp` drops undated, future (`>+2h`), and stale (`>max_article_age_hours`) RSS entries before insertion.
+   - *Why*: Dead/frozen feeds (legacy CNN 2022, NHK cat6 Aug-2026) once leaked stale dates into history, and forced bucketing misclassified unrelated regional stories.
+
+6. **Treemap + SVG Streamgraph (No Recharts)**
+   - *Decision*: Visualize Heatmap topics via a custom Finviz-style squarified Treemap (`NewsTreemap.tsx`) and historical evolution via a custom SVG Streamgraph (`TopicStreamgraph.tsx`), removing `recharts` completely.
+   - *Why*: Recharts bloated the JS bundle past 1 MB and was harder to style with per-day horizontal disagreement/sentiment gradients.
+
+7. **Incremental SQLite Market & VX Futures Store**
+   - *Decision*: Store OHLCV bars in `market_bars` with `market_sync_state.covered_since` (`market_store.py`) and CBOE monthly VX settlements in `vx_futures_bars` / `vx_contracts_sync` (`volatility.py`).
+   - *Why*: Prevents full multi-year re-downloads on every restart (`sync_recent_quote_bars` and `get_incremental_bars` fetch only recent deltas; expired VX CSVs never need re-fetching). `covered_since` prevents young tickers from triggering repeated backfills.
+
+8. **Markdown Typography Without `@tailwindcss/typography`**
+   - *Decision*: Render briefing Markdown cards using explicit Tailwind utility `components={{ ... }}` in `NewsListTab.tsx`.
+   - *Why*: `@tailwindcss/typography` is not installed, so `prose` classes had no effect against Tailwind v4 Preflight.
+
+9. **Classic Docker Builder Compatibility + GHCR CI/CD**
+   - *Decision*: Avoid BuildKit-only `Dockerfile` directives so classic local Docker builds succeed, while `.github/workflows/docker-publish.yml` uses Buildx + GHA cache to publish `ghcr.io/kic/nashboard` paired with `docker-compose.prod.yml`.

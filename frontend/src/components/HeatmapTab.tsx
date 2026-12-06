@@ -286,7 +286,7 @@ export default function HeatmapTab() {
 
           {heatmapConfig && (
             <div
-              title="Configured in config/heatmap.json"
+              title="Configured in config/heatmap.yaml"
               className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0b0f19] px-3 py-1.5 text-[11px] text-slate-400"
             >
               <Clock className="h-3.5 w-3.5 text-emerald-400" />
