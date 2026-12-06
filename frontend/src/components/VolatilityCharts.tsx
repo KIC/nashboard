@@ -52,16 +52,41 @@ function buildBaseChartOptions(
   };
 }
 
+function addSpyOverlaySeries(
+  chart: IChartApi,
+  data: Array<{ time: Time; value: number }>,
+  dedicatedScale: boolean
+): void {
+  const priceScaleId = dedicatedScale ? "spy-overlay" : "left";
+  const spySeries = chart.addSeries(LineSeries, {
+    color: "rgba(226, 232, 240, 0.9)",
+    lineWidth: 1,
+    priceScaleId,
+    priceLineVisible: false,
+    lastValueVisible: true,
+    title: "SPY",
+  });
+  if (dedicatedScale) {
+    chart.priceScale(priceScaleId).applyOptions({
+      visible: false,
+      scaleMargins: { top: 0.14, bottom: 0.1 },
+    });
+  }
+  spySeries.setData(data);
+}
+
 interface RollingCorrelationChartProps {
   points: VolatilityDailyPoint[];
   windowDays: number;
   showVixOverlay: boolean;
+  showSpyOverlay: boolean;
 }
 
 export function RollingCorrelationChart({
   points,
   windowDays,
   showVixOverlay,
+  showSpyOverlay,
 }: RollingCorrelationChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -84,7 +109,7 @@ export function RollingCorrelationChart({
 
     const chart = createChart(
       container,
-      buildBaseChartOptions(container.clientWidth, 360, showVixOverlay)
+      buildBaseChartOptions(container.clientWidth, 360, showVixOverlay || showSpyOverlay)
     );
     chartRef.current = chart;
 
@@ -144,6 +169,14 @@ export function RollingCorrelationChart({
       );
     }
 
+    if (showSpyOverlay) {
+      addSpyOverlaySeries(
+        chart,
+        corrPoints.map((p) => ({ time: p.time as Time, value: p.spy_close })),
+        showVixOverlay
+      );
+    }
+
     chart.timeScale().fitContent();
 
     chart.subscribeCrosshairMove((param) => {
@@ -164,7 +197,7 @@ export function RollingCorrelationChart({
       chartRef.current = null;
       chart.remove();
     };
-  }, [corrPoints, showVixOverlay]);
+  }, [corrPoints, showVixOverlay, showSpyOverlay]);
 
   const active = (hoverTime ? byTime.get(hoverTime) : undefined) ?? corrPoints[corrPoints.length - 1];
 
@@ -186,9 +219,12 @@ export function RollingCorrelationChart({
                 r = {active.rolling_corr.toFixed(3)}
               </span>
             )}
+            <span className="text-slate-200 font-mono">
+              SPY ${active.spy_close.toFixed(2)}
+            </span>
             {active.spy_return_pct !== null && (
               <span className="text-slate-300 font-mono">
-                SPY{" "}
+                (
                 <strong
                   className={
                     active.spy_return_pct >= 0 ? "text-emerald-400" : "text-rose-400"
@@ -197,6 +233,7 @@ export function RollingCorrelationChart({
                   {active.spy_return_pct >= 0 ? "+" : ""}
                   {active.spy_return_pct.toFixed(2)}%
                 </strong>
+                )
               </span>
             )}
             {active.vix_change !== null && (
@@ -229,6 +266,8 @@ interface ContangoHistoryChartProps {
   metricSource: "vx" | "vix3m";
   unit: "pct" | "pts";
   showLegsOverlay: boolean;
+  showSpyOverlay: boolean;
+  spyByTime: Map<string, number>;
 }
 
 export function ContangoHistoryChart({
@@ -236,6 +275,8 @@ export function ContangoHistoryChart({
   metricSource,
   unit,
   showLegsOverlay,
+  showSpyOverlay,
+  spyByTime,
 }: ContangoHistoryChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [hoverTime, setHoverTime] = useState<string | null>(null);
@@ -268,7 +309,7 @@ export function ContangoHistoryChart({
 
     const chart = createChart(
       container,
-      buildBaseChartOptions(container.clientWidth, 380, showLegsOverlay)
+      buildBaseChartOptions(container.clientWidth, 380, showLegsOverlay || showSpyOverlay)
     );
 
     const spreadSeries = chart.addSeries(BaselineSeries, {
@@ -337,6 +378,16 @@ export function ContangoHistoryChart({
       backSeries.setData(backData);
     }
 
+    if (showSpyOverlay) {
+      const spyData = seriesPoints
+        .map(({ point }) => {
+          const val = spyByTime.get(point.time);
+          return val !== undefined ? { time: point.time as Time, value: val } : null;
+        })
+        .filter((d): d is { time: Time; value: number } => d !== null);
+      addSpyOverlaySeries(chart, spyData, showLegsOverlay);
+    }
+
     chart.timeScale().fitContent();
 
     chart.subscribeCrosshairMove((param) => {
@@ -356,11 +407,13 @@ export function ContangoHistoryChart({
       resizeObserver.disconnect();
       chart.remove();
     };
-  }, [seriesPoints, metricSource, unit, showLegsOverlay]);
+  }, [seriesPoints, metricSource, unit, showLegsOverlay, showSpyOverlay, spyByTime]);
 
   const activeItem =
     (hoverTime ? byTime.get(hoverTime) : undefined) ??
     seriesPoints[seriesPoints.length - 1]?.point;
+
+  const activeSpy = activeItem ? spyByTime.get(activeItem.time) : undefined;
 
   const activeVal = activeItem
     ? metricSource === "vx"
@@ -424,6 +477,11 @@ export function ContangoHistoryChart({
             {activeItem.vix_close !== null && (
               <span className="text-slate-400 font-mono">
                 Spot VIX {activeItem.vix_close.toFixed(2)}
+              </span>
+            )}
+            {activeSpy !== undefined && (
+              <span className="text-slate-200 font-mono">
+                SPY ${activeSpy.toFixed(2)}
               </span>
             )}
           </>

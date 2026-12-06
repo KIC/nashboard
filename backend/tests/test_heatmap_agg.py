@@ -193,11 +193,15 @@ def test_is_fresh_timestamp_blocks_stale_missing_and_future():
 def test_load_heatmap_config_reads_json_file(tmp_path: Path):
     cfg_file = tmp_path / "heatmap.json"
     cfg_file.write_text(
-        '{"model": "nvidia/nemotron-3.5-super-vl:free", "refresh_hours": 4, "max_article_age_hours": 24}',
+        '{"model": "nvidia/nemotron-3.5-super-vl:free", "refresh_hours": 4, '
+        '"schedule_reference_time": "05:15", "schedule_timezone": "Europe/Madrid", '
+        '"max_article_age_hours": 24}',
         encoding="utf-8",
     )
     settings = Settings(heatmap_config_path=str(cfg_file))
     cfg = load_heatmap_config(settings)
     assert cfg.model == "nvidia/nemotron-3.5-super-vl:free"
     assert cfg.refresh_hours == 4
+    assert cfg.schedule_reference_time == "05:15"
+    assert cfg.schedule_timezone == "Europe/Madrid"
     assert cfg.max_article_age_hours == 24

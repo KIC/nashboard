@@ -290,7 +290,10 @@ export default function HeatmapTab() {
               className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0b0f19] px-3 py-1.5 text-[11px] text-slate-400"
             >
               <Clock className="h-3.5 w-3.5 text-emerald-400" />
-              <span>Every {heatmapConfig.refresh_hours}h</span>
+              <span>
+                Every {heatmapConfig.refresh_hours}h (ref{" "}
+                {heatmapConfig.schedule_reference_time} {heatmapConfig.schedule_timezone})
+              </span>
               <span className="text-slate-700">·</span>
               <code className="text-sky-300 font-mono">{heatmapConfig.model}</code>
             </div>

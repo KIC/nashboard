@@ -45,8 +45,8 @@ Open http://localhost:8000.
 
 > **Bind mounts (prompt, configs & database):**
 > - `prompts/news.prompt` (`./prompts:/app/prompts:ro`) — daily briefing prompt template.
-> - `config/news.json` (`./config:/app/config:ro`) — pins the daily briefing model, 6h refresh cadence, and web-search budget.
-> - `config/heatmap.json` (`./config:/app/config:ro`) — pins the Heatmap scoring model, refresh cadence, and max RSS age so longitudinal sentiment history stays consistent.
+> - `config/news.json` (`./config:/app/config:ro`) — pins the daily briefing model, 6h refresh cadence, `lookback_days` (`1` for `>= t-1`), reference time (`schedule_reference_time` / `schedule_timezone`), and web-search budget.
+> - `config/heatmap.json` (`./config:/app/config:ro`) — pins the Heatmap scoring model, refresh cadence, reference time (`schedule_reference_time` / `schedule_timezone`), and max RSS age so longitudinal sentiment history stays consistent.
 > - `./data/nashboard.db` (`./data:/app/data`) — SQLite database stored on your host for easy backups.
 >
 > **Public-safe scheduled mode:** Both **News as List** and **Heatmap** run exclusively on their server schedules. Manual generation endpoints (`POST /api/news/generate`, `POST /api/heatmap/collect`) return `403` publicly unless `ADMIN_API_TOKEN` is set in `.env` and passed in the `X-Admin-Token` header.

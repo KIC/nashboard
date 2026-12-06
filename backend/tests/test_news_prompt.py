@@ -1,14 +1,20 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from fastapi.testclient import TestClient
 
 from app.config import Settings, load_news_config
 from app.db import init_db
 from app.main import app, is_briefing_stale
-from app.services.news_list import generate_briefing, render_news_prompt
+from app.services.news_list import (
+    compute_prompt_date_window,
+    generate_briefing,
+    render_news_prompt,
+)
 from app.services.openrouter import (
     OpenRouterError,
     _parse_assignments_json,
@@ -17,6 +23,7 @@ from app.services.openrouter import (
     discover_story_topics,
     extract_citations,
 )
+from app.services.scheduler import build_schedule_trigger, compute_schedule_slots
 
 
 def test_render_news_prompt_substitutes_date(tmp_path: Path):
@@ -320,15 +327,116 @@ async def test_cluster_headlines_strict_no_fallback_keeps_same_model():
 def test_load_news_config_reads_json_file(tmp_path: Path):
     cfg_file = tmp_path / "news.json"
     cfg_file.write_text(
-        '{"model": "nvidia/nemotron-3.5-super-vl:free", "refresh_hours": 6, "web_search_max_results": 4, "web_search_max_total_results": 32}',
+        '{"model": "nvidia/nemotron-3.5-super-vl:free", "refresh_hours": 6, '
+        '"lookback_days": 2, "schedule_reference_time": "07:30", "schedule_timezone": "Europe/Madrid", '
+        '"web_search_max_results": 4, "web_search_max_total_results": 32}',
         encoding="utf-8",
     )
     settings = Settings(news_config_path=str(cfg_file))
     cfg = load_news_config(settings)
     assert cfg.model == "nvidia/nemotron-3.5-super-vl:free"
     assert cfg.refresh_hours == 6
+    assert cfg.lookback_days == 2
+    assert cfg.schedule_reference_time == "07:30"
+    assert cfg.schedule_timezone == "Europe/Madrid"
     assert cfg.web_search_max_results == 4
     assert cfg.web_search_max_total_results == 32
+
+
+@pytest.mark.asyncio
+async def test_generate_briefing_uses_lookback_window_in_prompt(tmp_path: Path):
+    db_path = tmp_path / "lookback.db"
+    init_db(db_path)
+    prompt_file = tmp_path / "news.prompt"
+    prompt_file.write_text("Today=[TODAY] WindowStart=[DATE]", encoding="utf-8")
+    cfg_file = tmp_path / "news.json"
+    cfg_file.write_text('{"model": "nvidia/nemotron-3.5-super-vl:free", "lookback_days": 1}', encoding="utf-8")
+
+    settings = Settings(
+        or_api_key="test-key-not-real",
+        db_path=str(db_path),
+        news_prompt_path=str(prompt_file),
+        news_config_path=str(cfg_file),
+    )
+    mock_resp = {"choices": [{"message": {"content": "Headline"}}]}
+
+    start_d, end_d = compute_prompt_date_window("2026-12-06", lookback_days=1)
+    assert (start_d, end_d) == ("2026-12-05", "2026-12-06")
+
+    with patch("app.services.openrouter.call_openrouter", new=AsyncMock(return_value=mock_resp)):
+        created = await generate_briefing(settings, briefing_date="2026-12-06", force=True)
+
+    assert created.briefing_date == "2026-12-06"
+    assert "Today=2026-12-06" in created.prompt_rendered
+    assert "WindowStart=2026-12-05" in created.prompt_rendered
+
+
+def test_reference_time_scheduler_slots_triggers_and_staleness(tmp_path: Path):
+    now = datetime(2026, 12, 6, 8, 30, tzinfo=UTC)
+    recent_slot, next_slot, labels = compute_schedule_slots(
+        refresh_hours=6,
+        reference_time="06:00",
+        timezone_name="UTC",
+        now=now,
+    )
+    assert labels == ["00:00", "06:00", "12:00", "18:00"]
+    assert recent_slot == datetime(2026, 12, 6, 6, 0, tzinfo=UTC)
+    assert next_slot == datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+
+    cron_trig = build_schedule_trigger(6, reference_time="06:00", timezone_name="UTC", now=now)
+    assert isinstance(cron_trig, CronTrigger)
+
+    # Custom timezone (Europe/Madrid in Dec is UTC+1 -> 07:30 Madrid == 06:30 UTC)
+    _, _, madrid_labels = compute_schedule_slots(
+        refresh_hours=6,
+        reference_time="07:30",
+        timezone_name="Europe/Madrid",
+        now=now,
+    )
+    assert madrid_labels == ["01:30", "07:30", "13:30", "19:30"]
+
+    # Non-divisor cadence falls back cleanly to anchored IntervalTrigger
+    interval_trig = build_schedule_trigger(5, reference_time="06:00", timezone_name="UTC", now=now)
+    assert isinstance(interval_trig, IntervalTrigger)
+
+    # Slot-aware staleness test
+    db_path = tmp_path / "slot_stale.db"
+    init_db(db_path)
+    from app.db import get_conn
+
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO briefings (briefing_date, model, prompt_rendered, content_markdown, citations_json, created_at)
+            VALUES ('2026-12-06', 'm', 'p', 'c', '[]', ?)
+            """,
+            ("2026-12-06T06:05:00+00:00",),
+        )
+    # Run at 06:05 covers the 06:00 slot -> NOT stale at 08:30
+    assert (
+        is_briefing_stale(
+            db_path,
+            refresh_hours=6,
+            now=now,
+            reference_time="06:00",
+            timezone_name="UTC",
+        )
+        is False
+    )
+
+    with get_conn(db_path) as conn:
+        conn.execute("UPDATE briefings SET created_at = '2026-12-06T00:05:00+00:00'")
+    # Run at 00:05 missed the 06:00 slot -> STALE at 08:30
+    assert (
+        is_briefing_stale(
+            db_path,
+            refresh_hours=6,
+            now=now,
+            reference_time="06:00",
+            timezone_name="UTC",
+        )
+        is True
+    )
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,7 @@ from app.models import (
 from app.security import require_admin_token
 from app.services.news_list import generate_briefing, get_briefing, list_briefings
 from app.services.openrouter import OpenRouterError
+from app.services.scheduler import compute_schedule_slots
 
 router = APIRouter(prefix="/api/news", tags=["news"])
 
@@ -18,9 +19,23 @@ router = APIRouter(prefix="/api/news", tags=["news"])
 def api_news_config():
     settings = get_settings()
     cfg = load_news_config(settings)
+    slots: list[str] = []
+    next_run_at: str | None = None
+    if cfg.refresh_hours > 0:
+        _, next_slot, slots = compute_schedule_slots(
+            cfg.refresh_hours,
+            reference_time=cfg.schedule_reference_time,
+            timezone_name=cfg.schedule_timezone,
+        )
+        next_run_at = next_slot.isoformat()
     return NewsConfigResponse(
         model=cfg.model,
         refresh_hours=cfg.refresh_hours,
+        lookback_days=cfg.lookback_days,
+        schedule_reference_time=cfg.schedule_reference_time,
+        schedule_timezone=cfg.schedule_timezone,
+        schedule_slots=slots,
+        next_run_at=next_run_at,
         web_search_max_results=cfg.web_search_max_results,
         web_search_max_total_results=cfg.web_search_max_total_results,
         config_path=str(settings.resolved_news_config_path),

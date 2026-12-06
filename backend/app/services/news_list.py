@@ -1,11 +1,19 @@
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from app.config import Settings, load_news_config
 from app.db import get_conn
 from app.models import BriefingResponse, BriefingSummary, Citation
 from app.services.openrouter import generate_web_search_briefing
+from app.services.scheduler import resolve_timezone
+
+
+def compute_prompt_date_window(edition_date: str, lookback_days: int = 1) -> tuple[str, str]:
+    """Return (start_date, edition_date) where start_date = edition_date - lookback_days."""
+    edition_dt = date.fromisoformat(edition_date)
+    start_dt = edition_dt - timedelta(days=max(0, int(lookback_days)))
+    return start_dt.isoformat(), edition_dt.isoformat()
 
 
 def format_briefing_date(iso_date: str) -> str:
@@ -103,10 +111,13 @@ async def generate_briefing(
     briefing_date: str | None = None,
     force: bool = False,
 ) -> BriefingResponse:
-    target_date = briefing_date or date.today().isoformat()
-    # Validate ISO date format cleanly
-    date.fromisoformat(target_date)
     news_cfg = load_news_config(settings)
+    tz = resolve_timezone(news_cfg.schedule_timezone)
+    target_date = briefing_date or datetime.now(tz).date().isoformat()
+    # Validate ISO date format cleanly and compute [DATE] = t - lookback_days, [TODAY] = t
+    start_date, today_date = compute_prompt_date_window(
+        target_date, lookback_days=news_cfg.lookback_days
+    )
     target_model = news_cfg.model
 
     if not force:
@@ -114,7 +125,9 @@ async def generate_briefing(
         if existing:
             return existing
 
-    rendered = render_news_prompt(target_date, settings.resolved_news_prompt_path)
+    rendered = render_news_prompt(
+        start_date, settings.resolved_news_prompt_path, today_date=today_date
+    )
     content_markdown, citations = await generate_web_search_briefing(
         api_key=settings.api_key,
         prompt=rendered,

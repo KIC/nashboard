@@ -14,6 +14,8 @@ class HeatmapConfig(BaseModel):
 
     model: str = "nvidia/nemotron-3.5-super-vl:free"
     refresh_hours: int = 6
+    schedule_reference_time: str = "06:00"
+    schedule_timezone: str = "UTC"
     max_article_age_hours: int = 36
 
 
@@ -22,6 +24,9 @@ class NewsConfig(BaseModel):
 
     model: str = "nvidia/nemotron-3.5-super-vl:free"
     refresh_hours: int = 6
+    lookback_days: int = 1
+    schedule_reference_time: str = "06:00"
+    schedule_timezone: str = "UTC"
     web_search_max_results: int = 5
     web_search_max_total_results: int = 40
 
@@ -46,8 +51,11 @@ class Settings(BaseSettings):
     heatmap_config_path: str = "../config/heatmap.json"
     static_dir: str = "../frontend/dist"
     news_refresh_hours: int = 6
+    news_lookback_days: int = 1
     heatmap_refresh_hours: int = 6
     heatmap_max_article_age_hours: int = 36
+    schedule_reference_time: str = "06:00"
+    schedule_timezone: str = "UTC"
     index_cache_ttl_seconds: int = 900
     admin_api_token: str = ""
 
@@ -97,6 +105,8 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
     fallback = HeatmapConfig(
         model=settings.or_model,
         refresh_hours=settings.heatmap_refresh_hours,
+        schedule_reference_time=settings.schedule_reference_time,
+        schedule_timezone=settings.schedule_timezone,
         max_article_age_hours=settings.heatmap_max_article_age_hours,
     )
     if not cfg_path.is_file():
@@ -106,6 +116,12 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
         return HeatmapConfig(
             model=str(raw.get("model") or fallback.model).strip(),
             refresh_hours=int(raw.get("refresh_hours", fallback.refresh_hours)),
+            schedule_reference_time=str(
+                raw.get("schedule_reference_time") or fallback.schedule_reference_time
+            ).strip(),
+            schedule_timezone=str(
+                raw.get("schedule_timezone") or fallback.schedule_timezone
+            ).strip(),
             max_article_age_hours=int(
                 raw.get("max_article_age_hours", fallback.max_article_age_hours)
             ),
@@ -121,6 +137,9 @@ def load_news_config(settings: Settings) -> NewsConfig:
     fallback = NewsConfig(
         model=settings.or_model,
         refresh_hours=settings.news_refresh_hours,
+        lookback_days=max(0, int(settings.news_lookback_days)),
+        schedule_reference_time=settings.schedule_reference_time,
+        schedule_timezone=settings.schedule_timezone,
         web_search_max_results=settings.or_web_search_max_results,
         web_search_max_total_results=settings.or_web_search_max_total_results,
     )
@@ -131,6 +150,13 @@ def load_news_config(settings: Settings) -> NewsConfig:
         return NewsConfig(
             model=str(raw.get("model") or fallback.model).strip(),
             refresh_hours=int(raw.get("refresh_hours", fallback.refresh_hours)),
+            lookback_days=max(0, int(raw.get("lookback_days", fallback.lookback_days))),
+            schedule_reference_time=str(
+                raw.get("schedule_reference_time") or fallback.schedule_reference_time
+            ).strip(),
+            schedule_timezone=str(
+                raw.get("schedule_timezone") or fallback.schedule_timezone
+            ).strip(),
             web_search_max_results=int(
                 raw.get("web_search_max_results", fallback.web_search_max_results)
             ),

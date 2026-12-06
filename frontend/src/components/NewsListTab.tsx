@@ -66,6 +66,22 @@ export default function NewsListTab() {
                   Every {newsConfig.refresh_hours}h
                 </span>
               </div>
+              {newsConfig.schedule_slots.length > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span>Schedule</span>
+                  <span className="text-right font-mono text-[11px] text-slate-200">
+                    {newsConfig.schedule_slots.join(", ")} {newsConfig.schedule_timezone}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between">
+                <span>News window</span>
+                <span className="text-slate-200 font-mono">
+                  {newsConfig.lookback_days > 0
+                    ? `t-${newsConfig.lookback_days} → t`
+                    : "Today only"}
+                </span>
+              </div>
               <div className="flex items-center justify-between gap-2">
                 <span>Pinned model</span>
                 <code className="truncate text-[11px] text-sky-300 font-mono">

@@ -34,6 +34,11 @@ export interface BriefingResponse {
 export interface NewsConfigResponse {
   model: string;
   refresh_hours: number;
+  lookback_days: number;
+  schedule_reference_time: string;
+  schedule_timezone: string;
+  schedule_slots: string[];
+  next_run_at: string | null;
   web_search_max_results: number;
   web_search_max_total_results: number;
   config_path: string;
@@ -62,6 +67,10 @@ export interface SnapshotSummary {
 export interface HeatmapConfigResponse {
   model: string;
   refresh_hours: number;
+  schedule_reference_time: string;
+  schedule_timezone: string;
+  schedule_slots: string[];
+  next_run_at: string | null;
   max_article_age_hours: number;
   config_path: string;
 }

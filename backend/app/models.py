@@ -44,6 +44,11 @@ class GenerateBriefingRequest(BaseModel):
 class NewsConfigResponse(BaseModel):
     model: str
     refresh_hours: int
+    lookback_days: int = 1
+    schedule_reference_time: str = "06:00"
+    schedule_timezone: str = "UTC"
+    schedule_slots: list[str] = []
+    next_run_at: str | None = None
     web_search_max_results: int
     web_search_max_total_results: int
     config_path: str
@@ -76,6 +81,10 @@ class CollectHeatmapRequest(BaseModel):
 class HeatmapConfigResponse(BaseModel):
     model: str
     refresh_hours: int
+    schedule_reference_time: str = "06:00"
+    schedule_timezone: str = "UTC"
+    schedule_slots: list[str] = []
+    next_run_at: str | None = None
     max_article_age_hours: int
     config_path: str
 

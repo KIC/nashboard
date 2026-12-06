@@ -87,10 +87,12 @@ export default function VolatilityTab() {
   const [period, setPeriod] = useState<string>("1y");
   const [windowDays, setWindowDays] = useState<number>(20);
   const [showVixOverlay, setShowVixOverlay] = useState<boolean>(false);
+  const [showCorrSpyOverlay, setShowCorrSpyOverlay] = useState<boolean>(false);
 
   const [metricSource, setMetricSource] = useState<"vx" | "vix3m">("vx");
   const [unit, setUnit] = useState<"pct" | "pts">("pct");
   const [showLegsOverlay, setShowLegsOverlay] = useState<boolean>(false);
+  const [showTermSpyOverlay, setShowTermSpyOverlay] = useState<boolean>(false);
 
   const [data, setData] = useState<VolatilityOverviewResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -155,6 +157,10 @@ export default function VolatilityTab() {
       backwardationPct: Math.round((bCount / vals.length) * 1000) / 10,
     };
   }, [data, metricSource]);
+
+  const spyByTime = useMemo(() => {
+    return new Map((data?.daily_series ?? []).map((p) => [p.time, p.spy_close]));
+  }, [data]);
 
   const summary = data?.summary;
   const activeSpreadPct =
@@ -440,6 +446,16 @@ export default function VolatilityTab() {
               />
               <span>Overlay VIX</span>
             </label>
+
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showCorrSpyOverlay}
+                onChange={(e) => setShowCorrSpyOverlay(e.target.checked)}
+                className="accent-slate-200 rounded"
+              />
+              <span>Overlay SPY</span>
+            </label>
           </div>
         </div>
 
@@ -448,6 +464,7 @@ export default function VolatilityTab() {
             points={liveCorr.displayed}
             windowDays={windowDays}
             showVixOverlay={showVixOverlay}
+            showSpyOverlay={showCorrSpyOverlay}
           />
         ) : (
           <div className="h-[360px] rounded-xl border border-slate-800 bg-[#0f1420] flex items-center justify-center text-sm text-slate-500">
@@ -526,6 +543,16 @@ export default function VolatilityTab() {
               />
               <span>Overlay {metricSource === "vx" ? "M1 / M2" : "VIX / VIX3M"}</span>
             </label>
+
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showTermSpyOverlay}
+                onChange={(e) => setShowTermSpyOverlay(e.target.checked)}
+                className="accent-slate-200 rounded"
+              />
+              <span>Overlay SPY</span>
+            </label>
           </div>
         </div>
 
@@ -535,6 +562,8 @@ export default function VolatilityTab() {
             metricSource={metricSource}
             unit={unit}
             showLegsOverlay={showLegsOverlay}
+            showSpyOverlay={showTermSpyOverlay}
+            spyByTime={spyByTime}
           />
         ) : (
           <div className="h-[380px] rounded-xl border border-slate-800 bg-[#0f1420] flex items-center justify-center text-sm text-slate-500">
