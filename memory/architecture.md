@@ -43,6 +43,7 @@ nashboard/
 └── frontend/
     ├── AGENTS.md
     ├── package.json, pnpm-lock.yaml, pnpm-workspace.yaml
+    ├── public/                            # favicon.svg, favicon.ico, favicon-32x32.png, apple-touch-icon.png
     └── src/
         ├── App.tsx                        # Responsive 4-tab navigation (mobile hamburger) + header health status
         ├── api/client.ts                  # Typed REST client
