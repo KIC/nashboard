@@ -34,17 +34,17 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#0b0f19] text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#0b0f19] text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-[#0b0f19]/90 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-[#0b0f19]/90 backdrop-blur">
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-6">
             <div className="flex items-center gap-2.5">
-              <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-sky-500 to-emerald-500 flex items-center justify-center font-bold text-slate-950 text-sm">
+              <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-sky-500 to-emerald-500 flex items-center justify-center font-bold text-white dark:text-slate-950 text-sm">
                 N
               </div>
               <div>
-                <h1 className="text-base font-bold tracking-tight text-slate-100 leading-none">
+                <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-none">
                   The Nashboard
                 </h1>
                 <p className="text-[11px] text-slate-500 mt-0.5">
@@ -53,7 +53,7 @@ export default function App() {
               </div>
             </div>
 
-            <nav className="flex items-center gap-1 rounded-xl border border-slate-800 bg-[#131722] p-1">
+            <nav className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#131722] p-1">
               {tabs.map((tab) => {
                 const Icon = tab.icon;
                 const active = activeTab === tab.id;
@@ -64,7 +64,7 @@ export default function App() {
                     className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-medium transition ${
                       active
                         ? "bg-sky-600 text-white shadow-sm"
-                        : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/60"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/70 dark:hover:bg-slate-800/60"
                     }`}
                   >
                     <Icon className="h-4 w-4" />
@@ -79,13 +79,15 @@ export default function App() {
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
                 health?.openrouter_configured
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                  : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  health?.openrouter_configured ? "bg-emerald-400" : "bg-amber-400"
+                  health?.openrouter_configured
+                    ? "bg-emerald-500 dark:bg-emerald-400"
+                    : "bg-amber-500 dark:bg-amber-400"
                 }`}
               />
               {health?.openrouter_configured

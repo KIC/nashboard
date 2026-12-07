@@ -52,31 +52,31 @@ export default function NewsListTab() {
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
       {/* Left Sidebar: Schedule Status + Past Briefings */}
       <aside className="lg:col-span-4 xl:col-span-3 space-y-5">
-        <div className="rounded-xl border border-slate-800 bg-[#131722] p-4 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <Clock className="h-4 w-4 text-sky-400" />
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-4 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <Clock className="h-4 w-4 text-sky-600 dark:text-sky-400" />
             <span>Scheduled Briefing</span>
           </div>
 
           {newsConfig ? (
-            <div className="space-y-2 text-xs text-slate-400">
+            <div className="space-y-2 text-xs text-slate-600 dark:text-slate-400">
               <div className="flex items-center justify-between">
                 <span>Cadence</span>
-                <span className="font-medium text-emerald-300">
+                <span className="font-medium text-emerald-700 dark:text-emerald-300">
                   Every {newsConfig.refresh_hours}h
                 </span>
               </div>
               {newsConfig.schedule_slots.length > 0 && (
                 <div className="flex items-center justify-between gap-2">
                   <span>Schedule</span>
-                  <span className="text-right font-mono text-[11px] text-slate-200">
+                  <span className="text-right font-mono text-[11px] text-slate-800 dark:text-slate-200">
                     {newsConfig.schedule_slots.join(", ")} {newsConfig.schedule_timezone}
                   </span>
                 </div>
               )}
               <div className="flex items-center justify-between">
                 <span>News window</span>
-                <span className="text-slate-200 font-mono">
+                <span className="text-slate-800 dark:text-slate-200 font-mono">
                   {newsConfig.lookback_days > 0
                     ? `t-${newsConfig.lookback_days} → t`
                     : "Today only"}
@@ -84,13 +84,13 @@ export default function NewsListTab() {
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span>Pinned model</span>
-                <code className="truncate text-[11px] text-sky-300 font-mono">
+                <code className="truncate text-[11px] text-sky-700 dark:text-sky-300 font-mono">
                   {newsConfig.model}
                 </code>
               </div>
               <div className="flex items-center justify-between">
                 <span>Search budget</span>
-                <span className="text-slate-200 font-mono">
+                <span className="text-slate-800 dark:text-slate-200 font-mono">
                   {newsConfig.web_search_max_total_results} results
                 </span>
               </div>
@@ -99,18 +99,18 @@ export default function NewsListTab() {
             <div className="text-xs text-slate-500">Loading schedule config...</div>
           )}
 
-          <p className="text-[11px] text-slate-500 leading-relaxed pt-1 border-t border-slate-800/80">
+          <p className="text-[11px] text-slate-500 leading-relaxed pt-1 border-t border-slate-200 dark:border-slate-800/80">
             Briefings are generated automatically on the server schedule configured in{" "}
-            <code className="text-slate-300">config/news.yaml</code> and{" "}
-            <code className="text-slate-300">prompts/news.prompt</code>.
+            <code className="text-slate-700 dark:text-slate-300">config/news.yaml</code> and{" "}
+            <code className="text-slate-700 dark:text-slate-300">prompts/news.prompt</code>.
           </p>
         </div>
 
         {/* Saved Briefings History */}
-        <div className="rounded-xl border border-slate-800 bg-[#131722] p-4 space-y-3">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-              <History className="h-4 w-4 text-slate-400" />
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <History className="h-4 w-4 text-slate-500 dark:text-slate-400" />
               <span>Briefings Archive</span>
             </div>
             <span className="text-xs text-slate-500">{history.length}</span>
@@ -138,12 +138,12 @@ export default function NewsListTab() {
                     className={`w-full text-left rounded-lg border px-3 py-2 transition ${
                       isActive
                         ? "border-sky-500/60 bg-sky-500/10"
-                        : "border-slate-800/80 bg-[#0b0f19]/60 hover:border-slate-700"
+                        : "border-slate-200 dark:border-slate-800/80 bg-slate-50 dark:bg-[#0b0f19]/60 hover:border-slate-300 dark:hover:border-slate-700"
                     }`}
                   >
-                    <div className="flex items-center justify-between text-xs font-medium text-slate-200">
+                    <div className="flex items-center justify-between text-xs font-medium text-slate-800 dark:text-slate-200">
                       <span>{item.briefing_date}</span>
-                      <span className="text-[11px] text-slate-400">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
                         {item.citation_count} sources
                       </span>
                     </div>
@@ -161,94 +161,94 @@ export default function NewsListTab() {
       {/* Main Briefing Content */}
       <main className="lg:col-span-8 xl:col-span-9 space-y-4">
         {error && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-200">
             {error}
           </div>
         )}
 
         {!briefing ? (
-          <div className="rounded-xl border border-slate-800 bg-[#131722] p-12 text-center space-y-3">
-            <Newspaper className="h-10 w-10 text-slate-600 mx-auto" />
-            <h2 className="text-lg font-semibold text-slate-200">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-12 text-center space-y-3">
+            <Newspaper className="h-10 w-10 text-slate-400 dark:text-slate-600 mx-auto" />
+            <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-200">
               Daily International Briefing
             </h2>
-            <p className="text-sm text-slate-400 max-w-md mx-auto">
+            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
               Briefings are collected automatically every{" "}
               {newsConfig?.refresh_hours ?? 6} hours. Check back shortly for the latest
               edition.
             </p>
           </div>
         ) : (
-          <article className="rounded-xl border border-slate-800 bg-[#131722] p-6 sm:p-8 space-y-7">
-            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+          <article className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-6 sm:p-8 space-y-7">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
               <div>
-                <h2 className="text-2xl font-bold text-slate-100">
+                <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
                   Daily Briefing — {briefing.briefing_date}
                 </h2>
-                <p className="text-sm text-slate-400 mt-1.5">
-                  Model: <span className="text-slate-200">{briefing.model}</span> ·
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5">
+                  Model: <span className="text-slate-800 dark:text-slate-200">{briefing.model}</span> ·
                   Updated {new Date(briefing.created_at).toLocaleString()}
                 </p>
               </div>
             </header>
 
-            <div className="max-w-4xl text-base leading-7 text-slate-200">
+            <div className="max-w-4xl text-base leading-7 text-slate-800 dark:text-slate-200">
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 components={{
                   h1: ({ children }) => (
-                    <h1 className="text-2xl font-bold text-slate-100 mt-8 mb-4 pb-2 border-b border-slate-800 first:mt-0">
+                    <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 mt-8 mb-4 pb-2 border-b border-slate-200 dark:border-slate-800 first:mt-0">
                       {children}
                     </h1>
                   ),
                   h2: ({ children }) => (
-                    <h2 className="text-xl font-semibold text-sky-300 mt-9 mb-4 pb-2 border-b border-slate-800/80 first:mt-0">
+                    <h2 className="text-xl font-semibold text-sky-700 dark:text-sky-300 mt-9 mb-4 pb-2 border-b border-slate-200 dark:border-slate-800/80 first:mt-0">
                       {children}
                     </h2>
                   ),
                   h3: ({ children }) => (
-                    <h3 className="text-lg font-semibold text-sky-300 mt-8 mb-4 pb-2 border-b border-slate-800/60 first:mt-0">
+                    <h3 className="text-lg font-semibold text-sky-700 dark:text-sky-300 mt-8 mb-4 pb-2 border-b border-slate-200/80 dark:border-slate-800/60 first:mt-0">
                       {children}
                     </h3>
                   ),
                   h4: ({ children }) => (
-                    <h4 className="text-base font-semibold text-slate-100 mt-6 mb-3">
+                    <h4 className="text-base font-semibold text-slate-900 dark:text-slate-100 mt-6 mb-3">
                       {children}
                     </h4>
                   ),
                   p: ({ children }) => (
-                    <p className="text-base leading-7 text-slate-200 my-3.5 first:mt-0 last:mb-0">
+                    <p className="text-base leading-7 text-slate-800 dark:text-slate-200 my-3.5 first:mt-0 last:mb-0">
                       {children}
                     </p>
                   ),
                   strong: ({ children }) => (
-                    <strong className="font-semibold text-slate-100">
+                    <strong className="font-semibold text-slate-900 dark:text-slate-100">
                       {children}
                     </strong>
                   ),
-                  hr: () => <hr className="my-6 border-slate-800" />,
+                  hr: () => <hr className="my-6 border-slate-200 dark:border-slate-800" />,
                   ul: ({ children }) => (
                     <ul className="my-4 space-y-3.5 list-none pl-0 [&_ul]:mt-3 [&_ul]:mb-1 [&_ul]:pl-5 [&_ul]:list-disc [&_ul]:space-y-2 [&_ol]:mt-3 [&_ol]:mb-1 [&_ol]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-2">
                       {children}
                     </ul>
                   ),
                   ol: ({ children }) => (
-                    <ol className="my-4 space-y-3.5 list-decimal pl-5 marker:text-sky-400 marker:font-semibold [&_ul]:mt-3 [&_ul]:mb-1 [&_ul]:pl-5 [&_ul]:list-disc [&_ul]:space-y-2">
+                    <ol className="my-4 space-y-3.5 list-decimal pl-5 marker:text-sky-600 dark:marker:text-sky-400 marker:font-semibold [&_ul]:mt-3 [&_ul]:mb-1 [&_ul]:pl-5 [&_ul]:list-disc [&_ul]:space-y-2">
                       {children}
                     </ol>
                   ),
                   li: ({ children }) => (
-                    <li className="rounded-lg border border-slate-800/80 bg-[#0b0f19]/60 px-5 py-4 text-base leading-7 text-slate-200 [&_li]:border-0 [&_li]:bg-transparent [&_li]:p-0 [&_li]:rounded-none">
+                    <li className="rounded-lg border border-slate-200 dark:border-slate-800/80 bg-slate-50 dark:bg-[#0b0f19]/60 px-5 py-4 text-base leading-7 text-slate-800 dark:text-slate-200 [&_li]:border-0 [&_li]:bg-transparent [&_li]:p-0 [&_li]:rounded-none">
                       {children}
                     </li>
                   ),
                   blockquote: ({ children }) => (
-                    <blockquote className="my-4 border-l-2 border-sky-500/60 pl-4 py-1 text-slate-300 italic">
+                    <blockquote className="my-4 border-l-2 border-sky-500/60 pl-4 py-1 text-slate-600 dark:text-slate-300 italic">
                       {children}
                     </blockquote>
                   ),
                   code: ({ children }) => (
-                    <code className="rounded bg-slate-800/80 px-1.5 py-0.5 text-sm font-mono text-sky-200">
+                    <code className="rounded bg-slate-100 dark:bg-slate-800/80 px-1.5 py-0.5 text-sm font-mono text-sky-700 dark:text-sky-200">
                       {children}
                     </code>
                   ),
@@ -260,12 +260,12 @@ export default function NewsListTab() {
                     </div>
                   ),
                   th: ({ children }) => (
-                    <th className="border-b border-slate-700 px-3 py-2 font-semibold text-slate-200">
+                    <th className="border-b border-slate-300 dark:border-slate-700 px-3 py-2 font-semibold text-slate-800 dark:text-slate-200">
                       {children}
                     </th>
                   ),
                   td: ({ children }) => (
-                    <td className="border-b border-slate-800/80 px-3 py-2 text-slate-300">
+                    <td className="border-b border-slate-200 dark:border-slate-800/80 px-3 py-2 text-slate-700 dark:text-slate-300">
                       {children}
                     </td>
                   ),
@@ -274,7 +274,7 @@ export default function NewsListTab() {
                       href={href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-sky-400 hover:text-sky-300 underline decoration-sky-400/40 underline-offset-2 hover:decoration-sky-300 break-words"
+                      className="text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 underline decoration-sky-600/40 dark:decoration-sky-400/40 underline-offset-2 hover:decoration-sky-700 dark:hover:decoration-sky-300 break-words"
                     >
                       {children}
                     </a>
@@ -286,8 +286,8 @@ export default function NewsListTab() {
             </div>
 
             {briefing.citations.length > 0 && (
-              <section className="border-t border-slate-800 pt-5 space-y-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <section className="border-t border-slate-200 dark:border-slate-800 pt-5 space-y-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Verified Web Search Citations ({briefing.citations.length})
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -297,16 +297,16 @@ export default function NewsListTab() {
                       href={c.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="group rounded-lg border border-slate-800 bg-[#0b0f19]/70 p-3.5 hover:border-sky-500/50 transition"
+                      className="group rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19]/70 p-3.5 hover:border-sky-500/50 transition"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className="text-sm font-medium text-slate-200 group-hover:text-sky-300 line-clamp-1">
+                        <span className="text-sm font-medium text-slate-800 dark:text-slate-200 group-hover:text-sky-700 dark:group-hover:text-sky-300 line-clamp-1">
                           {c.title || c.url}
                         </span>
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-500 group-hover:text-sky-400" />
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500 group-hover:text-sky-600 dark:group-hover:text-sky-400" />
                       </div>
                       {c.snippet && (
-                        <p className="text-xs text-slate-400 mt-1.5 leading-relaxed line-clamp-2">
+                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed line-clamp-2">
                           {c.snippet}
                         </p>
                       )}

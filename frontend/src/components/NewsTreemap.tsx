@@ -335,7 +335,7 @@ export default function NewsTreemap({
           height: Math.max(0, h),
           background: cellBackground(cell),
         }}
-        className={`absolute overflow-hidden border border-[#0b0f19] hover:z-20 hover:ring-2 hover:ring-white/90 transition-[box-shadow,filter] hover:brightness-110 flex flex-col items-center justify-center text-center select-none ${
+        className={`absolute overflow-hidden border border-white/90 dark:border-[#0b0f19] hover:z-20 hover:ring-2 hover:ring-slate-900/90 dark:hover:ring-white/90 transition-[box-shadow,filter] hover:brightness-110 flex flex-col items-center justify-center text-center select-none ${
           isFocused ? "z-10 ring-2 ring-sky-400" : ""
         }`}
       >
@@ -397,7 +397,7 @@ export default function NewsTreemap({
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-[560px] bg-[#0b0f19] select-none overflow-hidden"
+      className="relative w-full h-[560px] bg-slate-200 dark:bg-[#0b0f19] select-none overflow-hidden"
     >
       {grouping === "region"
         ? regionLayout.map(({ regionRect, tiles }) => (
@@ -409,13 +409,13 @@ export default function NewsTreemap({
                 width: Math.max(0, regionRect.w),
                 height: Math.max(0, regionRect.h),
               }}
-              className="absolute border border-slate-900 bg-[#0f1420] overflow-hidden"
+              className="absolute border border-slate-300 dark:border-slate-900 bg-slate-100 dark:bg-[#0f1420] overflow-hidden"
             >
               {/* Finviz-style Sector Header */}
-              <div className="h-6 px-2 flex items-center justify-between bg-[#111622] border-b border-slate-800/90 text-[11px] font-bold tracking-wider uppercase text-slate-200">
+              <div className="h-6 px-2 flex items-center justify-between bg-slate-100 dark:bg-[#111622] border-b border-slate-200 dark:border-slate-800/90 text-[11px] font-bold tracking-wider uppercase text-slate-800 dark:text-slate-200">
                 <span className="truncate">{regionRect.data.region}</span>
                 {regionRect.w >= 140 && (
-                  <span className="text-[10px] font-normal text-slate-400">
+                  <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
                     {regionRect.data.cells.length} topics
                   </span>
                 )}
@@ -430,14 +430,14 @@ export default function NewsTreemap({
       {hover && (
         <div
           style={{ left: tooltipLeft, top: tooltipTop, width: tooltipW }}
-          className="pointer-events-none absolute z-30 rounded-lg border border-slate-700 bg-[#0b0f19]/95 p-3 shadow-2xl backdrop-blur text-xs space-y-2"
+          className="pointer-events-none absolute z-30 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0b0f19]/95 p-3 shadow-xl dark:shadow-2xl backdrop-blur text-xs space-y-2"
         >
-          <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-2">
+          <div className="flex items-start justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
             <div>
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-400">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-600 dark:text-sky-400">
                 {hover.cell.column_label}
               </div>
-              <div className="font-bold text-slate-100 text-sm leading-snug">
+              <div className="font-bold text-slate-900 dark:text-slate-100 text-sm leading-snug">
                 {hover.cell.topic_label}
               </div>
             </div>
@@ -450,13 +450,13 @@ export default function NewsTreemap({
             </span>
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
+          <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
             <span>
-              <strong className="text-slate-200">{hover.cell.outlet_count}</strong> outlets ·{" "}
-              <strong className="text-slate-200">{hover.cell.mention_count}</strong> articles
+              <strong className="text-slate-900 dark:text-slate-200">{hover.cell.outlet_count}</strong> outlets ·{" "}
+              <strong className="text-slate-900 dark:text-slate-200">{hover.cell.mention_count}</strong> articles
             </span>
             <span>
-              Δ <strong className="text-amber-300">{hover.cell.spread.toFixed(2)}</strong> (
+              Δ <strong className="text-amber-600 dark:text-amber-300">{hover.cell.spread.toFixed(2)}</strong> (
               {hover.cell.min_sentiment.toFixed(1)} to {hover.cell.max_sentiment.toFixed(1)})
             </span>
           </div>
@@ -467,8 +467,8 @@ export default function NewsTreemap({
                 key={`${art.headline_id}-${art.outlet_id}`}
                 className="flex items-start justify-between gap-2 text-[11px]"
               >
-                <span className="text-slate-300 line-clamp-1">
-                  <strong className="text-slate-100">{art.outlet_name}:</strong>{" "}
+                <span className="text-slate-700 dark:text-slate-300 line-clamp-1">
+                  <strong className="text-slate-900 dark:text-slate-100">{art.outlet_name}:</strong>{" "}
                   {art.title}
                 </span>
                 <span

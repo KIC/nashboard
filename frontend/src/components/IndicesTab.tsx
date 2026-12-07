@@ -41,14 +41,14 @@ function WatchlistBox({
 }: WatchlistBoxProps) {
   return (
     <aside
-      className={`rounded-xl border border-slate-800 bg-[#131722] flex flex-col overflow-hidden ${maxHeightClass}`}
+      className={`rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] flex flex-col overflow-hidden ${maxHeightClass}`}
     >
-      <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-slate-800/80">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+      <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800/80">
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
           {icon}
           <span>{title}</span>
         </div>
-        {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />}
+        {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400 dark:text-slate-500" />}
       </div>
       <div className={`flex-1 min-h-0 overflow-y-auto p-3.5 ${bodyClassName}`}>
         {children}
@@ -83,13 +83,13 @@ function WatchlistRow({
       className={`w-full rounded-lg border px-2.5 py-2 text-left transition ${
         active
           ? "border-sky-500/70 bg-sky-500/10"
-          : "border-transparent hover:border-slate-800 hover:bg-[#0b0f19]/60"
+          : "border-transparent hover:border-slate-200 dark:hover:border-slate-800 hover:bg-slate-50 dark:hover:bg-[#0b0f19]/60"
       }`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-100 truncate">{name}</span>
+        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">{name}</span>
         {lastClose !== null && (
-          <span className="font-mono text-xs text-slate-200">{formatClose(lastClose)}</span>
+          <span className="font-mono text-xs text-slate-800 dark:text-slate-200">{formatClose(lastClose)}</span>
         )}
       </div>
       <div className="flex items-center justify-between gap-2 text-[11px] mt-0.5">
@@ -97,7 +97,7 @@ function WatchlistRow({
         {changePct !== null && (
           <span
             className={`font-mono font-medium shrink-0 ${
-              pos ? "text-emerald-400" : "text-rose-400"
+              pos ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
             }`}
           >
             {pos ? "+" : ""}
@@ -304,7 +304,7 @@ export default function IndicesTab() {
       {/* Left Sidebar: World Indices box + Ratios box */}
       <div className="xl:col-span-3 space-y-5">
         <WatchlistBox
-          icon={<CandlestickChart className="h-4 w-4 text-sky-400" />}
+          icon={<CandlestickChart className="h-4 w-4 text-sky-600 dark:text-sky-400" />}
           title="World Indices"
           loading={loadingQuotes}
           maxHeightClass="max-h-[560px]"
@@ -338,17 +338,17 @@ export default function IndicesTab() {
 
         {/* Ratios Box */}
         <WatchlistBox
-          icon={<Scale className="h-4 w-4 text-sky-400" />}
+          icon={<Scale className="h-4 w-4 text-sky-600 dark:text-sky-400" />}
           title="Ratios"
           loading={loadingRatios}
           maxHeightClass="max-h-[360px]"
           bodyClassName="space-y-1"
         >
           {!loadingRatios && ratios.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-slate-800 bg-[#0b0f19]/60 px-3 py-3 text-xs text-slate-400">
+            <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19]/60 px-3 py-3 text-xs text-slate-600 dark:text-slate-400">
               No ratios configured. Add entries under{" "}
-              <span className="font-mono text-slate-300">ratios:</span> in{" "}
-              <span className="font-mono text-slate-300">config/ratios.yaml</span>.
+              <span className="font-mono text-slate-800 dark:text-slate-300">ratios:</span> in{" "}
+              <span className="font-mono text-slate-800 dark:text-slate-300">config/ratios.yaml</span>.
             </div>
           ) : (
             ratios.map((r) => (
@@ -370,9 +370,9 @@ export default function IndicesTab() {
       {/* Main Chart + Control Panes */}
       <div className="xl:col-span-9 space-y-5">
         {/* Chart Toolbar */}
-        <div className="rounded-xl border border-slate-800 bg-[#131722] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
               {PERIODS.map((p) => (
                 <button
                   key={p.value}
@@ -380,7 +380,7 @@ export default function IndicesTab() {
                   className={`px-2.5 py-1 text-xs font-medium rounded-md transition ${
                     period === p.value
                       ? "bg-sky-600 text-white"
-                      : "text-slate-400 hover:text-slate-200"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                   }`}
                 >
                   {p.label}
@@ -388,15 +388,15 @@ export default function IndicesTab() {
               ))}
             </div>
 
-            <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5">
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
               {(["1d", "1wk"] as const).map((iv) => (
                 <button
                   key={iv}
                   onClick={() => setInterval(iv)}
                   className={`px-2.5 py-1 text-xs font-medium rounded-md uppercase transition ${
                     interval === iv
-                      ? "bg-slate-700 text-white"
-                      : "text-slate-400 hover:text-slate-200"
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white dark:shadow-none"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                   }`}
                 >
                   {iv}
@@ -405,9 +405,9 @@ export default function IndicesTab() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-400">
+          <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
             {loadingChart && (
-              <span className="inline-flex items-center gap-1.5 text-sky-400">
+              <span className="inline-flex items-center gap-1.5 text-sky-600 dark:text-sky-400">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 Updating chart...
               </span>
@@ -415,7 +415,7 @@ export default function IndicesTab() {
             {history && (
               <span>
                 {history.bars.length} bars ·{" "}
-                <span className="text-yellow-400 font-medium">
+                <span className="text-amber-600 dark:text-yellow-400 font-medium">
                   {liveUpBars.flaggedBars.length} top up-bars
                 </span>
               </span>
@@ -424,7 +424,7 @@ export default function IndicesTab() {
         </div>
 
         {error && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-200">
             {error}
           </div>
         )}
@@ -446,7 +446,7 @@ export default function IndicesTab() {
             focusDate={focusDate}
           />
         ) : (
-          <div className="h-[520px] rounded-xl border border-slate-800 bg-[#0f1420] flex items-center justify-center text-sm text-slate-500">
+          <div className="h-[520px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1420] flex items-center justify-center text-sm text-slate-500">
             {loadingChart ? "Loading candlestick data..." : "No OHLCV data available."}
           </div>
         )}
@@ -454,20 +454,20 @@ export default function IndicesTab() {
         {/* Control Panes: Up-Bar Percentile + Ichimoku Settings */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Up-Bar Percentile Pane */}
-          <div className="lg:col-span-7 rounded-xl border border-slate-800 bg-[#131722] p-4 space-y-4">
+          <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                <TrendingUp className="h-4 w-4 text-yellow-400" />
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <TrendingUp className="h-4 w-4 text-amber-600 dark:text-yellow-400" />
                 <span>Biggest Up-Bars Percentile Filter</span>
               </div>
 
-              <div className="inline-flex rounded-lg border border-slate-800 bg-[#0b0f19] p-0.5 text-xs">
+              <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5 text-xs">
                 <button
                   onClick={() => setReturnMode("close_to_close")}
                   className={`px-2.5 py-1 rounded-md transition ${
                     returnMode === "close_to_close"
                       ? "bg-sky-600 text-white"
-                      : "text-slate-400 hover:text-slate-200"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                   }`}
                 >
                   Close-to-Close
@@ -477,7 +477,7 @@ export default function IndicesTab() {
                   className={`px-2.5 py-1 rounded-md transition ${
                     returnMode === "open_to_close"
                       ? "bg-sky-600 text-white"
-                      : "text-slate-400 hover:text-slate-200"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                   }`}
                 >
                   Open-to-Close
@@ -487,9 +487,9 @@ export default function IndicesTab() {
 
             <div className="flex flex-wrap items-center gap-4">
               <div className="flex-1 min-w-[200px] space-y-1">
-                <div className="flex justify-between text-xs text-slate-400">
+                <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400">
                   <span>Percentile Threshold</span>
-                  <span className="font-mono font-semibold text-yellow-400">
+                  <span className="font-mono font-semibold text-amber-600 dark:text-yellow-400">
                     {percentile.toFixed(1)}th
                   </span>
                 </div>
@@ -500,7 +500,7 @@ export default function IndicesTab() {
                   step={0.5}
                   value={percentile}
                   onChange={(e) => setPercentile(Number(e.target.value))}
-                  className="w-full accent-yellow-400 cursor-pointer"
+                  className="w-full accent-amber-500 dark:accent-yellow-400 cursor-pointer"
                 />
               </div>
 
@@ -514,37 +514,37 @@ export default function IndicesTab() {
                   const v = Number(e.target.value);
                   if (!Number.isNaN(v)) setPercentile(Math.max(0, Math.min(100, v)));
                 }}
-                className="w-20 rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:border-yellow-400 focus:outline-none"
+                className="w-20 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f19] px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100 focus:border-amber-500 dark:focus:border-yellow-400 focus:outline-none"
               />
             </div>
 
             <div className="grid grid-cols-3 gap-3 text-xs">
-              <div className="rounded-lg border border-slate-800 bg-[#0b0f19] p-2.5">
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] p-2.5">
                 <div className="text-slate-500">Cutoff Gain</div>
-                <div className="font-mono text-sm font-semibold text-emerald-400 mt-0.5">
+                <div className="font-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
                   {liveUpBars.thresholdPct !== null
                     ? `+${liveUpBars.thresholdPct.toFixed(2)}%`
                     : "—"}
                 </div>
               </div>
-              <div className="rounded-lg border border-slate-800 bg-[#0b0f19] p-2.5">
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] p-2.5">
                 <div className="text-slate-500">Flagged Days</div>
-                <div className="font-mono text-sm font-semibold text-yellow-400 mt-0.5">
+                <div className="font-mono text-sm font-semibold text-amber-600 dark:text-yellow-400 mt-0.5">
                   {liveUpBars.flaggedBars.length}
                 </div>
               </div>
-              <div className="rounded-lg border border-slate-800 bg-[#0b0f19] p-2.5">
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] p-2.5">
                 <div className="text-slate-500">Total Up Bars</div>
-                <div className="font-mono text-sm font-semibold text-slate-200 mt-0.5">
+                <div className="font-mono text-sm font-semibold text-slate-800 dark:text-slate-200 mt-0.5">
                   {liveUpBars.totalUpBars}
                 </div>
               </div>
             </div>
 
             {/* Clickable table of flagged biggest up-bars */}
-            <div className="max-h-44 overflow-y-auto rounded-lg border border-slate-800 bg-[#0b0f19]">
+            <div className="max-h-44 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19]">
               <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-[#0f1420] text-slate-400 border-b border-slate-800">
+                <thead className="sticky top-0 bg-slate-100 dark:bg-[#0f1420] text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                   <tr>
                     <th className="px-3 py-2">Date</th>
                     <th className="px-3 py-2 text-right">Return</th>
@@ -552,23 +552,23 @@ export default function IndicesTab() {
                     <th className="px-3 py-2 text-right">Close</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60">
+                <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/60">
                   {liveUpBars.flaggedBars.map((b) => (
                     <tr
                       key={b.time}
                       onClick={() => setFocusDate(b.time)}
-                      className={`cursor-pointer hover:bg-slate-800/50 transition ${
-                        focusDate === b.time ? "bg-yellow-500/10" : ""
+                      className={`cursor-pointer hover:bg-slate-200/50 dark:hover:bg-slate-800/50 transition ${
+                        focusDate === b.time ? "bg-amber-500/15 dark:bg-yellow-500/10" : ""
                       }`}
                     >
-                      <td className="px-3 py-1.5 font-mono text-slate-200">{b.time}</td>
-                      <td className="px-3 py-1.5 text-right font-mono font-semibold text-emerald-400">
+                      <td className="px-3 py-1.5 font-mono text-slate-800 dark:text-slate-200">{b.time}</td>
+                      <td className="px-3 py-1.5 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400">
                         +{b.return_pct.toFixed(2)}%
                       </td>
-                      <td className="px-3 py-1.5 text-right font-mono text-slate-400">
+                      <td className="px-3 py-1.5 text-right font-mono text-slate-600 dark:text-slate-400">
                         {formatPrice(b.open, tablePrecision)}
                       </td>
-                      <td className="px-3 py-1.5 text-right font-mono text-slate-200">
+                      <td className="px-3 py-1.5 text-right font-mono text-slate-800 dark:text-slate-200">
                         {formatPrice(b.close, tablePrecision)}
                       </td>
                     </tr>
@@ -579,32 +579,32 @@ export default function IndicesTab() {
           </div>
 
           {/* Ichimoku Indicator Control Pane */}
-          <div className="lg:col-span-5 rounded-xl border border-slate-800 bg-[#131722] p-4 space-y-4">
+          <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-4 space-y-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                <Layers className="h-4 w-4 text-sky-400" />
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <Layers className="h-4 w-4 text-sky-600 dark:text-sky-400" />
                 <span>Ichimoku Cloud Indicator</span>
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={showIchimoku}
                   onChange={(e) => setShowIchimoku(e.target.checked)}
-                  className="accent-sky-500 rounded"
+                  className="accent-sky-600 dark:accent-sky-500 rounded"
                 />
                 <span>Enabled</span>
               </label>
             </div>
 
-            <div className="flex flex-wrap gap-4 text-xs text-slate-300">
+            <div className="flex flex-wrap gap-4 text-xs text-slate-700 dark:text-slate-300">
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={showCloud}
                   disabled={!showIchimoku}
                   onChange={(e) => setShowCloud(e.target.checked)}
-                  className="accent-emerald-500"
+                  className="accent-emerald-600 dark:accent-emerald-500"
                 />
                 <span>Kumo Cloud</span>
               </label>
@@ -614,7 +614,7 @@ export default function IndicesTab() {
                   checked={showTenkanKijun}
                   disabled={!showIchimoku}
                   onChange={(e) => setShowTenkanKijun(e.target.checked)}
-                  className="accent-sky-500"
+                  className="accent-sky-600 dark:accent-sky-500"
                 />
                 <span>Tenkan &amp; Kijun</span>
               </label>
@@ -624,7 +624,7 @@ export default function IndicesTab() {
                   checked={showChikou}
                   disabled={!showIchimoku}
                   onChange={(e) => setShowChikou(e.target.checked)}
-                  className="accent-purple-400"
+                  className="accent-purple-600 dark:accent-purple-400"
                 />
                 <span>Chikou Span</span>
               </label>
@@ -632,40 +632,40 @@ export default function IndicesTab() {
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <label className="space-y-1">
-                <span className="text-slate-400">Tenkan-sen</span>
+                <span className="text-slate-600 dark:text-slate-400">Tenkan-sen</span>
                 <input
                   type="number"
                   min={2}
                   max={100}
                   value={tenkan}
                   onChange={(e) => setTenkan(Math.max(2, Number(e.target.value) || 9))}
-                  className="w-full rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1.5 font-mono text-slate-100"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f19] px-2.5 py-1.5 font-mono text-slate-900 dark:text-slate-100"
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-slate-400">Kijun-sen</span>
+                <span className="text-slate-600 dark:text-slate-400">Kijun-sen</span>
                 <input
                   type="number"
                   min={2}
                   max={200}
                   value={kijun}
                   onChange={(e) => setKijun(Math.max(2, Number(e.target.value) || 26))}
-                  className="w-full rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1.5 font-mono text-slate-100"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f19] px-2.5 py-1.5 font-mono text-slate-900 dark:text-slate-100"
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-slate-400">Senkou Span B</span>
+                <span className="text-slate-600 dark:text-slate-400">Senkou Span B</span>
                 <input
                   type="number"
                   min={2}
                   max={300}
                   value={senkouB}
                   onChange={(e) => setSenkouB(Math.max(2, Number(e.target.value) || 52))}
-                  className="w-full rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1.5 font-mono text-slate-100"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f19] px-2.5 py-1.5 font-mono text-slate-900 dark:text-slate-100"
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-slate-400">Displacement</span>
+                <span className="text-slate-600 dark:text-slate-400">Displacement</span>
                 <input
                   type="number"
                   min={1}
@@ -674,7 +674,7 @@ export default function IndicesTab() {
                   onChange={(e) =>
                     setDisplacement(Math.max(1, Number(e.target.value) || 26))
                   }
-                  className="w-full rounded-lg border border-slate-700 bg-[#0b0f19] px-2.5 py-1.5 font-mono text-slate-100"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f19] px-2.5 py-1.5 font-mono text-slate-900 dark:text-slate-100"
                 />
               </label>
             </div>
@@ -686,7 +686,7 @@ export default function IndicesTab() {
                 setSenkouB(52);
                 setDisplacement(26);
               }}
-              className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-sky-400 transition"
+              className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-sky-600 dark:hover:text-sky-400 transition"
             >
               <Sliders className="h-3.5 w-3.5" />
               Reset to standard (9, 26, 52, 26)
