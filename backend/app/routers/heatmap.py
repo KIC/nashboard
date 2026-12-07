@@ -51,6 +51,9 @@ def api_heatmap_config():
         next_run_at=next_run_at,
         max_article_age_hours=cfg.max_article_age_hours,
         history_max_topics=cfg.history_max_topics,
+        max_items_per_outlet=cfg.max_items_per_outlet,
+        max_headlines_per_run=cfg.max_headlines_per_run,
+        regions=cfg.regions,
         config_path=str(settings.resolved_heatmap_config_path),
     )
 
@@ -82,7 +85,7 @@ def api_heatmap_matrix(
     group_by: Literal["region", "outlet"] = Query(default="region"),
     sort_by: Literal["coverage", "disagreement", "sentiment"] = Query(default="coverage"),
     min_mentions: int = Query(default=1, ge=1, le=50),
-    min_outlets: int = Query(default=1, ge=1, le=20),
+    min_outlets: int = Query(default=1, ge=1, le=50),
     include_other: bool = Query(default=False),
 ):
     settings = get_settings()
@@ -120,4 +123,5 @@ def api_heatmap_history(
         topic_slugs=topic_list,
         include_other=include_other,
         max_topics=effective_max_topics,
+        outlets=cfg.outlets,
     )

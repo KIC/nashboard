@@ -15,8 +15,48 @@ import {
   type Time,
 } from "lightweight-charts";
 import type { CandleBar, FlaggedUpBar, IchimokuPayload } from "../types";
+import { usePrefersDark } from "../hooks/useTheme";
 import { formatPrice, getBarsPricePrecision } from "../utils/format";
 import { IchimokuCloudSeries } from "./ichimokuSeries";
+
+function getChartThemeOptions(isDark: boolean) {
+  return {
+    layout: {
+      background: { type: ColorType.Solid, color: isDark ? "#0f1420" : "#ffffff" },
+      textColor: isDark ? "#94a3b8" : "#475569",
+      fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
+    },
+    grid: {
+      vertLines: { color: isDark ? "rgba(30, 41, 59, 0.7)" : "rgba(226, 232, 240, 0.9)" },
+      horzLines: { color: isDark ? "rgba(30, 41, 59, 0.7)" : "rgba(226, 232, 240, 0.9)" },
+    },
+    crosshair: {
+      mode: CrosshairMode.Normal,
+      vertLine: {
+        visible: true,
+        color: isDark ? "rgba(148, 163, 184, 0.75)" : "rgba(100, 116, 139, 0.7)",
+        width: 1 as const,
+        style: LineStyle.Dashed,
+        labelVisible: true,
+        labelBackgroundColor: "#0284c7",
+      },
+      horzLine: {
+        visible: true,
+        color: isDark ? "rgba(148, 163, 184, 0.75)" : "rgba(100, 116, 139, 0.7)",
+        width: 1 as const,
+        style: LineStyle.Dashed,
+        labelVisible: true,
+        labelBackgroundColor: "#0284c7",
+      },
+    },
+    rightPriceScale: {
+      borderColor: isDark ? "#1e293b" : "#e2e8f0",
+    },
+    timeScale: {
+      borderColor: isDark ? "#1e293b" : "#e2e8f0",
+    },
+  };
+}
 
 interface TradingChartProps {
   symbol: string;
@@ -61,9 +101,16 @@ export default function TradingChart({
   showChikou,
   focusDate,
 }: TradingChartProps) {
+  const isDark = usePrefersDark();
+  const isDarkRef = useRef<boolean>(isDark);
+  isDarkRef.current = isDark;
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const tenkanSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const kijunSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const chikouSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const markersApiRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
 
   const [hover, setHover] = useState<HoverReadout | null>(null);
@@ -100,43 +147,18 @@ export default function TradingChart({
     const container = containerRef.current;
     if (!container) return;
 
+    const dark = isDarkRef.current;
+    const themeOptions = getChartThemeOptions(dark);
     const chart = createChart(container, {
       width: container.clientWidth,
       height: 520,
-      layout: {
-        background: { type: ColorType.Solid, color: "#0f1420" },
-        textColor: "#94a3b8",
-        fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
-      },
-      grid: {
-        vertLines: { color: "rgba(30, 41, 59, 0.7)" },
-        horzLines: { color: "rgba(30, 41, 59, 0.7)" },
-      },
-      crosshair: {
-        mode: CrosshairMode.Normal,
-        vertLine: {
-          visible: true,
-          color: "rgba(148, 163, 184, 0.75)",
-          width: 1,
-          style: LineStyle.Dashed,
-          labelVisible: true,
-          labelBackgroundColor: "#0284c7",
-        },
-        horzLine: {
-          visible: true,
-          color: "rgba(148, 163, 184, 0.75)",
-          width: 1,
-          style: LineStyle.Dashed,
-          labelVisible: true,
-          labelBackgroundColor: "#0284c7",
-        },
-      },
+      ...themeOptions,
       rightPriceScale: {
-        borderColor: "#1e293b",
+        ...themeOptions.rightPriceScale,
         scaleMargins: { top: 0.08, bottom: hasVolume ? 0.2 : 0.08 },
       },
       timeScale: {
-        borderColor: "#1e293b",
+        ...themeOptions.timeScale,
         timeVisible: false,
         rightOffset: 10,
       },
@@ -234,7 +256,7 @@ export default function TradingChart({
     // 4. Tenkan-sen, Kijun-sen, Chikou Span
     if (showIchimoku && showTenkanKijun) {
       const tenkanSeries = chart.addSeries(LineSeries, {
-        color: "#38bdf8",
+        color: dark ? "#38bdf8" : "#0284c7",
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -243,9 +265,10 @@ export default function TradingChart({
       tenkanSeries.setData(
         ichimoku.tenkan_sen.map((p) => ({ time: p.time as Time, value: p.value }))
       );
+      tenkanSeriesRef.current = tenkanSeries;
 
       const kijunSeries = chart.addSeries(LineSeries, {
-        color: "#f97316",
+        color: dark ? "#f97316" : "#ea580c",
         lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
@@ -254,11 +277,12 @@ export default function TradingChart({
       kijunSeries.setData(
         ichimoku.kijun_sen.map((p) => ({ time: p.time as Time, value: p.value }))
       );
+      kijunSeriesRef.current = kijunSeries;
     }
 
     if (showIchimoku && showChikou) {
       const chikouSeries = chart.addSeries(LineSeries, {
-        color: "#c084fc",
+        color: dark ? "#c084fc" : "#9333ea",
         lineWidth: 1,
         lineStyle: LineStyle.Dotted,
         priceLineVisible: false,
@@ -268,6 +292,7 @@ export default function TradingChart({
       chikouSeries.setData(
         ichimoku.chikou_span.map((p) => ({ time: p.time as Time, value: p.value }))
       );
+      chikouSeriesRef.current = chikouSeries;
     }
 
     // 5. Markers plugin (v5 createSeriesMarkers)
@@ -319,6 +344,9 @@ export default function TradingChart({
       resizeObserver.disconnect();
       markersApiRef.current = null;
       candleSeriesRef.current = null;
+      tenkanSeriesRef.current = null;
+      kijunSeriesRef.current = null;
+      chikouSeriesRef.current = null;
       chartRef.current = null;
       chart.remove();
     };
@@ -336,6 +364,16 @@ export default function TradingChart({
     hasVolume,
   ]);
 
+  // Apply light/dark chart theme updates in place without resetting zoom/pan
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.applyOptions(getChartThemeOptions(isDark));
+    tenkanSeriesRef.current?.applyOptions({ color: isDark ? "#38bdf8" : "#0284c7" });
+    kijunSeriesRef.current?.applyOptions({ color: isDark ? "#f97316" : "#ea580c" });
+    chikouSeriesRef.current?.applyOptions({ color: isDark ? "#c084fc" : "#9333ea" });
+  }, [isDark]);
+
   // Dynamically update up-bar percentile markers without tearing down the chart
   useEffect(() => {
     const markersApi = markersApiRef.current;
@@ -346,11 +384,11 @@ export default function TradingChart({
       time: b.time as Time,
       position: "belowBar",
       shape: "arrowUp",
-      color: "#facc15",
+      color: isDark ? "#facc15" : "#d97706",
       text: `+${b.return_pct.toFixed(1)}%`,
     }));
     markersApi.setMarkers(markers);
-  }, [flaggedBars]);
+  }, [flaggedBars, isDark]);
 
   // Center chart on focusDate when user clicks a flagged up bar
   useEffect(() => {
@@ -381,34 +419,34 @@ export default function TradingChart({
     : null);
 
   return (
-    <div className="relative rounded-xl border border-slate-800 bg-[#0f1420] overflow-hidden">
+    <div className="relative rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1420] overflow-hidden">
       {/* Live TradingView-style OHLC & Ichimoku overlay legend */}
-      <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-[#0b0f19]/85 px-3 py-1.5 text-xs backdrop-blur border border-slate-800/80">
-        <span className="font-semibold text-slate-100">
-          {name} <span className="text-slate-400 font-normal">({symbol})</span>
+      <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-white/90 dark:bg-[#0b0f19]/85 px-3 py-1.5 text-xs backdrop-blur border border-slate-200 dark:border-slate-800/80 text-slate-600 dark:text-slate-300">
+        <span className="font-semibold text-slate-900 dark:text-slate-100">
+          {name} <span className="text-slate-500 dark:text-slate-400 font-normal">({symbol})</span>
         </span>
         {currency && <span className="text-slate-500">{currency}</span>}
         {active && (
           <>
-            <span className="text-slate-400">{active.time}</span>
+            <span className="text-slate-500 dark:text-slate-400">{active.time}</span>
             <span>
-              O <strong className="text-slate-200">{formatPrice(active.open, chartPrecision)}</strong>
+              O <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.open, chartPrecision)}</strong>
             </span>
             <span>
-              H <strong className="text-slate-200">{formatPrice(active.high, chartPrecision)}</strong>
+              H <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.high, chartPrecision)}</strong>
             </span>
             <span>
-              L <strong className="text-slate-200">{formatPrice(active.low, chartPrecision)}</strong>
+              L <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.low, chartPrecision)}</strong>
             </span>
             <span>
-              C <strong className="text-slate-200">{formatPrice(active.close, chartPrecision)}</strong>
+              C <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.close, chartPrecision)}</strong>
             </span>
             {active.pct !== null && (
               <span
                 className={
                   active.pct >= 0
-                    ? "font-medium text-emerald-400"
-                    : "font-medium text-rose-400"
+                    ? "font-medium text-emerald-600 dark:text-emerald-400"
+                    : "font-medium text-rose-600 dark:text-rose-400"
                 }
               >
                 {active.pct >= 0 ? "+" : ""}
@@ -416,12 +454,12 @@ export default function TradingChart({
               </span>
             )}
             {showIchimoku && active.tenkan !== undefined && (
-              <span className="text-sky-400">
+              <span className="text-sky-600 dark:text-sky-400">
                 T:{formatPrice(active.tenkan, chartPrecision)}
               </span>
             )}
             {showIchimoku && active.kijun !== undefined && (
-              <span className="text-orange-400">
+              <span className="text-orange-600 dark:text-orange-400">
                 K:{formatPrice(active.kijun, chartPrecision)}
               </span>
             )}
@@ -430,29 +468,29 @@ export default function TradingChart({
       </div>
 
       {/* Legend chips */}
-      <div className="pointer-events-none absolute top-3 right-16 z-10 hidden xl:flex items-center gap-3 rounded-lg bg-[#0b0f19]/80 px-2.5 py-1 text-[11px] text-slate-300 border border-slate-800/80">
+      <div className="pointer-events-none absolute top-3 right-16 z-10 hidden xl:flex items-center gap-3 rounded-lg bg-white/90 dark:bg-[#0b0f19]/80 px-2.5 py-1 text-[11px] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800/80">
         <span className="flex items-center gap-1">
-          <span className="inline-block h-2 w-2 rounded-full bg-yellow-400" />
+          <span className="inline-block h-2 w-2 rounded-full bg-amber-500 dark:bg-yellow-400" />
           Top Up-Bar
         </span>
         {showIchimoku && showTenkanKijun && (
           <>
             <span className="flex items-center gap-1">
-              <span className="inline-block h-0.5 w-3 bg-sky-400" /> Tenkan
+              <span className="inline-block h-0.5 w-3 bg-sky-600 dark:bg-sky-400" /> Tenkan
             </span>
             <span className="flex items-center gap-1">
-              <span className="inline-block h-0.5 w-3 bg-orange-500" /> Kijun
+              <span className="inline-block h-0.5 w-3 bg-orange-600 dark:bg-orange-500" /> Kijun
             </span>
           </>
         )}
         {showIchimoku && showChikou && (
           <span className="flex items-center gap-1">
-            <span className="inline-block h-0.5 w-3 bg-purple-400" /> Chikou
+            <span className="inline-block h-0.5 w-3 bg-purple-600 dark:bg-purple-400" /> Chikou
           </span>
         )}
         {showIchimoku && showCloud && (
           <span className="flex items-center gap-1">
-            <span className="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500/40 border border-emerald-400/60" />
+            <span className="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500/40 border border-emerald-500/60 dark:border-emerald-400/60" />
             Kumo
           </span>
         )}

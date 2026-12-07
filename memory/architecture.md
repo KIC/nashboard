@@ -46,6 +46,7 @@ nashboard/
     └── src/
         ├── App.tsx                        # 4-tab navigation + header health status
         ├── api/client.ts                  # Typed REST client
+        ├── hooks/useTheme.ts              # OS/browser prefers-color-scheme listener hook
         ├── types/index.ts                 # Shared TS interfaces mirroring backend/app/models.py
         ├── utils/
 │         │   ├── sentiment.ts             # diverging red-slate-green color math
@@ -71,7 +72,7 @@ nashboard/
 | `GET /api/news/briefings` | Public | Cached daily briefings metadata list |
 | `GET /api/news/briefings/{briefing_date}` | Public | Full Markdown briefing, rendered prompt, and web-search citations |
 | `POST /api/news/generate` | `X-Admin-Token` (`403` default) | Force/run briefing generation on demand |
-| `GET /api/heatmap/config` | Public | Resolved `config/heatmap.yaml`, `schedule_slots`, `next_run_at`, `max_article_age_hours`, `history_max_topics` |
+| `GET /api/heatmap/config` | Public | Resolved `config/heatmap.yaml`, `schedule_slots`, `next_run_at`, `max_article_age_hours`, `history_max_topics`, YAML-derived `regions` |
 | `GET /api/heatmap/outlets` | Public | List of configured RSS outlets from `config/heatmap.yaml` |
 | `GET /api/heatmap/snapshots` | Public | Recent collection runs + failed outlets |
 | `POST /api/heatmap/collect` | `X-Admin-Token` (`403` default) | Trigger immediate RSS collection & scoring |

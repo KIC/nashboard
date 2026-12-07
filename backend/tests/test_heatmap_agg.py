@@ -200,6 +200,8 @@ def test_load_heatmap_config_reads_yaml_file(tmp_path: Path):
         "schedule_reference_time: 05:15\n"
         "schedule_timezone: Europe/Madrid\n"
         "max_article_age_hours: 24\n"
+        "max_items_per_outlet: 12\n"
+        "max_headlines_per_run: 150\n"
         "history_max_topics: 14\n",
         encoding="utf-8",
     )
@@ -210,15 +212,37 @@ def test_load_heatmap_config_reads_yaml_file(tmp_path: Path):
     assert cfg.schedule_reference_time == "05:15"
     assert cfg.schedule_timezone == "Europe/Madrid"
     assert cfg.max_article_age_hours == 24
+    assert cfg.max_items_per_outlet == 12
+    assert cfg.max_headlines_per_run == 150
     assert cfg.history_max_topics == 14
 
-    # 0 must be preserved (unlimited), not clobbered to fallback 8
-    cfg_file.write_text("history_max_topics: 0\n", encoding="utf-8")
-    assert load_heatmap_config(settings).history_max_topics == 0
+    # 0 must be preserved (unlimited) for history_max_topics and max_headlines_per_run;
+    # max_items_per_outlet clamps to >= 1
+    cfg_file.write_text(
+        "history_max_topics: 0\nmax_headlines_per_run: 0\nmax_items_per_outlet: 0\n",
+        encoding="utf-8",
+    )
+    zero_cfg = load_heatmap_config(settings)
+    assert zero_cfg.history_max_topics == 0
+    assert zero_cfg.max_headlines_per_run == 0
+    assert zero_cfg.max_items_per_outlet == 1
 
-    # Null / empty key falls back cleanly to default 8
-    cfg_file.write_text("history_max_topics:\n", encoding="utf-8")
-    assert load_heatmap_config(settings).history_max_topics == 8
+    # Null / empty key falls back cleanly to defaults
+    cfg_file.write_text(
+        "history_max_topics:\nmax_headlines_per_run:\nmax_items_per_outlet:\n",
+        encoding="utf-8",
+    )
+    null_cfg = load_heatmap_config(settings)
+    assert null_cfg.history_max_topics == 8
+    assert null_cfg.max_headlines_per_run == 90
+    assert null_cfg.max_items_per_outlet == 8
+
+    # Repo config/heatmap.yaml parses cleanly with valid cap values
+    repo_heatmap_yaml = Path(__file__).resolve().parents[2] / "config" / "heatmap.yaml"
+    repo_cfg = load_heatmap_config(Settings(heatmap_config_path=str(repo_heatmap_yaml)))
+    assert repo_cfg.max_items_per_outlet >= 1
+    assert repo_cfg.max_headlines_per_run >= 0
+    assert repo_cfg.history_max_topics >= 0
 
 
 def _seed_many_topics_db(db_path: Path, topic_count: int = 10) -> None:
@@ -319,17 +343,25 @@ def test_heatmap_router_uses_yaml_history_max_topics(tmp_path: Path, monkeypatch
 def test_load_heatmap_config_outlets_yaml_and_live_reload(tmp_path: Path):
     from app.services.outlets import DEFAULT_OUTLETS
 
-    # Real repo config/heatmap.yaml must load all 25 outlets (22 defaults + ZeroHedge Geo + 2 FX feeds)
+    # Real repo config/heatmap.yaml must load all 27 outlets (22 defaults + ZeroHedge Geo + 2 FX + Arirang TV + Taiwan+)
     repo_heatmap_yaml = Path(__file__).resolve().parents[2] / "config" / "heatmap.yaml"
     repo_cfg = load_heatmap_config(Settings(heatmap_config_path=str(repo_heatmap_yaml)))
-    assert len(repo_cfg.outlets) == 25
+    assert len(repo_cfg.outlets) == 27
     by_id = {o.id: o for o in repo_cfg.outlets}
     for d in DEFAULT_OUTLETS:
         assert d.id in by_id
         assert by_id[d.id].rss_url == d.rss_url
     assert by_id["zerohedge_geo"].url_contains == "/geopolitical/"
     assert by_id["investinglive"].rss_url == "https://investinglive.com/feed/news"
+    assert by_id["investinglive"].region == "FX"
     assert by_id["fxstreet"].rss_url == "https://www.fxstreet.com/rss/news"
+    assert by_id["fxstreet"].region == "FX"
+    assert by_id["arirang"].region == "Asia"
+    assert by_id["arirang"].country == "South Korea"
+    assert by_id["taiwanplus"].name == "Taiwan+"
+    assert by_id["taiwanplus"].region == "Asia"
+    assert by_id["taiwanplus"].country == "Taiwan"
+    assert repo_cfg.regions == ["USA", "Europe", "Asia", "Rest", "FX"]
 
     # Omitting `outlets:` falls back to DEFAULT_OUTLETS
     cfg_file = tmp_path / "heatmap.yaml"
@@ -337,7 +369,7 @@ def test_load_heatmap_config_outlets_yaml_and_live_reload(tmp_path: Path):
     settings = Settings(heatmap_config_path=str(cfg_file))
     assert len(load_heatmap_config(settings).outlets) == len(DEFAULT_OUTLETS)
 
-    # Custom `outlets:` list parses optional fields, auto-IDs, region case, enabled=false, and skips malformed
+    # Custom `outlets:` list parses optional fields, auto-IDs, custom regions & case folding, enabled=false
     cfg_file.write_text(
         """
 outlets:
@@ -347,6 +379,15 @@ outlets:
   - name: Custom Daily
     region: USA
     rss_url: https://example.com/rss2.xml
+  - name: FX Desk
+    region: FX
+    rss_url: https://example.com/fx.xml
+  - name: FX Alt
+    region: fx
+    rss_url: https://example.com/fx2.xml
+  - name: Macro Wire
+    region: Macro
+    rss_url: https://example.com/macro.xml
   - id: disabled_feed
     name: Disabled Feed
     region: Asia
@@ -358,9 +399,19 @@ outlets:
         encoding="utf-8",
     )
     custom = load_heatmap_config(settings)
-    assert [o.id for o in custom.outlets] == ["custom_daily", "custom_daily-2"]
+    assert [o.id for o in custom.outlets] == [
+        "custom_daily",
+        "custom_daily-2",
+        "fx_desk",
+        "fx_alt",
+        "macro_wire",
+    ]
     assert custom.outlets[0].region == "Europe"
     assert custom.outlets[1].region == "USA"
+    assert custom.outlets[2].region == "FX"
+    assert custom.outlets[3].region == "FX"
+    assert custom.outlets[4].region == "Macro"
+    assert custom.regions == ["Europe", "USA", "FX", "Macro"]
 
     # Explicit empty list disables all outlets without reverting to defaults
     cfg_file.write_text("outlets: []\n", encoding="utf-8")
@@ -455,3 +506,175 @@ def test_fetch_single_outlet_respects_url_contains_filter():
     assert len(items) == 1
     assert items[0]["title"] == "Geopolitical Flashpoint"
     assert items[0]["url"] == "https://www.zerohedge.com/geopolitical/flashpoint-update"
+
+
+def test_custom_yaml_regions_flow_to_config_matrix_and_history(tmp_path: Path, monkeypatch):
+    db_path = tmp_path / "heatmap_custom_regions.db"
+    init_db(db_path)
+    with get_conn(db_path) as conn:
+        snap_id = conn.execute(
+            """
+            INSERT INTO heatmap_snapshots (collected_at, outlet_count, failed_outlets_json, headline_count, model)
+            VALUES ('2026-12-06T10:00:00Z', 2, '[]', 2, 'test-model')
+            """
+        ).lastrowid
+        rows = [
+            ("FX", "investinglive", "investingLive", "USD/JPY rallies on Fed path", "https://il.com/1", "2026-12-06T08:00:00Z", "2026-12-06", "fed-rates", "Fed Rates", 0.6),
+            ("Macro", "macro_wire", "Macro Wire", "US CPI expectations climb", "https://mw.com/1", "2026-12-06T09:00:00Z", "2026-12-06", "fed-rates", "Fed Rates", -0.3),
+        ]
+        for reg, oid, oname, title, url, pat, pday, slug, label, sent in rows:
+            hid = conn.execute(
+                """
+                INSERT INTO headlines (snapshot_id, region, outlet_id, outlet_name, title, url, published_at, published_day)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (snap_id, reg, oid, oname, title, url, pat, pday),
+            ).lastrowid
+            conn.execute(
+                """
+                INSERT INTO topic_mentions (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'note', ?)
+                """,
+                (snap_id, hid, slug, label, reg, oid, oname, sent, pday),
+            )
+
+    cfg_file = tmp_path / "heatmap.yaml"
+    cfg_file.write_text(
+        """
+outlets:
+  - id: investinglive
+    name: investingLive
+    region: FX
+    rss_url: https://investinglive.com/feed/news
+  - id: macro_wire
+    name: Macro Wire
+    region: Macro
+    rss_url: https://example.com/macro.xml
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        heatmap_router,
+        "get_settings",
+        lambda: Settings(db_path=str(db_path), heatmap_config_path=str(cfg_file)),
+    )
+
+    cfg_resp = heatmap_router.api_heatmap_config()
+    assert cfg_resp.regions == ["FX", "Macro"]
+
+    matrix = heatmap_router.api_heatmap_matrix(
+        timeframe_days=0,
+        group_by="region",
+        sort_by="coverage",
+        min_mentions=1,
+        min_outlets=1,
+        include_other=False,
+    )
+    assert [c.key for c in matrix.columns] == ["FX", "Macro"]
+    assert set(matrix.topics[0].cells.keys()) == {"FX", "Macro"}
+
+    hist_all = heatmap_router.api_heatmap_history(
+        timeframe_days=0,
+        window_days=1,
+        region="ALL",
+        topics=None,
+        include_other=False,
+        max_topics=None,
+    )
+    assert [s.key for s in hist_all.region_series] == ["FX", "Macro"]
+
+    hist_fx = heatmap_router.api_heatmap_history(
+        timeframe_days=0,
+        window_days=1,
+        region="FX",
+        topics=None,
+        include_other=False,
+        max_topics=None,
+    )
+    assert [s.key for s in hist_fx.region_series] == ["FX"]
+    assert hist_fx.region_series[0].points[0].raw_sentiment == 0.6
+
+
+def test_collect_snapshot_uses_yaml_caps(tmp_path: Path, monkeypatch):
+    import asyncio
+
+    from app.services import heatmap as heatmap_service
+
+    db_path = tmp_path / "heatmap_caps.db"
+    init_db(db_path)
+    cfg_file = tmp_path / "heatmap.yaml"
+    cfg_file.write_text(
+        """
+max_items_per_outlet: 3
+max_headlines_per_run: 4
+outlets:
+  - id: bbc
+    name: BBC News
+    region: Europe
+    rss_url: https://feeds.bbci.co.uk/news/world/rss.xml
+""",
+        encoding="utf-8",
+    )
+    settings = Settings(db_path=str(db_path), heatmap_config_path=str(cfg_file))
+
+    now_dt = datetime.now(UTC)
+    sample_headlines = [
+        {
+            "region": "Europe",
+            "outlet_id": "bbc",
+            "outlet_name": "BBC News",
+            "title": f"Headline {i}",
+            "url": f"https://bbc.com/{i}",
+            "published_at": (now_dt - timedelta(minutes=i)).isoformat(),
+            "published_day": now_dt.date().isoformat(),
+        }
+        for i in range(6)
+    ]
+
+    fetch_calls: list[int] = []
+    discovered_counts: list[int] = []
+
+    async def fake_fetch(*, outlets=None, max_per_outlet=8, max_age_hours=36):
+        fetch_calls.append(max_per_outlet)
+        return sample_headlines, []
+
+    async def fake_discover(*, api_key, headlines, model, existing_topics, allow_fallback):
+        discovered_counts.append(len(headlines))
+        return [("story", "Story")]
+
+    async def fake_score(*, api_key, headlines, model, canonical_topics, allow_fallback):
+        return [
+            {
+                "id": h["id"],
+                "topic_slug": "story",
+                "topic_label": "Story",
+                "sentiment": 0.1,
+                "framing_note": "note",
+            }
+            for h in headlines
+        ]
+
+    monkeypatch.setattr(heatmap_service, "fetch_rss_headlines", fake_fetch)
+    monkeypatch.setattr(heatmap_service, "discover_story_topics", fake_discover)
+    monkeypatch.setattr(heatmap_service, "cluster_and_score_headlines", fake_score)
+
+    asyncio.run(heatmap_service.collect_snapshot(settings))
+    assert fetch_calls == [3]
+    assert discovered_counts == [4]
+
+    # Setting max_headlines_per_run: 0 removes the LIMIT so remaining unscored headlines are scored
+    cfg_file.write_text(
+        """
+max_items_per_outlet: 5
+max_headlines_per_run: 0
+outlets:
+  - id: bbc
+    name: BBC News
+    region: Europe
+    rss_url: https://feeds.bbci.co.uk/news/world/rss.xml
+""",
+        encoding="utf-8",
+    )
+    asyncio.run(heatmap_service.collect_snapshot(settings))
+    assert fetch_calls == [3, 5]
+    assert discovered_counts == [4, 2]

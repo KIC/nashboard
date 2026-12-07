@@ -49,7 +49,7 @@ export interface NewsConfigResponse {
 export interface OutletInfo {
   id: string;
   name: string;
-  region: "USA" | "Europe" | "Asia" | "Rest";
+  region: string;
   country: string;
   rss_url: string;
   homepage_url: string;
@@ -74,6 +74,9 @@ export interface HeatmapConfigResponse {
   next_run_at: string | null;
   max_article_age_hours: number;
   history_max_topics: number;
+  max_items_per_outlet: number;
+  max_headlines_per_run: number;
+  regions: string[];
   config_path: string;
 }
 

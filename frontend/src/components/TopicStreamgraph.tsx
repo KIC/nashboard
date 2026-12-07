@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { HistorySeries } from "../types";
 import { sentimentColor } from "../utils/sentiment";
+import { usePrefersDark } from "../hooks/useTheme";
 
 interface TopicStreamgraphProps {
   days: string[];
@@ -87,6 +88,7 @@ export default function TopicStreamgraph({
   onToggleKey,
   palette,
 }: TopicStreamgraphProps) {
+  const isDark = usePrefersDark();
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState<number>(960);
   const [hoverDayIdx, setHoverDayIdx] = useState<number | null>(null);
@@ -301,7 +303,7 @@ export default function TopicStreamgraph({
             y1={padT + (svgHeight - padT - padB) / 2}
             x2={width - padR}
             y2={padT + (svgHeight - padT - padB) / 2}
-            stroke="#1e293b"
+            stroke={isDark ? "#1e293b" : "#cbd5e1"}
             strokeDasharray="3 4"
           />
 
@@ -327,8 +329,12 @@ export default function TopicStreamgraph({
                   fillOpacity={colorMode === "sentiment" ? 0.92 : 0.8}
                   stroke={
                     isFocused || hoveredKey === r.key
-                      ? "#f8fafc"
-                      : "rgba(11, 15, 25, 0.85)"
+                      ? isDark
+                        ? "#f8fafc"
+                        : "#0f172a"
+                      : isDark
+                        ? "rgba(11, 15, 25, 0.85)"
+                        : "rgba(255, 255, 255, 0.9)"
                   }
                   strokeWidth={isFocused || hoveredKey === r.key ? 1.6 : 1}
                 />
@@ -357,7 +363,7 @@ export default function TopicStreamgraph({
               y1={padT}
               x2={xs[hoverDayIdx]}
               y2={svgHeight - padB}
-              stroke="#94a3b8"
+              stroke={isDark ? "#94a3b8" : "#64748b"}
               strokeWidth={1}
               strokeDasharray="4 3"
               className="pointer-events-none"
@@ -375,7 +381,7 @@ export default function TopicStreamgraph({
                 textAnchor="middle"
                 className={`text-[11px] font-mono ${
                   t === activeDayIdx && hoverDayIdx !== null
-                    ? "fill-sky-300 font-semibold"
+                    ? "fill-sky-600 dark:fill-sky-300 font-semibold"
                     : "fill-slate-500"
                 }`}
               >
@@ -386,7 +392,7 @@ export default function TopicStreamgraph({
         </svg>
 
         {days.length === 1 && (
-          <div className="pointer-events-none absolute top-2 right-3 rounded-md border border-slate-800 bg-[#0b0f19]/85 px-2.5 py-1 text-[11px] text-slate-400">
+          <div className="pointer-events-none absolute top-2 right-3 rounded-md border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-[#0b0f19]/85 px-2.5 py-1 text-[11px] text-slate-600 dark:text-slate-400">
             Single day so far — future scheduled snapshots will flow across days
           </div>
         )}
@@ -395,13 +401,13 @@ export default function TopicStreamgraph({
         {hoverDayIdx !== null && tooltipItems.length > 0 && (
           <div
             style={{ left: tooltipLeft, top: tooltipTop, width: tooltipW }}
-            className="pointer-events-none absolute z-20 rounded-lg border border-slate-700 bg-[#0b0f19]/95 p-3 shadow-2xl backdrop-blur text-xs space-y-1.5"
+            className="pointer-events-none absolute z-20 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0b0f19]/95 p-3 shadow-xl dark:shadow-2xl backdrop-blur text-xs space-y-1.5"
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
-              <span className="font-mono font-semibold text-slate-100">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-1.5">
+              <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
                 {days[hoverDayIdx]}
               </span>
-              <span className="text-[10px] text-slate-400">MA Vol · Sentiment</span>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400">MA Vol · Sentiment</span>
             </div>
             <div className="space-y-1">
               {visibleTooltipItems.map((item) => {
@@ -413,10 +419,10 @@ export default function TopicStreamgraph({
                   <div
                     key={item.key}
                     className={`flex items-center justify-between gap-2 rounded px-1 py-0.5 ${
-                      isHov ? "bg-slate-800/80" : ""
+                      isHov ? "bg-slate-100 dark:bg-slate-800/80" : ""
                     }`}
                   >
-                    <span className="flex items-center gap-1.5 text-slate-200 truncate">
+                    <span className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200 truncate">
                       <span
                         className="inline-block h-2 w-2 rounded-full shrink-0"
                         style={{
@@ -429,7 +435,7 @@ export default function TopicStreamgraph({
                       <span className="truncate">{item.label}</span>
                     </span>
                     <span className="flex items-center gap-1.5 font-mono text-[11px] shrink-0">
-                      <span className="text-slate-300">{vol.toFixed(1)}</span>
+                      <span className="text-slate-700 dark:text-slate-300">{vol.toFixed(1)}</span>
                       <span
                         style={{ backgroundColor: sentimentColor(sent, 0.9) }}
                         className="rounded px-1 py-0.2 text-[10px] text-white"
@@ -437,7 +443,7 @@ export default function TopicStreamgraph({
                         {sent >= 0 ? "+" : ""}
                         {sent.toFixed(2)}
                       </span>
-                      <span className="text-[10px] text-amber-300">
+                      <span className="text-[10px] text-amber-600 dark:text-amber-300">
                         Δ{spread.toFixed(1)}
                       </span>
                     </span>
@@ -469,8 +475,8 @@ export default function TopicStreamgraph({
               onClick={() => onToggleKey?.(r.key)}
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition ${
                 isFocused
-                  ? "border-sky-500/70 bg-sky-500/15 text-sky-200"
-                  : "border-slate-800 bg-[#0b0f19] text-slate-300 hover:border-slate-700"
+                  ? "border-sky-500/70 bg-sky-500/15 text-sky-700 dark:text-sky-200"
+                  : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700"
               }`}
             >
               <span
@@ -483,7 +489,7 @@ export default function TopicStreamgraph({
                 }}
               />
               <span>{r.label}</span>
-              <span className="font-mono text-[10px] text-slate-400">
+              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
                 {(lastPt?.ma_volume ?? 0).toFixed(1)}
               </span>
             </button>

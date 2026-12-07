@@ -18,6 +18,7 @@ import type {
   VolatilityDailyPoint,
   VvixPoint,
 } from "../types";
+import { usePrefersDark } from "../hooks/useTheme";
 
 export interface UnifiedVolatilityChartProps {
   alignedDates: string[];
@@ -52,11 +53,12 @@ function buildAlignedData(
 function addSpyOverlayToPane(
   pane: IPaneApi<Time>,
   data: Array<SingleValueData<Time> | WhitespaceData<Time>>,
-  dedicatedScale: boolean
+  dedicatedScale: boolean,
+  isDark: boolean
 ): void {
   const priceScaleId = dedicatedScale ? "spy-overlay" : "left";
   const spySeries = pane.addSeries(LineSeries, {
-    color: "rgba(226, 232, 240, 0.9)",
+    color: isDark ? "rgba(226, 232, 240, 0.9)" : "rgba(30, 41, 59, 0.85)",
     lineWidth: 1,
     priceScaleId,
     priceLineVisible: false,
@@ -88,6 +90,7 @@ export function UnifiedVolatilityChart({
   showTermSpyOverlay,
   showVvixVixOverlay,
 }: UnifiedVolatilityChartProps) {
+  const isDark = usePrefersDark();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const savedRangeRef = useRef<LogicalRange | null>(null);
@@ -166,28 +169,33 @@ export function UnifiedVolatilityChart({
     const container = containerRef.current;
     if (!container || alignedDates.length === 0) return;
 
+    const borderColor = isDark ? "#1e293b" : "#e2e8f0";
+    const vixColor = isDark ? "rgba(244, 114, 182, 0.85)" : "rgba(219, 39, 119, 0.85)";
+
     const chart = createChart(container, {
       width: container.clientWidth,
       height: chartHeight,
       layout: {
-        background: { type: ColorType.Solid, color: "#0f1420" },
-        textColor: "#94a3b8",
+        background: { type: ColorType.Solid, color: isDark ? "#0f1420" : "#ffffff" },
+        textColor: isDark ? "#94a3b8" : "#475569",
         fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
         panes: {
           enableResize: true,
-          separatorColor: "#1e293b",
-          separatorHoverColor: "rgba(56, 189, 248, 0.45)",
+          separatorColor: isDark ? "#1e293b" : "#cbd5e1",
+          separatorHoverColor: isDark
+            ? "rgba(56, 189, 248, 0.45)"
+            : "rgba(2, 132, 199, 0.45)",
         },
       },
       grid: {
-        vertLines: { color: "rgba(30, 41, 59, 0.65)" },
-        horzLines: { color: "rgba(30, 41, 59, 0.65)" },
+        vertLines: { color: isDark ? "rgba(30, 41, 59, 0.65)" : "rgba(226, 232, 240, 0.9)" },
+        horzLines: { color: isDark ? "rgba(30, 41, 59, 0.65)" : "rgba(226, 232, 240, 0.9)" },
       },
       crosshair: {
         mode: CrosshairMode.Normal,
         vertLine: {
           visible: true,
-          color: "rgba(148, 163, 184, 0.75)",
+          color: isDark ? "rgba(148, 163, 184, 0.75)" : "rgba(100, 116, 139, 0.7)",
           width: 1,
           style: LineStyle.Dashed,
           labelVisible: true,
@@ -195,7 +203,7 @@ export function UnifiedVolatilityChart({
         },
         horzLine: {
           visible: true,
-          color: "rgba(148, 163, 184, 0.75)",
+          color: isDark ? "rgba(148, 163, 184, 0.75)" : "rgba(100, 116, 139, 0.7)",
           width: 1,
           style: LineStyle.Dashed,
           labelVisible: true,
@@ -203,16 +211,16 @@ export function UnifiedVolatilityChart({
         },
       },
       rightPriceScale: {
-        borderColor: "#1e293b",
+        borderColor,
         scaleMargins: { top: 0.12, bottom: 0.1 },
       },
       leftPriceScale: {
         visible: anyLeftOverlay,
-        borderColor: "#1e293b",
+        borderColor,
         scaleMargins: { top: 0.12, bottom: 0.1 },
       },
       timeScale: {
-        borderColor: "#1e293b",
+        borderColor,
         timeVisible: false,
         rightOffset: 6,
       },
@@ -225,12 +233,12 @@ export function UnifiedVolatilityChart({
 
     const corrSeries = pane0.addSeries(BaselineSeries, {
       baseValue: { type: "price", price: 0 },
-      topLineColor: "#f59e0b",
+      topLineColor: isDark ? "#f59e0b" : "#d97706",
       topFillColor1: "rgba(245, 158, 11, 0.28)",
       topFillColor2: "rgba(245, 158, 11, 0.04)",
-      bottomLineColor: "#38bdf8",
-      bottomFillColor1: "rgba(56, 189, 248, 0.04)",
-      bottomFillColor2: "rgba(56, 189, 248, 0.28)",
+      bottomLineColor: isDark ? "#38bdf8" : "#0284c7",
+      bottomFillColor1: isDark ? "rgba(56, 189, 248, 0.04)" : "rgba(2, 132, 199, 0.04)",
+      bottomFillColor2: isDark ? "rgba(56, 189, 248, 0.28)" : "rgba(2, 132, 199, 0.22)",
       lineWidth: 2,
       priceFormat: { type: "price", precision: 2, minMove: 0.01 },
       lastValueVisible: true,
@@ -242,7 +250,7 @@ export function UnifiedVolatilityChart({
     );
     corrSeries.createPriceLine({
       price: 0,
-      color: "rgba(148, 163, 184, 0.45)",
+      color: isDark ? "rgba(148, 163, 184, 0.45)" : "rgba(100, 116, 139, 0.55)",
       lineWidth: 1,
       lineStyle: LineStyle.Dashed,
       axisLabelVisible: true,
@@ -250,7 +258,7 @@ export function UnifiedVolatilityChart({
     });
     corrSeries.createPriceLine({
       price: -0.7,
-      color: "rgba(56, 189, 248, 0.25)",
+      color: isDark ? "rgba(56, 189, 248, 0.25)" : "rgba(2, 132, 199, 0.3)",
       lineWidth: 1,
       lineStyle: LineStyle.Dotted,
       axisLabelVisible: false,
@@ -259,7 +267,7 @@ export function UnifiedVolatilityChart({
 
     if (showCorrVixOverlay) {
       const vixSeries = pane0.addSeries(LineSeries, {
-        color: "rgba(244, 114, 182, 0.85)",
+        color: vixColor,
         lineWidth: 1,
         priceScaleId: "left",
         priceLineVisible: false,
@@ -275,7 +283,8 @@ export function UnifiedVolatilityChart({
       addSpyOverlayToPane(
         pane0,
         buildAlignedData(alignedDates, (d) => corrByTime.get(d)?.spy_close),
-        showCorrVixOverlay
+        showCorrVixOverlay,
+        isDark
       );
     }
 
@@ -285,10 +294,10 @@ export function UnifiedVolatilityChart({
 
     const spreadSeries = pane1.addSeries(BaselineSeries, {
       baseValue: { type: "price", price: 0 },
-      topLineColor: "#10b981",
+      topLineColor: isDark ? "#10b981" : "#059669",
       topFillColor1: "rgba(16, 185, 129, 0.32)",
       topFillColor2: "rgba(16, 185, 129, 0.04)",
-      bottomLineColor: "#ef4444",
+      bottomLineColor: isDark ? "#ef4444" : "#dc2626",
       bottomFillColor1: "rgba(239, 68, 68, 0.05)",
       bottomFillColor2: "rgba(239, 68, 68, 0.34)",
       lineWidth: 2,
@@ -302,7 +311,7 @@ export function UnifiedVolatilityChart({
     );
     spreadSeries.createPriceLine({
       price: 0,
-      color: "rgba(148, 163, 184, 0.55)",
+      color: isDark ? "rgba(148, 163, 184, 0.55)" : "rgba(100, 116, 139, 0.6)",
       lineWidth: 1,
       lineStyle: LineStyle.Dashed,
       axisLabelVisible: true,
@@ -311,7 +320,7 @@ export function UnifiedVolatilityChart({
 
     if (showTermLegsOverlay) {
       const frontSeries = pane1.addSeries(LineSeries, {
-        color: "#38bdf8",
+        color: isDark ? "#38bdf8" : "#0284c7",
         lineWidth: 1,
         priceScaleId: "left",
         priceLineVisible: false,
@@ -319,7 +328,7 @@ export function UnifiedVolatilityChart({
         title: metricSource === "vx" ? "M1" : "VIX",
       });
       const backSeries = pane1.addSeries(LineSeries, {
-        color: "#a78bfa",
+        color: isDark ? "#a78bfa" : "#7c3aed",
         lineWidth: 1,
         priceScaleId: "left",
         priceLineVisible: false,
@@ -346,7 +355,8 @@ export function UnifiedVolatilityChart({
       addSpyOverlayToPane(
         pane1,
         buildAlignedData(alignedDates, (d) => spyByTime.get(d)),
-        showTermLegsOverlay
+        showTermLegsOverlay,
+        isDark
       );
     }
 
@@ -357,10 +367,10 @@ export function UnifiedVolatilityChart({
 
       const vvixSeries = pane2.addSeries(BaselineSeries, {
         baseValue: { type: "price", price: 100 },
-        topLineColor: "#fb7185",
+        topLineColor: isDark ? "#fb7185" : "#e11d48",
         topFillColor1: "rgba(251, 113, 133, 0.30)",
         topFillColor2: "rgba(251, 113, 133, 0.04)",
-        bottomLineColor: "#a78bfa",
+        bottomLineColor: isDark ? "#a78bfa" : "#7c3aed",
         bottomFillColor1: "rgba(167, 139, 250, 0.04)",
         bottomFillColor2: "rgba(167, 139, 250, 0.24)",
         lineWidth: 2,
@@ -374,7 +384,7 @@ export function UnifiedVolatilityChart({
       );
       vvixSeries.createPriceLine({
         price: 100,
-        color: "rgba(148, 163, 184, 0.5)",
+        color: isDark ? "rgba(148, 163, 184, 0.5)" : "rgba(100, 116, 139, 0.55)",
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
         axisLabelVisible: true,
@@ -382,7 +392,7 @@ export function UnifiedVolatilityChart({
       });
       vvixSeries.createPriceLine({
         price: 110,
-        color: "rgba(251, 113, 133, 0.25)",
+        color: isDark ? "rgba(251, 113, 133, 0.25)" : "rgba(225, 29, 72, 0.3)",
         lineWidth: 1,
         lineStyle: LineStyle.Dotted,
         axisLabelVisible: false,
@@ -390,7 +400,7 @@ export function UnifiedVolatilityChart({
       });
       vvixSeries.createPriceLine({
         price: 80,
-        color: "rgba(167, 139, 250, 0.25)",
+        color: isDark ? "rgba(167, 139, 250, 0.25)" : "rgba(124, 58, 237, 0.3)",
         lineWidth: 1,
         lineStyle: LineStyle.Dotted,
         axisLabelVisible: false,
@@ -399,7 +409,7 @@ export function UnifiedVolatilityChart({
 
       if (showVvixVixOverlay) {
         const vvixVixSeries = pane2.addSeries(LineSeries, {
-          color: "rgba(244, 114, 182, 0.85)",
+          color: vixColor,
           lineWidth: 1,
           priceScaleId: "left",
           priceLineVisible: false,
@@ -471,6 +481,7 @@ export function UnifiedVolatilityChart({
     showTermLegsOverlay,
     showTermSpyOverlay,
     showVvixVixOverlay,
+    isDark,
   ]);
 
   const activeDate =
@@ -494,16 +505,16 @@ export function UnifiedVolatilityChart({
   const isBackwardation = activeTermVal !== null && activeTermVal < -0.05;
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-[#0f1420] overflow-hidden">
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1420] overflow-hidden">
       {/* Unified 3-Panel Live Readout Header */}
-      <div className="border-b border-slate-800 bg-[#0b0f19]/90 px-3.5 py-2.5 space-y-1.5 text-xs">
+      <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0b0f19]/90 px-3.5 py-2.5 space-y-1.5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-100">
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
               Synchronized Volatility Panels
             </span>
             {activeDate && (
-              <span className="rounded bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] text-sky-300">
+              <span className="rounded bg-slate-200 dark:bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] text-sky-700 dark:text-sky-300">
                 {activeDate}
               </span>
             )}
@@ -515,8 +526,8 @@ export function UnifiedVolatilityChart({
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-2 pt-0.5">
           {/* Panel 1 Readout */}
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-lg border border-slate-800/80 bg-[#0f1420]/80 px-2.5 py-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-lg border border-slate-200 dark:border-slate-800/80 bg-white/90 dark:bg-[#0f1420]/80 px-2.5 py-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               1 · Corr ({windowDays}D)
             </span>
             {activeCorr ? (
@@ -524,19 +535,23 @@ export function UnifiedVolatilityChart({
                 {activeCorr.rolling_corr !== null && (
                   <span
                     className={`font-mono font-semibold ${
-                      activeCorr.rolling_corr <= 0 ? "text-sky-400" : "text-amber-400"
+                      activeCorr.rolling_corr <= 0
+                        ? "text-sky-600 dark:text-sky-400"
+                        : "text-amber-600 dark:text-amber-400"
                     }`}
                   >
                     r={activeCorr.rolling_corr.toFixed(3)}
                   </span>
                 )}
-                <span className="font-mono text-slate-200">
+                <span className="font-mono text-slate-800 dark:text-slate-200">
                   SPY ${activeCorr.spy_close.toFixed(2)}
                 </span>
                 {activeCorr.spy_return_pct !== null && (
                   <span
                     className={`font-mono ${
-                      activeCorr.spy_return_pct >= 0 ? "text-emerald-400" : "text-rose-400"
+                      activeCorr.spy_return_pct >= 0
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-rose-600 dark:text-rose-400"
                     }`}
                   >
                     {activeCorr.spy_return_pct >= 0 ? "+" : ""}
@@ -546,14 +561,16 @@ export function UnifiedVolatilityChart({
                 {activeCorr.vix_change !== null && (
                   <span
                     className={`font-mono ${
-                      activeCorr.vix_change >= 0 ? "text-rose-400" : "text-emerald-400"
+                      activeCorr.vix_change >= 0
+                        ? "text-rose-600 dark:text-rose-400"
+                        : "text-emerald-600 dark:text-emerald-400"
                     }`}
                   >
                     ΔVIX {activeCorr.vix_change >= 0 ? "+" : ""}
                     {activeCorr.vix_change.toFixed(2)}
                   </span>
                 )}
-                <span className="font-mono text-pink-300">
+                <span className="font-mono text-pink-600 dark:text-pink-300">
                   VIX {activeCorr.vix_close.toFixed(2)}
                 </span>
               </>
@@ -563,8 +580,8 @@ export function UnifiedVolatilityChart({
           </div>
 
           {/* Panel 2 Readout */}
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-lg border border-slate-800/80 bg-[#0f1420]/80 px-2.5 py-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-lg border border-slate-200 dark:border-slate-800/80 bg-white/90 dark:bg-[#0f1420]/80 px-2.5 py-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               2 · {metricSource === "vx" ? "VX (M2−M1)" : "VIX3M−VIX"}
             </span>
             {activeTerm && activeTermVal !== null ? (
@@ -572,17 +589,19 @@ export function UnifiedVolatilityChart({
                 <span
                   className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
                     isContango
-                      ? "bg-emerald-500/20 text-emerald-300"
+                      ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
                       : isBackwardation
-                        ? "bg-rose-500/20 text-rose-300"
-                        : "bg-slate-700/60 text-slate-300"
+                        ? "bg-rose-500/20 text-rose-700 dark:text-rose-300"
+                        : "bg-slate-200 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300"
                   }`}
                 >
                   {isContango ? "Contango" : isBackwardation ? "Backw." : "Flat"}
                 </span>
                 <span
                   className={`font-mono font-semibold ${
-                    activeTermVal >= 0 ? "text-emerald-400" : "text-rose-400"
+                    activeTermVal >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400"
                   }`}
                 >
                   {activeTermVal >= 0 ? "+" : ""}
@@ -592,12 +611,12 @@ export function UnifiedVolatilityChart({
                 {metricSource === "vx" &&
                   activeTerm.vx1_settle !== null &&
                   activeTerm.vx2_settle !== null && (
-                    <span className="font-mono text-slate-300">
-                      <span className="text-sky-400">
+                    <span className="font-mono text-slate-700 dark:text-slate-300">
+                      <span className="text-sky-600 dark:text-sky-400">
                         {activeTerm.vx1_settle.toFixed(2)}
                       </span>
                       →
-                      <span className="text-violet-400">
+                      <span className="text-violet-600 dark:text-violet-400">
                         {activeTerm.vx2_settle.toFixed(2)}
                       </span>
                     </span>
@@ -609,15 +628,17 @@ export function UnifiedVolatilityChart({
           </div>
 
           {/* Panel 3 Readout */}
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-lg border border-slate-800/80 bg-[#0f1420]/80 px-2.5 py-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-lg border border-slate-200 dark:border-slate-800/80 bg-white/90 dark:bg-[#0f1420]/80 px-2.5 py-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               3 · VVIX
             </span>
             {activeVvix ? (
               <>
                 <span
                   className={`font-mono font-semibold ${
-                    activeVvix.close > 100 ? "text-rose-400" : "text-violet-300"
+                    activeVvix.close > 100
+                      ? "text-rose-600 dark:text-rose-400"
+                      : "text-violet-700 dark:text-violet-300"
                   }`}
                 >
                   {activeVvix.close.toFixed(2)}
@@ -625,7 +646,9 @@ export function UnifiedVolatilityChart({
                 {activeVvix.change !== null && (
                   <span
                     className={`font-mono ${
-                      activeVvix.change >= 0 ? "text-rose-400" : "text-emerald-400"
+                      activeVvix.change >= 0
+                        ? "text-rose-600 dark:text-rose-400"
+                        : "text-emerald-600 dark:text-emerald-400"
                     }`}
                   >
                     {activeVvix.change >= 0 ? "+" : ""}
@@ -637,8 +660,8 @@ export function UnifiedVolatilityChart({
                 <span
                   className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
                     activeVvix.close > 100
-                      ? "bg-rose-500/20 text-rose-300"
-                      : "bg-violet-500/20 text-violet-300"
+                      ? "bg-rose-500/20 text-rose-700 dark:text-rose-300"
+                      : "bg-violet-500/20 text-violet-700 dark:text-violet-300"
                   }`}
                 >
                   {activeVvix.close > 100 ? "Elevated" : "Normal"}

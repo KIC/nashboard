@@ -40,3 +40,7 @@
 10. **Unified Multi-Pane Volatility Chart (`chart.addPane()`) + Full-Chart Crosshair**
     - *Decision*: Render Volatility panels inside a single native `lightweight-charts` v5 multi-pane `UnifiedVolatilityChart` (`Pane 0`: SPY/ΔVIX Correlation, `Pane 1`: VX/VIX3M Term Structure, `Pane 2`: `^VVIX`), padded across a shared `alignedDates` union with `WhitespaceData` and fitted with a crisp dashed full-chart crosshair (also enabled on `TradingChart.tsx`).
     - *Why*: Separate chart instances with independent left/right price-scale widths cannot guarantee pixel-identical horizontal alignment when overlays differ across panels; a single multi-pane chart shares one `timeScale`, one unified crosshair, and draggable panel dividers natively.
+
+11. **Automatic OS/Browser Light & Dark Theme (`prefers-color-scheme`)**
+    - *Decision*: Remove the static `class="dark"` from `frontend/index.html`, declare `color-scheme: light dark` in `index.html` and `src/index.css`, rely on Tailwind CSS v4's native `@media (prefers-color-scheme: dark)` `dark:` variant across all UI components, and sync canvas/SVG elements (`TradingChart.tsx`, `UnifiedVolatilityChart`, `TopicStreamgraph.tsx`, `HeatmapTab.tsx`) live via `usePrefersDark()` (`src/hooks/useTheme.ts`).
+    - *Why*: Matches OS and browser appearance automatically with zero flash of wrong theme on load and live updates when the user toggles system appearance, without needing a manual theme switcher or persisted override state.

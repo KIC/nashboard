@@ -23,7 +23,13 @@ class HeatmapConfig(BaseModel):
     schedule_timezone: str = "UTC"
     max_article_age_hours: int = 36
     history_max_topics: int = 8
+    max_items_per_outlet: int = 8
+    max_headlines_per_run: int = 90
     outlets: list[OutletInfo] = Field(default_factory=lambda: list(DEFAULT_OUTLETS))
+
+    @property
+    def regions(self) -> list[str]:
+        return list(dict.fromkeys(o.region for o in self.outlets))
 
 
 class NewsConfig(BaseModel):
@@ -122,6 +128,8 @@ class Settings(BaseSettings):
     heatmap_refresh_hours: int = 6
     heatmap_max_article_age_hours: int = 36
     heatmap_history_max_topics: int = 8
+    heatmap_max_items_per_outlet: int = 8
+    heatmap_max_headlines_per_run: int = 90
     schedule_reference_time: str = "06:00"
     schedule_timezone: str = "UTC"
     index_cache_ttl_seconds: int = 900
@@ -196,7 +204,7 @@ def _parse_heatmap_outlets(raw_outlets: Any, cfg_path: Path) -> list[OutletInfo]
         logger.warning("'outlets' must be a list in %s; using default outlets", cfg_path)
         return list(DEFAULT_OUTLETS)
 
-    region_map = {r.lower(): r for r in REGIONS}
+    region_case_map = {r.lower(): r for r in REGIONS}
     outlets: list[OutletInfo] = []
     seen_ids: dict[str, int] = {}
 
@@ -210,10 +218,10 @@ def _parse_heatmap_outlets(raw_outlets: Any, cfg_path: Path) -> list[OutletInfo]
         name = str(entry.get("name") or "").strip()
         rss_url = str(entry.get("rss_url") or "").strip()
         raw_region = str(entry.get("region") or "").strip()
-        canonical_region = region_map.get(raw_region.lower())
-        if not name or not rss_url or canonical_region is None:
+        if not name or not rss_url or not raw_region:
             logger.warning("Skipping malformed outlet entry %r in %s", entry, cfg_path)
             continue
+        canonical_region = region_case_map.setdefault(raw_region.lower(), raw_region)
 
         raw_id = str(entry.get("id") or "").strip()
         base_id = raw_id or (re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "outlet")
@@ -228,7 +236,7 @@ def _parse_heatmap_outlets(raw_outlets: Any, cfg_path: Path) -> list[OutletInfo]
             OutletInfo(
                 id=outlet_id,
                 name=name,
-                region=canonical_region,  # type: ignore[arg-type]
+                region=canonical_region,
                 country=country,
                 rss_url=rss_url,
                 homepage_url=homepage_url,
@@ -248,6 +256,8 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
         schedule_timezone=settings.schedule_timezone,
         max_article_age_hours=settings.heatmap_max_article_age_hours,
         history_max_topics=max(0, int(settings.heatmap_history_max_topics)),
+        max_items_per_outlet=max(1, int(settings.heatmap_max_items_per_outlet)),
+        max_headlines_per_run=max(0, int(settings.heatmap_max_headlines_per_run)),
         outlets=list(DEFAULT_OUTLETS),
     )
     if not cfg_path.is_file():
@@ -261,6 +271,18 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
             fallback.history_max_topics
             if raw_max_topics is None
             else max(0, int(raw_max_topics))
+        )
+        raw_max_per_outlet = raw.get("max_items_per_outlet")
+        max_items_per_outlet = (
+            fallback.max_items_per_outlet
+            if raw_max_per_outlet is None
+            else max(1, int(raw_max_per_outlet))
+        )
+        raw_max_headlines = raw.get("max_headlines_per_run")
+        max_headlines_per_run = (
+            fallback.max_headlines_per_run
+            if raw_max_headlines is None
+            else max(0, int(raw_max_headlines))
         )
         outlets = (
             _parse_heatmap_outlets(raw.get("outlets"), cfg_path)
@@ -280,6 +302,8 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
                 raw.get("max_article_age_hours", fallback.max_article_age_hours)
             ),
             history_max_topics=history_max_topics,
+            max_items_per_outlet=max_items_per_outlet,
+            max_headlines_per_run=max_headlines_per_run,
             outlets=outlets,
         )
     except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:

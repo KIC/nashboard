@@ -3,7 +3,12 @@ services:
     image: ${NASHBOARD_IMAGE:-ghcr.io/kic/nashboard:latest}
     container_name: nashboard
     ports:
-      - "${PORT:-8000}:8000"
+      - "127.0.0.1:${PORT:-8000}:8000"
+    networks:
+      default: {}
+      public:
+        aliases:
+          - nashboard
     env_file:
       - .env
     environment:
@@ -30,3 +35,7 @@ services:
       retries: 3
       start_period: 15s
     restart: unless-stopped
+
+networks:
+  public:
+    external: true
