@@ -44,7 +44,7 @@ nashboard/
     ├── AGENTS.md
     ├── package.json, pnpm-lock.yaml, pnpm-workspace.yaml
     └── src/
-        ├── App.tsx                        # 4-tab navigation + header health status
+        ├── App.tsx                        # Responsive 4-tab navigation (mobile hamburger) + header health status
         ├── api/client.ts                  # Typed REST client
         ├── hooks/useTheme.ts              # OS/browser prefers-color-scheme listener hook
         ├── types/index.ts                 # Shared TS interfaces mirroring backend/app/models.py
