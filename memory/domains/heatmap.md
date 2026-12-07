@@ -1,7 +1,7 @@
 # Domain: Global News Heatmap (Tab 2 — "Heatmap")
 
 ## Key Files
-- RSS outlets catalog: `config/heatmap.yaml` (`outlets:` list, 35 outlets across YAML-driven regions `USA`, `Europe`, `Asia`, `Rest`, `FX` — adding any custom `region:` automatically drives Treemap boxes, Table columns, Streamgraph series, and filter options; includes `zerohedge_geo` with `url_contains: /geopolitical/`, `arirang` & `taiwanplus` under `Asia`, and 10 FX feeds `investinglive`, `fxstreet`, `marketwatch`, `investing_com`, `bloomberg_markets`, `cnbc_finance`, `wsj_markets`, `ft`, `economist_finance`, `bbc_business` under `FX`), with `backend/app/services/outlets.py` (`DEFAULT_OUTLETS`) as fallback when omitted.
+- RSS outlets catalog: `config/heatmap.yaml` (`outlets:` list, 36 outlets across YAML-driven regions `USA`, `Europe`, `Asia`, `Rest`, `FX` — adding any custom `region:` automatically drives Treemap boxes, Table columns, Streamgraph series, and filter options; includes `zerohedge_geo` with `url_contains: /geopolitical/`, `arirang` & `taiwanplus` under `Asia`, and 11 FX feeds `investinglive`, `fxstreet`, `marketwatch`, `investing_com`, `bloomberg_markets`, `cnbc_finance`, `wsj_markets`, `ft`, `economist_finance`, `bbc_business`, `actionforex` under `FX`), with `backend/app/services/outlets.py` (`DEFAULT_OUTLETS`) as fallback when omitted.
 - Collection, freshness & aggregation: `backend/app/services/heatmap.py`.
 - Two-pass LLM clustering: `backend/app/services/openrouter.py` (`discover_story_topics`, `cluster_and_score_headlines`, `_parse_assignments_json`).
 - Config & API: `config/heatmap.yaml`, `backend/app/routers/heatmap.py`.

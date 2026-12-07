@@ -343,10 +343,10 @@ def test_heatmap_router_uses_yaml_history_max_topics(tmp_path: Path, monkeypatch
 def test_load_heatmap_config_outlets_yaml_and_live_reload(tmp_path: Path):
     from app.services.outlets import DEFAULT_OUTLETS
 
-    # Real repo config/heatmap.yaml must load all 35 outlets (22 defaults + ZeroHedge Geo + Arirang TV + Taiwan+ + 10 FX)
+    # Real repo config/heatmap.yaml must load all 36 outlets (22 defaults + ZeroHedge Geo + Arirang TV + Taiwan+ + 11 FX)
     repo_heatmap_yaml = Path(__file__).resolve().parents[2] / "config" / "heatmap.yaml"
     repo_cfg = load_heatmap_config(Settings(heatmap_config_path=str(repo_heatmap_yaml)))
-    assert len(repo_cfg.outlets) == 35
+    assert len(repo_cfg.outlets) == 36
     by_id = {o.id: o for o in repo_cfg.outlets}
     for d in DEFAULT_OUTLETS:
         assert d.id in by_id
@@ -363,6 +363,7 @@ def test_load_heatmap_config_outlets_yaml_and_live_reload(tmp_path: Path):
         "ft": "https://www.ft.com/rss/home/international",
         "economist_finance": "https://www.economist.com/finance-and-economics/rss.xml",
         "bbc_business": "https://feeds.bbci.co.uk/news/business/rss.xml",
+        "actionforex": "https://www.actionforex.com/category/action-insight/market-overview/feed/",
     }
     for outlet_id, expected_url in expected_fx_urls.items():
         assert by_id[outlet_id].rss_url == expected_url

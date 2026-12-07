@@ -284,6 +284,13 @@ outlets:
     rss_url: https://feeds.bbci.co.uk/news/business/rss.xml
     homepage_url: https://www.bbc.com/news/business
 
+  - id: actionforex
+    name: ActionForex
+    region: FX
+    country: Global
+    rss_url: https://www.actionforex.com/category/action-insight/market-overview/feed/
+    homepage_url: https://www.actionforex.com/category/action-insight/market-overview/
+
   # Additional verified free FX RSS feeds you can enable as needed:
   # - https://investinglive.com/feed/forex
   # - https://investinglive.com/feed/centralbank
