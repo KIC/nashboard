@@ -228,6 +228,62 @@ outlets:
     rss_url: https://www.fxstreet.com/rss/news
     homepage_url: https://www.fxstreet.com/news
 
+  - id: marketwatch
+    name: MarketWatch
+    region: FX
+    country: USA
+    rss_url: https://feeds.marketwatch.com/marketwatch/bulletins
+    homepage_url: https://www.marketwatch.com
+
+  - id: investing_com
+    name: Investing.com
+    region: FX
+    country: Global
+    rss_url: https://www.investing.com/rss/news_25.rss
+    homepage_url: https://www.investing.com/news/
+
+  - id: bloomberg_markets
+    name: Bloomberg Markets
+    region: FX
+    country: USA
+    rss_url: https://feeds.bloomberg.com/markets/news.rss
+    homepage_url: https://www.bloomberg.com/markets
+
+  - id: cnbc_finance
+    name: CNBC Finance
+    region: FX
+    country: USA
+    rss_url: https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664
+    homepage_url: https://www.cnbc.com/finance/
+
+  - id: wsj_markets
+    name: WSJ Markets
+    region: FX
+    country: USA
+    rss_url: https://feeds.content.dowjones.io/public/rss/RSSMarketsMain
+    homepage_url: https://www.wsj.com/finance
+
+  - id: ft
+    name: Financial Times
+    region: FX
+    country: UK
+    rss_url: https://www.ft.com/rss/home/international
+    homepage_url: https://www.ft.com
+
+  - id: economist_finance
+    name: The Economist Finance
+    region: FX
+    country: UK
+    rss_url: https://www.economist.com/finance-and-economics/rss.xml
+    homepage_url: https://www.economist.com/finance-and-economics
+
+  - id: bbc_business
+    name: BBC Business
+    region: FX
+    country: UK
+    rss_url: https://feeds.bbci.co.uk/news/business/rss.xml
+    homepage_url: https://www.bbc.com/news/business
+
   # Additional verified free FX RSS feeds you can enable as needed:
   # - https://investinglive.com/feed/forex
   # - https://investinglive.com/feed/centralbank
