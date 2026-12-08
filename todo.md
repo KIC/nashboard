@@ -1,0 +1,1 @@
+- add clerk auth login for 50k users for free, guide me through the process, i have already registred
