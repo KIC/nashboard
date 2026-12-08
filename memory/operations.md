@@ -31,11 +31,22 @@ YAML configs are read fresh from disk by `app/config.py` — host edits take eff
 ### `config/ratios.yaml`
 Configurable watchlist ratios (`ratios:` list) for the **Ratios** box on the **Indices** tab. Accepts mapping entries (`numerator`, `denominator`, optional `name`, `description`, `id`), `expression: "A/B"` mappings, or bare `"A/B"` strings. Pre-configured defaults: `GDX/GLD`, `SPY/GLD`, `LBR=F/GLD`, `GLD/SLV`.
 
+### `config/sp500.yaml`
+| Field | Default | Purpose |
+| :--- | :--- | :--- |
+| `refresh_hours` | `4` | Cadence in hours between scheduled S&P 500 bar syncs (`0` disables) |
+| `schedule_reference_time` | `"21:30"` | Wall-clock anchor `"HH:MM"` |
+| `schedule_timezone` | `UTC` | IANA timezone for recurring sync slots |
+| `history_days` | `365` | Calendar days of daily OHLCV history seeded & retained |
+| `history_max_tickers` | `12` | Max top-ranked tickers plotted in Flow Streamgraph (`0` = up to 25) |
+| `metadata_refresh_hours` | `24` | Constituent roster & `fast_info` market-cap/shares refresh cadence |
+| `color_saturation_pct` | `3.0` | Daily return (%) at which green/red color intensity reaches 100% |
+
 ## Environment Variables (`.env`)
 See `.env.example` for template keys (never commit or inspect `.env` in logs):
 - `OR_API_KEY` — OpenRouter API key (enables schedulers & `web_search`).
-- `ADMIN_API_TOKEN` — Optional secret enabling `X-Admin-Token` access to `POST /api/news/generate` and `POST /api/heatmap/collect` (when empty, both endpoints return `403`).
-- `DB_PATH`, `NEWS_PROMPT_PATH`, `NEWS_CONFIG_PATH`, `HEATMAP_CONFIG_PATH`, `RATIOS_CONFIG_PATH`, `STATIC_DIR`, `INDEX_CACHE_TTL_SECONDS`.
+- `ADMIN_API_TOKEN` — Optional secret enabling `X-Admin-Token` access to `POST /api/news/generate`, `POST /api/heatmap/collect`, and `POST /api/sp500/sync` (when empty, all three endpoints return `403`).
+- `DB_PATH`, `NEWS_PROMPT_PATH`, `NEWS_CONFIG_PATH`, `HEATMAP_CONFIG_PATH`, `RATIOS_CONFIG_PATH`, `SP500_CONFIG_PATH`, `STATIC_DIR`, `INDEX_CACHE_TTL_SECONDS`.
 
 ## Persistence & Backups (`./data:/app/data`)
 - `./data/nashboard.db` (+ `-wal` / `-shm`) is bind-mounted on the host. Back up safely using SQLite's online backup (`sqlite3 data/nashboard.db ".backup 'backup.db'"`).
@@ -47,5 +58,5 @@ See `.env.example` for template keys (never commit or inspect `.env` in logs):
   - `.github/workflows/ci.yml`: Runs backend (`uv run ruff check app tests`, `pytest -v`) and frontend (`pnpm exec tsc --noEmit`, `pnpm build`) on every open `pull_request` to verify mergeability.
   - `.github/workflows/docker-publish.yml`: Triggers **only** on `push` / merge to `master`; runs `check` and then builds & pushes `linux/amd64` to `ghcr.io/kic/nashboard` (no PR or non-`master` image pushes).
   - First push note: verify GHCR package visibility is set to **Public** so production `pull` requires no token.
-- **Background Market Sync (`app/main.py`, `sync_market_history`)**:
-  - `AsyncIOScheduler` runs unconditionally (even when `OR_API_KEY` is unset) to incrementally sync the 18 World Indices, configured Ratio component tickers, `SPY`, `^VIX`, `^VIX3M`, and CBOE VX futures every 4h (plus a 10s startup catch-up outside `pytest`), automatically healing any multi-day downtime gaps without re-downloading full history.
+- **Background Market Sync (`app/main.py`, `sync_market_history`, `sync_sp500_data`)**:
+  - `AsyncIOScheduler` runs unconditionally (even when `OR_API_KEY` is unset) to incrementally sync the 18 World Indices, configured Ratio component tickers, `SPY`, `^VIX`, `^VIX3M`, and CBOE VX futures every 4h (plus a 10s startup catch-up outside `pytest`), and syncs S&P 500 constituents + daily bars on `config/sp500.yaml`'s wall-clock schedule (plus a 20s startup catch-up when stale outside `pytest`), healing multi-day downtime gaps automatically.

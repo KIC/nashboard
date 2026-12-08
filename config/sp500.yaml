@@ -1,0 +1,23 @@
+# Scheduled S&P 500 Relative Dollar-Volume Flow Heatmap configuration.
+# Mounted read-only at /app/config/sp500.yaml — edits apply automatically.
+
+# Interval in hours between scheduled S&P 500 EOD bar delta syncs (0 disables scheduled runs).
+refresh_hours: 4
+
+# Wall-clock reference time ("HH:MM") anchoring recurring sync slots.
+schedule_reference_time: "21:30"
+
+# IANA timezone name for schedule_reference_time.
+schedule_timezone: UTC
+
+# Calendar days of daily OHLCV history seeded and retained for S&P 500 constituents.
+history_days: 365
+
+# Maximum number of top-ranked tickers (by |net relative flow %|) shown in the Historic Evolution Streamgraph.
+history_max_tickers: 12
+
+# How often (hours) to refresh the S&P 500 constituent roster and market-cap/shares metadata.
+metadata_refresh_hours: 24
+
+# Daily price move (%) at which tile/ribbon green/red intensity reaches full saturation.
+color_saturation_pct: 3.0

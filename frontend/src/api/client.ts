@@ -11,6 +11,10 @@ import type {
   OutletInfo,
   RatioQuote,
   SnapshotSummary,
+  Sp500ConfigResponse,
+  Sp500HeatmapResponse,
+  Sp500HistoryResponse,
+  Sp500StockDetailResponse,
   VolatilityOverviewResponse,
 } from "../types";
 
@@ -137,4 +141,43 @@ export const api = {
       `/api/volatility/overview?${qs.toString()}`
     );
   },
+
+  // Tab: S&P 500 Flow
+  getSp500Config: () => requestJson<Sp500ConfigResponse>("/api/sp500/config"),
+  getSp500Heatmap: (params: {
+    timeframe: string;
+    sector?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams({ timeframe: params.timeframe });
+    if (params.sector && params.sector !== "ALL") {
+      qs.set("sector", params.sector);
+    }
+    if (params.limit && params.limit > 0) {
+      qs.set("limit", String(params.limit));
+    }
+    return requestJson<Sp500HeatmapResponse>(`/api/sp500/heatmap?${qs.toString()}`);
+  },
+  getSp500History: (params: {
+    timeframe: string;
+    window_days: number;
+    sector?: string;
+    tickers?: string[];
+  }) => {
+    const qs = new URLSearchParams({
+      timeframe: params.timeframe,
+      window_days: String(params.window_days),
+    });
+    if (params.sector && params.sector !== "ALL") {
+      qs.set("sector", params.sector);
+    }
+    if (params.tickers && params.tickers.length > 0) {
+      qs.set("tickers", params.tickers.join(","));
+    }
+    return requestJson<Sp500HistoryResponse>(`/api/sp500/history?${qs.toString()}`);
+  },
+  getSp500StockDetail: (symbol: string, timeframe: string) =>
+    requestJson<Sp500StockDetailResponse>(
+      `/api/sp500/stock/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}`
+    ),
 };

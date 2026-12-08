@@ -71,6 +71,18 @@ class RatiosConfig(BaseModel):
     ratios: list[RatioItem]
 
 
+class Sp500Config(BaseModel):
+    """S&P 500 relative dollar-volume flow config loaded fresh from bind-mounted YAML."""
+
+    refresh_hours: int = 4
+    schedule_reference_time: str = "21:30"
+    schedule_timezone: str = "UTC"
+    history_days: int = 365
+    history_max_tickers: int = 12
+    metadata_refresh_hours: int = 24
+    color_saturation_pct: float = 3.0
+
+
 DEFAULT_RATIOS: list[RatioItem] = [
     RatioItem(
         id=make_ratio_id("GDX", "GLD"),
@@ -122,6 +134,7 @@ class Settings(BaseSettings):
     news_config_path: str = "../config/news.yaml"
     heatmap_config_path: str = "../config/heatmap.yaml"
     ratios_config_path: str = "../config/ratios.yaml"
+    sp500_config_path: str = "../config/sp500.yaml"
     static_dir: str = "../frontend/dist"
     news_refresh_hours: int = 6
     news_lookback_days: int = 1
@@ -173,6 +186,10 @@ class Settings(BaseSettings):
     @property
     def resolved_ratios_config_path(self) -> Path:
         return self._resolve_config_path(self.ratios_config_path, "ratios.yaml")
+
+    @property
+    def resolved_sp500_config_path(self) -> Path:
+        return self._resolve_config_path(self.sp500_config_path, "sp500.yaml")
 
     @property
     def resolved_static_dir(self) -> Path:
@@ -440,6 +457,48 @@ def load_ratios_config(settings: Settings) -> RatiosConfig:
             )
 
         return RatiosConfig(ratios=items)
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
+        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
+        return fallback
+
+
+def load_sp500_config(settings: Settings) -> Sp500Config:
+    """Read S&P 500 flow config from disk on demand so host edits apply immediately."""
+    cfg_path = settings.resolved_sp500_config_path
+    fallback = Sp500Config()
+    if not cfg_path.is_file():
+        return fallback
+    try:
+        raw = _load_yaml_mapping(cfg_path)
+        if raw is None:
+            return fallback
+        raw_max_tickers = raw.get("history_max_tickers")
+        history_max_tickers = (
+            fallback.history_max_tickers
+            if raw_max_tickers is None
+            else max(0, int(raw_max_tickers))
+        )
+        raw_sat = raw.get("color_saturation_pct")
+        color_saturation_pct = (
+            fallback.color_saturation_pct
+            if raw_sat is None
+            else max(0.1, float(raw_sat))
+        )
+        return Sp500Config(
+            refresh_hours=max(0, int(raw.get("refresh_hours", fallback.refresh_hours))),
+            schedule_reference_time=_normalize_reference_time(
+                raw.get("schedule_reference_time"), fallback.schedule_reference_time
+            ),
+            schedule_timezone=str(
+                raw.get("schedule_timezone") or fallback.schedule_timezone
+            ).strip(),
+            history_days=max(30, int(raw.get("history_days", fallback.history_days))),
+            history_max_tickers=history_max_tickers,
+            metadata_refresh_hours=max(
+                1, int(raw.get("metadata_refresh_hours", fallback.metadata_refresh_hours))
+            ),
+            color_saturation_pct=color_saturation_pct,
+        )
     except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
         logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
         return fallback

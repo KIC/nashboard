@@ -1,0 +1,104 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from app.config import get_settings, load_sp500_config
+from app.models import (
+    Sp500ConfigResponse,
+    Sp500HeatmapResponse,
+    Sp500HistoryResponse,
+    Sp500StockDetailResponse,
+    Sp500SyncStatus,
+)
+from app.security import require_admin_token
+from app.services.scheduler import compute_schedule_slots
+from app.services.sp500 import (
+    compute_sp500_heatmap,
+    compute_sp500_history,
+    get_sp500_stock_detail,
+    sync_sp500_data,
+)
+
+router = APIRouter(prefix="/api/sp500", tags=["sp500"])
+
+
+@router.get("/config", response_model=Sp500ConfigResponse)
+def api_sp500_config():
+    settings = get_settings()
+    cfg = load_sp500_config(settings)
+    slots: list[str] = []
+    next_run_at: str | None = None
+    if cfg.refresh_hours > 0:
+        _, next_slot, slots = compute_schedule_slots(
+            cfg.refresh_hours,
+            reference_time=cfg.schedule_reference_time,
+            timezone_name=cfg.schedule_timezone,
+        )
+        next_run_at = next_slot.isoformat()
+    return Sp500ConfigResponse(
+        refresh_hours=cfg.refresh_hours,
+        schedule_reference_time=cfg.schedule_reference_time,
+        schedule_timezone=cfg.schedule_timezone,
+        schedule_slots=slots,
+        next_run_at=next_run_at,
+        history_days=cfg.history_days,
+        history_max_tickers=cfg.history_max_tickers,
+        metadata_refresh_hours=cfg.metadata_refresh_hours,
+        color_saturation_pct=cfg.color_saturation_pct,
+        config_path=str(settings.resolved_sp500_config_path),
+    )
+
+
+@router.get("/heatmap", response_model=Sp500HeatmapResponse)
+def api_sp500_heatmap(
+    timeframe: str = Query(default="1w"),
+    sector: str = Query(default="ALL"),
+    limit: int = Query(default=0, ge=0, le=600),
+):
+    return compute_sp500_heatmap(
+        settings=get_settings(),
+        timeframe=timeframe,
+        sector=sector,
+        limit=limit,
+    )
+
+
+@router.get("/history", response_model=Sp500HistoryResponse)
+def api_sp500_history(
+    timeframe: str = Query(default="1w"),
+    window_days: int = Query(default=5, ge=1, le=30),
+    sector: str = Query(default="ALL"),
+    tickers: str | None = Query(default=None, description="Comma-separated ticker symbols"),
+    max_tickers: int | None = Query(default=None, ge=0, le=50),
+):
+    ticker_list = [t.strip() for t in tickers.split(",") if t.strip()] if tickers else None
+    return compute_sp500_history(
+        settings=get_settings(),
+        timeframe=timeframe,
+        window_days=window_days,
+        sector=sector,
+        tickers=ticker_list,
+        max_tickers=max_tickers,
+    )
+
+
+@router.get("/stock/{symbol}", response_model=Sp500StockDetailResponse)
+def api_sp500_stock_detail(
+    symbol: str,
+    timeframe: str = Query(default="1w"),
+):
+    try:
+        return get_sp500_stock_detail(
+            settings=get_settings(),
+            symbol=symbol,
+            timeframe=timeframe,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/sync",
+    response_model=Sp500SyncStatus,
+    dependencies=[Depends(require_admin_token)],
+)
+async def api_sp500_sync(force: bool = Query(default=False)):
+    return await sync_sp500_data(get_settings(), force=force)

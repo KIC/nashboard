@@ -15,7 +15,8 @@ nashboard/
 ├── config/
 │   ├── news.yaml                          # Scheduled briefing YAML config (mounted :ro)
 │   ├── heatmap.yaml                       # Scheduled heatmap + RSS outlets YAML config (mounted :ro)
-│   └── ratios.yaml                        # Configurable Market Ratios YAML config (mounted :ro)
+│   ├── ratios.yaml                        # Configurable Market Ratios YAML config (mounted :ro)
+│   └── sp500.yaml                         # S&P 500 relative $-volume flow YAML config (mounted :ro)
 ├── prompts/
 │   └── news.prompt                        # User-owned daily briefing template ([DATE], [TODAY])
 ├── data/                                  # Gitignored host SQLite storage (nashboard.db + WAL)
@@ -29,38 +30,45 @@ nashboard/
 │   │   ├── db.py                          # SQLite WAL init_db() & get_conn()
 │   │   ├── models.py                      # Pydantic response/request contracts
 │   │   ├── security.py                    # require_admin_token (X-Admin-Token / 403)
-│   │   ├── routers/                       # news.py, heatmap.py, indices.py, volatility.py
+│   │   ├── routers/                       # news.py, heatmap.py, sp500.py, indices.py, volatility.py
 │   │   └── services/
 │   │       ├── openrouter.py              # Web-search briefing + two-pass LLM clustering
 │   │       ├── news_list.py               # Briefing prompt rendering (t - lookback_days) & archive
 │   │       ├── outlets.py                 # Default 22 global RSS feeds fallback across USA, Europe, Asia, Rest
 │   │       ├── heatmap.py                 # RSS collection, 36h freshness gate, matrix & history agg
+│   │       ├── sp500.py                   # S&P 500 constituent/bar sync & relative $-volume flow math
 │   │       ├── scheduler.py               # Wall-clock reference-time slot & trigger math
 │   │       ├── market_store.py            # Incremental SQLite OHLCV bar store + delta sync
 │   │       ├── indices.py                 # 18 world indices, Ichimoku, up-bar percentiles
 │   │       └── volatility.py              # SPY/ΔVIX rolling corr + CBOE VX futures contango
-│   └── tests/                             # pytest suite (test_news_prompt, test_heatmap_agg, test_indices_math, test_volatility)
+│   └── tests/                             # pytest suite (test_news_prompt, test_heatmap_agg, test_sp500, test_indices_math, test_volatility)
 └── frontend/
     ├── AGENTS.md
     ├── package.json, pnpm-lock.yaml, pnpm-workspace.yaml
     ├── public/                            # favicon.svg, favicon.ico, favicon-32x32.png, apple-touch-icon.png
     └── src/
-        ├── App.tsx                        # Responsive 4-tab navigation (mobile hamburger) + header health status
+        ├── App.tsx                        # Responsive 5-tab navigation (mobile hamburger) + header health status
         ├── api/client.ts                  # Typed REST client
         ├── hooks/useTheme.ts              # OS/browser prefers-color-scheme listener hook
         ├── types/index.ts                 # Shared TS interfaces mirroring backend/app/models.py
         ├── utils/
-│         │   ├── sentiment.ts             # diverging red-slate-green color math
-│         │   └── format.ts                # adaptive price/ratio decimal precision formatting
+        │   ├── sentiment.ts             # diverging red-slate-green color math + streamgraph palettes
+        │   ├── treemap.ts                 # reusable squarified treemap layout engine
+        │   └── format.ts                # adaptive price/ratio & compact USD formatting
         └── components/
             ├── NewsListTab.tsx            # Tab 1: Schedule sidebar, archive, spacious Markdown cards
             ├── HeatmapTab.tsx             # Tab 2: Controls, Treemap/Table switcher, Streamgraph, drawer
-            ├── NewsTreemap.tsx            # Finviz-style squarified Treemap with disagreement gradients
-            ├── TopicStreamgraph.tsx       # SVG Streamgraph (Sentiment & Topic coloring)
-            ├── IndicesTab.tsx             # Tab 3: Watchlist, chart toolbar, percentile & Ichimoku panes
+            ├── NewsTreemap.tsx            # News Heatmap adapter over SquarifiedTreemap
+            ├── TopicStreamgraph.tsx       # News Streamgraph adapter over Streamgraph
+            ├── Sp500Tab.tsx               # Tab 3: S&P 500 Flow Treemap/Table, Streamgraph, Stock drawer
+            ├── Sp500Treemap.tsx           # S&P 500 Flow adapter over SquarifiedTreemap
+            ├── SquarifiedTreemap.tsx      # Shared Finviz-style grouped/flat Treemap container
+            ├── Streamgraph.tsx            # Shared moving-average SVG Streamgraph
+            ├── SegmentedControl.tsx       # Shared segmented button bar
+            ├── IndicesTab.tsx             # Tab 4: Watchlist, chart toolbar, percentile & Ichimoku panes
             ├── TradingChart.tsx           # lightweight-charts v5 candlesticks + Kumo + v5 markers
             ├── ichimokuSeries.ts          # Custom ICustomSeriesPaneView cloud renderer
-            ├── VolatilityTab.tsx          # Tab 4: 5 KPI cards, unified panel controls, curve strip
+            ├── VolatilityTab.tsx          # Tab 5: 5 KPI cards, unified panel controls, curve strip
             └── VolatilityCharts.tsx       # Single 3-pane chart (Correlation + Contango + VVIX) & full crosshair
 ```
 
@@ -79,6 +87,11 @@ nashboard/
 | `POST /api/heatmap/collect` | `X-Admin-Token` (`403` default) | Trigger immediate RSS collection & scoring |
 | `GET /api/heatmap/matrix` | Public | Aggregated topic × region/outlet matrix with articles & disagreement metrics |
 | `GET /api/heatmap/history` | Public | Daily + moving-average time series by topic and by region |
+| `GET /api/sp500/config` | Public | Resolved `config/sp500.yaml`, `schedule_slots`, `next_run_at`, sync thresholds |
+| `GET /api/sp500/heatmap` | Public | S&P 500 relative $-volume flow ranking, sector summary, & sync status |
+| `GET /api/sp500/history` | Public | Rolling MA relative $-volume & weighted-return Streamgraph series |
+| `GET /api/sp500/stock/{symbol}` | Public (`404` if not in `sp500_constituents`) | Stock period flow summary & daily OHLCV/flow breakdown |
+| `POST /api/sp500/sync` | `X-Admin-Token` (`403` default) | Trigger immediate S&P 500 constituent/bar sync |
 | `GET /api/indices/list` | Public | Quotes for the 18 whitelisted `WORLD_INDICES` |
 | `GET /api/indices/{symbol}/history` | Public (`404` if not in `INDEX_MAP`) | OHLCV bars, Ichimoku lines/cloud, up-bar percentile markers |
 | `GET /api/indices/ratios` | Public | Quotes for configured ratios from `config/ratios.yaml` |
@@ -95,4 +108,7 @@ nashboard/
 - **`market_sync_state`** (`symbol`, `interval`, `earliest_date`, `latest_date`, `covered_since`, `has_max_history`, `last_synced_at`, `PRIMARY KEY(symbol, interval)`)
 - **`vx_futures_bars`** (`expiry_date`, `trade_date`, `contract_label`, `open`, `high`, `low`, `close`, `settle`, `volume`, `open_interest`, `PRIMARY KEY(expiry_date, trade_date)`)
 - **`vx_contracts_sync`** (`expiry_date`, `contract_month`, `is_expired`, `last_synced_at`) — marks expired contracts `is_expired=1` permanently.
+- **`sp500_constituents`** (`symbol`, `display_symbol`, `name`, `sector`, `sub_industry`, `market_cap`, `shares_outstanding`, `is_active`, `metadata_synced_at`, `updated_at`) — indexed on `(is_active, sector)`.
+- **`sp500_daily_bars`** (`symbol`, `bar_date`, `open`, `high`, `low`, `close`, `volume`, `PRIMARY KEY(symbol, bar_date)`) — indexed on `(bar_date, symbol)`.
+- **`sp500_sync_state`** (`id = 1`, `constituents_synced_at`, `bars_synced_at`, `latest_bar_date`, `synced_symbol_count`, `total_symbol_count`, `last_error`).
 - **`index_cache`** (`cache_key`, `fetched_at`, `payload_json`) — legacy cache table kept for backwards schema compatibility; `indices.py` now reads `market_bars`.

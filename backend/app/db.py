@@ -114,6 +114,46 @@ CREATE TABLE IF NOT EXISTS vx_contracts_sync (
     is_expired INTEGER NOT NULL DEFAULT 0,
     last_synced_at REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sp500_constituents (
+    symbol TEXT PRIMARY KEY,
+    display_symbol TEXT NOT NULL,
+    name TEXT NOT NULL,
+    sector TEXT NOT NULL,
+    sub_industry TEXT NOT NULL DEFAULT '',
+    market_cap REAL,
+    shares_outstanding REAL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    metadata_synced_at REAL NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sp500_constituents_sector
+    ON sp500_constituents(is_active, sector);
+
+CREATE TABLE IF NOT EXISTS sp500_daily_bars (
+    symbol TEXT NOT NULL,
+    bar_date TEXT NOT NULL,
+    open REAL NOT NULL,
+    high REAL NOT NULL,
+    low REAL NOT NULL,
+    close REAL NOT NULL,
+    volume REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (symbol, bar_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sp500_daily_bars_date
+    ON sp500_daily_bars(bar_date, symbol);
+
+CREATE TABLE IF NOT EXISTS sp500_sync_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    constituents_synced_at REAL NOT NULL DEFAULT 0,
+    bars_synced_at REAL NOT NULL DEFAULT 0,
+    latest_bar_date TEXT,
+    synced_symbol_count INTEGER NOT NULL DEFAULT 0,
+    total_symbol_count INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT
+);
 """
 
 

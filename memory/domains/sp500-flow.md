@@ -1,0 +1,20 @@
+# Domain: S&P 500 Relative Dollar-Volume Flow (Tab 3 — "S&P 500 Flow")
+
+## Key Files
+- Config: `config/sp500.yaml` (`refresh_hours`, `schedule_reference_time`, `schedule_timezone`, `history_days`, `history_max_tickers`, `metadata_refresh_hours`, `color_saturation_pct`).
+- Backend pipeline & analytics: `backend/app/services/sp500.py`, `backend/app/routers/sp500.py`, `backend/app/models.py`, `backend/app/db.py`.
+- Frontend components: `frontend/src/components/Sp500Tab.tsx`, `Sp500Treemap.tsx`, plus DRY shared `SquarifiedTreemap.tsx`, `Streamgraph.tsx`, `SegmentedControl.tsx`, `frontend/src/utils/treemap.ts`, `frontend/src/utils/sentiment.ts`.
+
+## Data Sync Pipeline (`sp500.py`)
+1. **Constituent list**: Primary CSV from `datasets/s-and-p-500-companies` (`httpx` + `csv.DictReader`), fallback Wikipedia `<table id="constituents">` (`html.parser`); maps `.` tickers (`BRK.B` → `BRK-B`) for Yahoo Finance while keeping `display_symbol` for UI display; soft-deactivates removed tickers (`is_active = 0`) without deleting historical bars.
+2. **Metadata**: Threaded `yf.Ticker(sym).fast_info` (`max_workers=8`) populates `market_cap` and `shares_outstanding`, refreshing only missing or stale (`> metadata_refresh_hours`) entries.
+3. **Daily OHLCV bars**: Guarded by `asyncio.Lock` and `needs_recent_delta_sync(..., eod_only=True)` from `market_store.py`. Downloads in 100-ticker `yf.download(..., group_by="ticker", auto_adjust=False)` batches (~15–20s cold 1y seed, ~5–8s incremental 5d delta) into `sp500_daily_bars`.
+
+## Flow & Visualization Math
+- **Daily relative dollar volume**: $\text{rel\_vol}_t = 100 \times \frac{\text{close}_t \times \text{volume}_t}{\text{shares} \times \text{close}_t}$ (falls back to `market_cap` if `shares` is unavailable).
+- **Daily signed flow**: $\text{signed\_flow}_t = \text{sign}(\text{close}_t - \text{close}_{t-1}) \times \text{rel\_vol}_t$.
+- **Treemap tile size & ranking**: $|\sum_{t \in P} \text{signed\_flow}_t|$ (absolute net signed flow %, so pure negative-day names rank faithfully alongside positive-day names).
+- **Treemap tile color**: Cumulative period price move mapped onto Red → Slate → Green (`divergingColor(returnToColorScore(ret, sat * sqrt(K)))`), plus `⚡` indicator when net flow sign diverges from period price return sign (`|net_flow| >= 0.5%`, `|ret| >= 0.25%`).
+- **Streamgraph (`Streamgraph.tsx`)**: Plots top-$N$ configured tickers (`history_max_tickers`, or user-focused tickers, or all 11 GICS sectors) over a parametric `1d–30d` moving-average window (minimum 21 trading days displayed even when ranking by `1D`/`3D`):
+  - **Ribbon thickness** = rolling MA of **gross** daily relative dollar volume (`% of mcap / day`), so heavy disbelief churn stays visible instead of cancelling out.
+  - **Ribbon color** = rolling volume-weighted daily return (supportive emerald vs distribution crimson vs neutral slate on conflicted churn).

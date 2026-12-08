@@ -27,6 +27,7 @@ ENV UV_COMPILE_BYTECODE=1 \
     NEWS_CONFIG_PATH=/app/config/news.yaml \
     HEATMAP_CONFIG_PATH=/app/config/heatmap.yaml \
     RATIOS_CONFIG_PATH=/app/config/ratios.yaml \
+    SP500_CONFIG_PATH=/app/config/sp500.yaml \
     STATIC_DIR=/app/static
 
 COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./

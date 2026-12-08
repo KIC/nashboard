@@ -17,6 +17,7 @@ services:
       - NEWS_CONFIG_PATH=/app/config/news.yaml
       - HEATMAP_CONFIG_PATH=/app/config/heatmap.yaml
       - RATIOS_CONFIG_PATH=/app/config/ratios.yaml
+      - SP500_CONFIG_PATH=/app/config/sp500.yaml
       - STATIC_DIR=/app/static
     volumes:
       - ./data:/app/data

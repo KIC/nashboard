@@ -13,5 +13,6 @@ This directory is the git-tracked architectural and operational memory for **The
 | [decisions.md](decisions.md) | Chronological ADRs & resolved pitfalls | Any major technical choice, bug root cause, or regression guard |
 | [operations.md](operations.md) | YAML configs, scheduler, Docker, Compose, GHCR CI | `config/*.yaml`, env vars, Compose files, GitHub Actions, backups |
 | [domains/news-briefing.md](domains/news-briefing.md) | Tab 1 (**News as List**) implementation details | Briefing prompt rules, `t - lookback_days`, OpenRouter search |
-| [domains/heatmap.md](domains/heatmap.md) | Tab 2 (**Heatmap**) RSS, clustering, Treemap & Streamgraph | `outlets.py`, 36h freshness filter, clustering prompts, UI viz |
-| [domains/markets-volatility.md](domains/markets-volatility.md) | Tabs 3 & 4 (**Indices** & **Volatility**) math & data sync | `market_store.py`, indices list, Ichimoku/up-bars, CBOE VX sync |
+| [domains/heatmap.md](domains/heatmap.md) | Tab 2 (**News Heatmap**) RSS, clustering, Treemap & Streamgraph | `outlets.py`, 36h freshness filter, clustering prompts, UI viz |
+| [domains/sp500-flow.md](domains/sp500-flow.md) | Tab 3 (**S&P 500 Flow**) constituent sync, flow math, Treemap & Streamgraph | `sp500.py`, `config/sp500.yaml`, `Sp500Tab.tsx`, shared Treemap/Streamgraph |
+| [domains/markets-volatility.md](domains/markets-volatility.md) | Tabs 4 & 5 (**Indices** & **Volatility**) math & data sync | `market_store.py`, indices list, Ichimoku/up-bars, CBOE VX sync |

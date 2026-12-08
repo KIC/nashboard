@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   Activity,
+  BarChart3,
   CandlestickChart,
   Flame,
   Menu,
@@ -11,10 +12,11 @@ import { api } from "./api/client";
 import HeatmapTab from "./components/HeatmapTab";
 import IndicesTab from "./components/IndicesTab";
 import NewsListTab from "./components/NewsListTab";
+import Sp500Tab from "./components/Sp500Tab";
 import VolatilityTab from "./components/VolatilityTab";
 import type { HealthResponse } from "./types";
 
-type TabId = "news" | "heatmap" | "indices" | "volatility";
+type TabId = "news" | "heatmap" | "sp500" | "indices" | "volatility";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>("news");
@@ -63,7 +65,8 @@ export default function App() {
 
   const tabs: Array<{ id: TabId; label: string; icon: typeof Newspaper }> = [
     { id: "news", label: "News as List", icon: Newspaper },
-    { id: "heatmap", label: "Heatmap", icon: Flame },
+    { id: "heatmap", label: "News Heatmap", icon: Flame },
+    { id: "sp500", label: "S&P 500 Flow", icon: BarChart3 },
     { id: "indices", label: "Indices", icon: CandlestickChart },
     { id: "volatility", label: "Volatility", icon: Activity },
   ];
@@ -205,6 +208,7 @@ export default function App() {
       <div className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-6">
         {activeTab === "news" && <NewsListTab />}
         {activeTab === "heatmap" && <HeatmapTab />}
+        {activeTab === "sp500" && <Sp500Tab />}
         {activeTab === "indices" && <IndicesTab />}
         {activeTab === "volatility" && <VolatilityTab />}
       </div>
