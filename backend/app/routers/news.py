@@ -48,8 +48,17 @@ def api_list_briefings():
 
 
 @router.get("/briefings/{briefing_date}", response_model=BriefingResponse)
-def api_get_briefing(briefing_date: str, model: str | None = Query(default=None)):
-    briefing = get_briefing(get_settings(), briefing_date=briefing_date, model=model)
+def api_get_briefing(
+    briefing_date: str,
+    model: str | None = Query(default=None),
+    briefing_id: int | None = Query(default=None, alias="id"),
+):
+    briefing = get_briefing(
+        get_settings(),
+        briefing_date=briefing_date,
+        model=model,
+        briefing_id=briefing_id,
+    )
     if not briefing:
         raise HTTPException(status_code=404, detail=f"No cached briefing for {briefing_date}")
     return briefing

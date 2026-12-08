@@ -69,9 +69,14 @@ export const api = {
   // Tab 1: News as List (read-only scheduled archive)
   getNewsConfig: () => requestJson<NewsConfigResponse>("/api/news/config"),
   listBriefings: () => requestJson<BriefingSummary[]>("/api/news/briefings"),
-  getBriefing: (date: string, model?: string) => {
-    const qs = model ? `?model=${encodeURIComponent(model)}` : "";
-    return requestJson<BriefingResponse>(`/api/news/briefings/${encodeURIComponent(date)}${qs}`);
+  getBriefing: (date: string, model?: string, id?: number) => {
+    const qs = new URLSearchParams();
+    if (model) qs.set("model", model);
+    if (id !== undefined) qs.set("id", String(id));
+    const query = qs.toString();
+    return requestJson<BriefingResponse>(
+      `/api/news/briefings/${encodeURIComponent(date)}${query ? `?${query}` : ""}`
+    );
   },
 
   // Tab 2: Heatmap (read-only scheduled archive)

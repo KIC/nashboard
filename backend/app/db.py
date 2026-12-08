@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -11,9 +12,11 @@ CREATE TABLE IF NOT EXISTS briefings (
     prompt_rendered TEXT NOT NULL,
     content_markdown TEXT NOT NULL,
     citations_json TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    UNIQUE(briefing_date, model)
+    created_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_briefings_date_created
+    ON briefings(briefing_date DESC, created_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS heatmap_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -165,6 +168,56 @@ def init_db(db_path: Path) -> None:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.executescript(SCHEMA_SQL)
+
+        briefings_sql_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'briefings'"
+        ).fetchone()
+        if briefings_sql_row and re.search(
+            r"UNIQUE\s*\(\s*briefing_date\s*,\s*model\s*\)",
+            str(briefings_sql_row[0] or ""),
+            re.IGNORECASE,
+        ):
+            orig_count = conn.execute("SELECT COUNT(*) FROM briefings").fetchone()[0]
+            conn.execute("DROP TABLE IF EXISTS briefings_v2;")
+            conn.execute(
+                """
+                CREATE TABLE briefings_v2 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    briefing_date TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    prompt_rendered TEXT NOT NULL,
+                    content_markdown TEXT NOT NULL,
+                    citations_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO briefings_v2 (
+                    id, briefing_date, model, prompt_rendered,
+                    content_markdown, citations_json, created_at
+                )
+                SELECT
+                    id, briefing_date, model, prompt_rendered,
+                    content_markdown, citations_json, created_at
+                FROM briefings
+                """
+            )
+            new_count = conn.execute("SELECT COUNT(*) FROM briefings_v2").fetchone()[0]
+            if new_count != orig_count:
+                raise RuntimeError(
+                    f"Briefings table migration count mismatch: expected {orig_count}, got {new_count}"
+                )
+            conn.execute("DROP TABLE briefings;")
+            conn.execute("ALTER TABLE briefings_v2 RENAME TO briefings;")
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_briefings_date_created
+                    ON briefings(briefing_date DESC, created_at DESC, id DESC)
+                """
+            )
+
         cols = {
             row[1]
             for row in conn.execute("PRAGMA table_info(sp500_constituents)").fetchall()

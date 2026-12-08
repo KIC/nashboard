@@ -25,7 +25,11 @@ export default function NewsListTab() {
         const list = await api.listBriefings();
         setHistory(list);
         if (list.length > 0) {
-          const latest = await api.getBriefing(list[0].briefing_date, list[0].model);
+          const latest = await api.getBriefing(
+            list[0].briefing_date,
+            list[0].model,
+            list[0].id
+          );
           setBriefing(latest);
         }
       } catch (err) {
@@ -41,7 +45,7 @@ export default function NewsListTab() {
   const handleSelectCached = async (item: BriefingSummary) => {
     setError(null);
     try {
-      const data = await api.getBriefing(item.briefing_date, item.model);
+      const data = await api.getBriefing(item.briefing_date, item.model, item.id);
       setBriefing(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load briefing");
@@ -128,9 +132,11 @@ export default function NewsListTab() {
           ) : (
             <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
               {history.map((item) => {
-                const isActive =
-                  briefing?.briefing_date === item.briefing_date &&
-                  briefing?.model === item.model;
+                const isActive = briefing?.id === item.id;
+                const timeLabel = new Date(item.created_at).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                });
                 return (
                   <button
                     key={item.id}
@@ -142,7 +148,12 @@ export default function NewsListTab() {
                     }`}
                   >
                     <div className="flex items-center justify-between text-xs font-medium text-slate-800 dark:text-slate-200">
-                      <span>{item.briefing_date}</span>
+                      <span>
+                        {item.briefing_date}{" "}
+                        <span className="font-mono text-[10.5px] font-normal text-slate-500 dark:text-slate-400">
+                          {timeLabel}
+                        </span>
+                      </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
                         {item.citation_count} sources
                       </span>

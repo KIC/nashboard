@@ -81,7 +81,7 @@ nashboard/
 | `GET /api/health` | Public | Server readiness, `openrouter_configured`, `default_model` |
 | `GET /api/news/config` | Public | Resolved `config/news.yaml`, computed `schedule_slots`, `next_run_at`, `lookback_days` |
 | `GET /api/news/briefings` | Public | Cached daily briefings metadata list |
-| `GET /api/news/briefings/{briefing_date}` | Public | Full Markdown briefing, rendered prompt, and web-search citations |
+| `GET /api/news/briefings/{briefing_date}` | Public | Full Markdown briefing, rendered prompt, and citations (optional `model` & `id` filters) |
 | `POST /api/news/generate` | `X-Admin-Token` (`403` default) | Force/run briefing generation on demand |
 | `GET /api/heatmap/config` | Public | Resolved `config/heatmap.yaml`, `schedule_slots`, `next_run_at`, `max_article_age_hours`, `history_max_topics`, YAML-derived `regions` |
 | `GET /api/heatmap/outlets` | Public | List of configured RSS outlets from `config/heatmap.yaml` |
@@ -104,7 +104,7 @@ nashboard/
 
 ## SQLite Schema (`data/nashboard.db`, WAL mode)
 
-- **`briefings`** (`id`, `briefing_date`, `model`, `prompt_rendered`, `content_markdown`, `citations_json`, `created_at`, `UNIQUE(briefing_date, model)`)
+- **`briefings`** (`id`, `briefing_date`, `model`, `prompt_rendered`, `content_markdown`, `citations_json`, `created_at`) — indexed on `(briefing_date DESC, created_at DESC, id DESC)`; stores all scheduled editions instead of overwriting same-day/same-model runs.
 - **`heatmap_snapshots`** (`id`, `collected_at`, `outlet_count`, `failed_outlets_json`, `headline_count`, `model`)
 - **`headlines`** (`id`, `snapshot_id`, `region`, `outlet_id`, `outlet_name`, `title`, `url`, `published_at`, `published_day`, `UNIQUE(outlet_id, url)`)
 - **`topic_mentions`** (`id`, `snapshot_id`, `headline_id`, `topic_slug`, `topic_label`, `region`, `outlet_id`, `outlet_name`, `sentiment`, `framing_note`, `published_day`, `UNIQUE(headline_id, topic_slug)`) — indexed on `published_day`, `topic_slug`, `region`.
