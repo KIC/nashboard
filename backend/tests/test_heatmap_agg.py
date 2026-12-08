@@ -155,7 +155,16 @@ def test_matrix_filters_other_and_min_outlets(tmp_path: Path):
     with_other = compute_heatmap_matrix(
         db_path, timeframe_days=7, min_outlets=1, include_other=True, reference_day=ref
     )
-    assert "other" in [t.topic_slug for t in with_other.topics]
+    other_row = next((t for t in with_other.topics if t.topic_slug == "other"), None)
+    assert other_row is not None
+    assert other_row.topic_label == "Unclassified"
+
+    history_with_other = compute_heatmap_history(
+        db_path, timeframe_days=7, include_other=True, reference_day=ref
+    )
+    other_series = next((s for s in history_with_other.topic_series if s.key == "other"), None)
+    assert other_series is not None
+    assert other_series.label == "Unclassified"
 
 
 def test_is_snapshot_stale(tmp_path: Path):
@@ -343,19 +352,31 @@ def test_heatmap_router_uses_yaml_history_max_topics(tmp_path: Path, monkeypatch
 def test_load_heatmap_config_outlets_yaml_and_live_reload(tmp_path: Path):
     from app.services.outlets import DEFAULT_OUTLETS
 
-    # Real repo config/heatmap.yaml must load all 27 outlets (22 defaults + ZeroHedge Geo + 2 FX + Arirang TV + Taiwan+)
+    # Real repo config/heatmap.yaml must load all 36 outlets (22 defaults + ZeroHedge Geo + Arirang TV + Taiwan+ + 11 FX)
     repo_heatmap_yaml = Path(__file__).resolve().parents[2] / "config" / "heatmap.yaml"
     repo_cfg = load_heatmap_config(Settings(heatmap_config_path=str(repo_heatmap_yaml)))
-    assert len(repo_cfg.outlets) == 27
+    assert len(repo_cfg.outlets) == 36
     by_id = {o.id: o for o in repo_cfg.outlets}
     for d in DEFAULT_OUTLETS:
         assert d.id in by_id
         assert by_id[d.id].rss_url == d.rss_url
     assert by_id["zerohedge_geo"].url_contains == "/geopolitical/"
-    assert by_id["investinglive"].rss_url == "https://investinglive.com/feed/news"
-    assert by_id["investinglive"].region == "FX"
-    assert by_id["fxstreet"].rss_url == "https://www.fxstreet.com/rss/news"
-    assert by_id["fxstreet"].region == "FX"
+    expected_fx_urls = {
+        "investinglive": "https://investinglive.com/feed/news",
+        "fxstreet": "https://www.fxstreet.com/rss/news",
+        "marketwatch": "https://feeds.marketwatch.com/marketwatch/bulletins",
+        "investing_com": "https://www.investing.com/rss/news_25.rss",
+        "bloomberg_markets": "https://feeds.bloomberg.com/markets/news.rss",
+        "cnbc_finance": "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664",
+        "wsj_markets": "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain",
+        "ft": "https://www.ft.com/rss/home/international",
+        "economist_finance": "https://www.economist.com/finance-and-economics/rss.xml",
+        "bbc_business": "https://feeds.bbci.co.uk/news/business/rss.xml",
+        "actionforex": "https://www.actionforex.com/category/action-insight/market-overview/feed/",
+    }
+    for outlet_id, expected_url in expected_fx_urls.items():
+        assert by_id[outlet_id].rss_url == expected_url
+        assert by_id[outlet_id].region == "FX"
     assert by_id["arirang"].region == "Asia"
     assert by_id["arirang"].country == "South Korea"
     assert by_id["taiwanplus"].name == "Taiwan+"

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="frameGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#10b981" />
+    </linearGradient>
+    <linearGradient id="bgGrad" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111827" />
+      <stop offset="100%" stop-color="#090d16" />
+    </linearGradient>
+    <linearGradient id="diagGrad" x1="20" y1="19" x2="44" y2="45" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="55%" stop-color="#2dd4bf" />
+      <stop offset="100%" stop-color="#34d399" />
+    </linearGradient>
+    <radialGradient id="ambientGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(46 18) rotate(135) scale(34)">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.24" />
+      <stop offset="55%" stop-color="#0ea5e9" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <rect x="0" y="0" width="64" height="64" rx="16" fill="url(#frameGrad)" />
+  <rect x="4" y="4" width="56" height="56" rx="12" fill="url(#bgGrad)" />
+  <rect x="4" y="4" width="56" height="56" rx="12" fill="url(#ambientGlow)" />
+
+  <rect x="11" y="42" width="4" height="10" rx="1.5" fill="#0ea5e9" fill-opacity="0.18" />
+  <rect x="30" y="34" width="4" height="18" rx="1.5" fill="#2dd4bf" fill-opacity="0.14" />
+  <rect x="49" y="26" width="4" height="26" rx="1.5" fill="#10b981" fill-opacity="0.18" />
+
+  <line x1="20" y1="45" x2="20" y2="19" stroke="#f8fafc" stroke-width="7.2" stroke-linecap="round" />
+  <line x1="44" y1="45" x2="44" y2="19" stroke="#f8fafc" stroke-width="7.2" stroke-linecap="round" />
+  <line x1="20" y1="19" x2="44" y2="45" stroke="url(#diagGrad)" stroke-width="7.2" stroke-linecap="round" />
+
+  <circle cx="51.5" cy="12.5" r="3" fill="#34d399" />
+</svg>

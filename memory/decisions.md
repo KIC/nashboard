@@ -19,7 +19,7 @@
    - *Why*: Safe public deployment without exposing LLM token spend or arbitrary Yahoo Finance scraping.
 
 5. **Two-Pass Story-First Clustering & 36h RSS Freshness Gate**
-   - *Decision*: `discover_story_topics` builds a canonical story list (no rigid bucket cap, forbids geography-generic buckets like `asia-crime`); `cluster_and_score_headlines` assigns headlines in 30-item incremental chunks with an `"other"` (`"Other / One-Off"`) escape hatch and `_parse_assignments_json` truncation salvage. `is_fresh_timestamp` drops undated, future (`>+2h`), and stale (`>max_article_age_hours`) RSS entries before insertion.
+   - *Decision*: `discover_story_topics` builds a canonical story list (no rigid bucket cap, forbids geography-generic buckets like `asia-crime`); `cluster_and_score_headlines` assigns headlines in 30-item incremental chunks with an `"other"` (`"Unclassified"`) escape hatch and `_parse_assignments_json` truncation salvage. `is_fresh_timestamp` drops undated, future (`>+2h`), and stale (`>max_article_age_hours`) RSS entries before insertion.
    - *Why*: Dead/frozen feeds (legacy CNN 2022, NHK cat6 Aug-2026) once leaked stale dates into history, and forced bucketing misclassified unrelated regional stories.
 
 6. **Treemap + SVG Streamgraph (No Recharts)**

@@ -281,7 +281,7 @@ async def test_cluster_headlines_strict_canonical_coerces_unrelated_to_other():
     assert result[0]["topic_label"] == "China Tunnel Fire"
     # Invented slug outside canonical taxonomy is coerced to 'other'
     assert result[1]["topic_slug"] == "other"
-    assert result[1]["topic_label"] == "Other / One-Off"
+    assert result[1]["topic_label"] == "Unclassified"
 
 
 @pytest.mark.asyncio

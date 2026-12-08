@@ -429,14 +429,17 @@ export default function HeatmapTab() {
             />
           </div>
 
-          <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+          <label
+            title="Include headlines that did not match any discovered story cluster"
+            className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none"
+          >
             <input
               type="checkbox"
               checked={includeOther}
               onChange={(e) => setIncludeOther(e.target.checked)}
               className="accent-sky-600 dark:accent-sky-500 rounded"
             />
-            <span>Show Other / One-Offs</span>
+            <span>Show Unclassified</span>
           </label>
 
           {selectedTopicSlugs.length > 0 && (
