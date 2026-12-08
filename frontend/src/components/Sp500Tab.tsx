@@ -201,15 +201,19 @@ export default function Sp500Tab() {
     };
   }, [fetchHistory]);
 
-  // Poll gently while initial startup sync is running so empty state transitions automatically to ready
+  // Poll gently while background sync is running (5s while empty, 15s once populated)
+  const hasHeatmapStocks = (heatmap?.stocks.length ?? 0) > 0;
   useEffect(() => {
     if (heatmap?.sync_status.status !== "syncing") return;
+    const intervalMs = hasHeatmapStocks ? 15000 : 5000;
     const timer = window.setInterval(() => {
       void fetchHeatmap(true);
-      void fetchHistory(true);
-    }, 5000);
+      if (!hasHeatmapStocks) {
+        void fetchHistory(true);
+      }
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [heatmap?.sync_status.status, fetchHeatmap, fetchHistory]);
+  }, [heatmap?.sync_status.status, hasHeatmapStocks, fetchHeatmap, fetchHistory]);
 
   useEffect(() => {
     if (!activeStock) {

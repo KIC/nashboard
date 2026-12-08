@@ -343,6 +343,10 @@ async def collect_snapshot(
             raise last_err
 
     clear_heatmap_caches()
+    try:
+        await asyncio.to_thread(warm_heatmap_caches, settings)
+    except Exception as warm_exc:  # noqa: BLE001
+        logger.warning("Post-collect heatmap cache warm-up skipped: %s", warm_exc)
     return SnapshotSummary(
         id=snapshot_id,
         collected_at=collected_at,
@@ -835,3 +839,22 @@ def get_heatmap_history_payload(
     payload = encode_json_payload(resp_model)
     _HEATMAP_HTTP_CACHE.set(key, payload)
     return payload
+
+
+def warm_heatmap_caches(settings: Settings) -> None:
+    """Pre-warm default 3D News Heatmap matrix and 30D history caches."""
+    cfg = load_heatmap_config(settings)
+    db_path = settings.resolved_db_path
+    get_heatmap_matrix_payload(
+        db_path=db_path,
+        timeframe_days=3,
+        min_outlets=2,
+        outlets=cfg.outlets,
+    )
+    get_heatmap_history_payload(
+        db_path=db_path,
+        timeframe_days=30,
+        window_days=3,
+        max_topics=cfg.history_max_topics,
+        outlets=cfg.outlets,
+    )

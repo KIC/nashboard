@@ -479,23 +479,25 @@ def _download_chunk_sync(
 def upsert_sp500_bars(
     db_path: Path,
     rows: list[tuple[str, str, float, float, float, float, float]],
+    chunk_size: int = 10_000,
 ) -> int:
     if not rows:
         return 0
-    with get_conn(db_path) as conn:
-        conn.executemany(
-            """
-            INSERT INTO sp500_daily_bars (symbol, bar_date, open, high, low, close, volume)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(symbol, bar_date) DO UPDATE SET
-                open = excluded.open,
-                high = excluded.high,
-                low = excluded.low,
-                close = excluded.close,
-                volume = excluded.volume
-            """,
-            rows,
-        )
+    step = max(1, chunk_size)
+    sql = """
+        INSERT INTO sp500_daily_bars (symbol, bar_date, open, high, low, close, volume)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(symbol, bar_date) DO UPDATE SET
+            open = excluded.open,
+            high = excluded.high,
+            low = excluded.low,
+            close = excluded.close,
+            volume = excluded.volume
+    """
+    for i in range(0, len(rows), step):
+        batch = rows[i : i + step]
+        with get_conn(db_path) as conn:
+            conn.executemany(sql, batch)
     clear_sp500_caches()
     return len(rows)
 
@@ -587,6 +589,18 @@ def is_sp500_sync_stale(
     )
 
 
+def _count_active_symbols_with_bars(conn: Any, active_symbols: list[str]) -> int:
+    """Count active symbols having >= 1 bar using fast PK point lookups instead of full-table scan."""
+    count = 0
+    for sym in active_symbols:
+        if conn.execute(
+            "SELECT 1 FROM sp500_daily_bars WHERE symbol = ? LIMIT 1",
+            (sym,),
+        ).fetchone() is not None:
+            count += 1
+    return count
+
+
 def _write_sync_state(
     db_path: Path,
     *,
@@ -604,12 +618,12 @@ def _write_sync_state(
             """
         ).fetchone()
         max_row = conn.execute("SELECT MAX(bar_date) AS latest_bar FROM sp500_daily_bars").fetchone()
-        sym_row = conn.execute(
-            "SELECT COUNT(DISTINCT symbol) AS sym_cnt FROM sp500_daily_bars"
-        ).fetchone()
-        active_cnt = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM sp500_constituents WHERE is_active = 1"
-        ).fetchone()
+        active_syms = [
+            str(r["symbol"])
+            for r in conn.execute(
+                "SELECT symbol FROM sp500_constituents WHERE is_active = 1"
+            ).fetchall()
+        ]
 
         const_ts = (
             constituents_synced_at
@@ -622,8 +636,8 @@ def _write_sync_state(
             else (float(prev["bars_synced_at"]) if prev else 0.0)
         )
         latest_bar = max_row["latest_bar"] if max_row else None
-        synced_cnt = int(sym_row["sym_cnt"] or 0) if sym_row else 0
-        total_cnt = int(active_cnt["cnt"] or 0) if active_cnt else 0
+        synced_cnt = _count_active_symbols_with_bars(conn, active_syms)
+        total_cnt = len(active_syms)
         err_val = None if clear_error else (last_error if last_error is not None else (prev["last_error"] if prev else None))
 
         conn.execute(
@@ -644,6 +658,134 @@ def _write_sync_state(
         )
 
 
+def _read_sync_bootstrap(db_path: Path) -> tuple[float, bool]:
+    with get_conn(db_path) as conn:
+        state_row = conn.execute(
+            "SELECT constituents_synced_at FROM sp500_sync_state WHERE id = 1"
+        ).fetchone()
+        has_active = (
+            conn.execute(
+                "SELECT 1 FROM sp500_constituents WHERE is_active = 1 LIMIT 1"
+            ).fetchone()
+            is not None
+        )
+    const_synced_at = float(state_row["constituents_synced_at"]) if state_row else 0.0
+    return const_synced_at, has_active
+
+
+def _find_stale_meta_symbols(db_path: Path, stale_cutoff: float, force: bool) -> list[str]:
+    with get_conn(db_path) as conn:
+        if force:
+            rows = conn.execute(
+                "SELECT symbol FROM sp500_constituents WHERE is_active = 1 ORDER BY symbol"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT symbol FROM sp500_constituents
+                WHERE is_active = 1
+                  AND (market_cap IS NULL OR market_cap <= 0
+                       OR shares_outstanding IS NULL OR shares_outstanding <= 0
+                       OR metadata_synced_at < ?)
+                ORDER BY symbol
+                """,
+                (stale_cutoff,),
+            ).fetchall()
+    return [str(r["symbol"]) for r in rows]
+
+
+def _update_meta_batch(
+    db_path: Path,
+    updates: list[tuple[float | None, float | None, float, str]],
+) -> None:
+    if not updates:
+        return
+    with get_conn(db_path) as conn:
+        conn.executemany(
+            """
+            UPDATE sp500_constituents
+            SET market_cap = COALESCE(?, market_cap),
+                shares_outstanding = COALESCE(?, shares_outstanding),
+                metadata_synced_at = ?
+            WHERE symbol = ?
+            """,
+            updates,
+        )
+
+
+def _find_bar_sync_targets(
+    db_path: Path,
+) -> tuple[list[str], list[str], str | None, float]:
+    """Identify seed vs delta symbols via PK index probes instead of scanning all 3M+ bars."""
+    with get_conn(db_path) as conn:
+        active_rows = conn.execute(
+            """
+            SELECT symbol, bars_covered_since
+            FROM sp500_constituents
+            WHERE is_active = 1
+            ORDER BY symbol
+            """
+        ).fetchall()
+        state_after = conn.execute(
+            "SELECT bars_synced_at, latest_bar_date FROM sp500_sync_state WHERE id = 1"
+        ).fetchone()
+
+        need_seed: list[str] = []
+        have_history: list[str] = []
+        for r in active_rows:
+            sym = str(r["symbol"])
+            cov = r["bars_covered_since"]
+            if not cov or str(cov) > SP500_SEED_START_DATE:
+                need_seed.append(sym)
+                continue
+            has_enough = (
+                conn.execute(
+                    "SELECT 1 FROM sp500_daily_bars WHERE symbol = ? LIMIT 1 OFFSET 9",
+                    (sym,),
+                ).fetchone()
+                is not None
+            )
+            if has_enough:
+                have_history.append(sym)
+            else:
+                need_seed.append(sym)
+
+    latest_global = state_after["latest_bar_date"] if state_after else None
+    bars_synced_at = float(state_after["bars_synced_at"]) if state_after else 0.0
+    return need_seed, have_history, latest_global, bars_synced_at
+
+
+def _mark_bars_covered(db_path: Path, symbols: list[str], covered_since: str) -> None:
+    if not symbols:
+        return
+    with get_conn(db_path) as conn:
+        conn.executemany(
+            "UPDATE sp500_constituents SET bars_covered_since = ? WHERE symbol = ?",
+            [(covered_since, sym) for sym in symbols],
+        )
+
+
+def warm_sp500_caches(settings: Settings) -> None:
+    """Pre-warm default 3D S&P 500 heatmap and 3M streamgraph caches."""
+    get_sp500_heatmap_payload(settings, timeframe="3d")
+    get_sp500_history_payload(
+        settings,
+        timeframe="3d",
+        history_timeframe="3m",
+        window_days=5,
+        include_sectors=False,
+        include_tickers=True,
+    )
+    get_sp500_history_payload(
+        settings,
+        timeframe="3d",
+        history_timeframe="3m",
+        window_days=5,
+        include_sectors=True,
+        include_tickers=False,
+    )
+
+
 async def sync_sp500_data(settings: Settings, force: bool = False) -> Sp500SyncStatus:
     """Sync S&P 500 constituent list, market-cap metadata, and incremental daily OHLCV bars."""
     global _SYNC_IN_PROGRESS
@@ -654,48 +796,31 @@ async def sync_sp500_data(settings: Settings, force: bool = False) -> Sp500SyncS
         _SYNC_IN_PROGRESS = True
         try:
             now_ts = time.time()
-            with get_conn(db_path) as conn:
-                state_row = conn.execute(
-                    "SELECT constituents_synced_at, bars_synced_at, latest_bar_date FROM sp500_sync_state WHERE id = 1"
-                ).fetchone()
-                active_rows = conn.execute(
-                    "SELECT symbol FROM sp500_constituents WHERE is_active = 1"
-                ).fetchall()
-
-            const_synced_at = float(state_row["constituents_synced_at"]) if state_row else 0.0
+            const_synced_at, has_active = await asyncio.to_thread(
+                _read_sync_bootstrap, db_path
+            )
             meta_ttl_sec = cfg.metadata_refresh_hours * 3600
 
             # 1. Constituent roster refresh
-            if force or not active_rows or (now_ts - const_synced_at) > meta_ttl_sec:
+            if force or not has_active or (now_ts - const_synced_at) > meta_ttl_sec:
                 try:
                     constituents = await fetch_sp500_constituents()
-                    upsert_constituents(db_path, constituents)
-                    _write_sync_state(db_path, constituents_synced_at=time.time(), clear_error=True)
+                    await asyncio.to_thread(upsert_constituents, db_path, constituents)
+                    await asyncio.to_thread(
+                        _write_sync_state,
+                        db_path,
+                        constituents_synced_at=time.time(),
+                        clear_error=True,
+                    )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("S&P 500 constituent sync failed: %s", exc)
-                    _write_sync_state(db_path, last_error=str(exc))
+                    await asyncio.to_thread(_write_sync_state, db_path, last_error=str(exc))
 
             # 2. Metadata (market_cap & shares_outstanding) refresh via fast_info
             stale_cutoff = time.time() - meta_ttl_sec
-            with get_conn(db_path) as conn:
-                if force:
-                    meta_targets = conn.execute(
-                        "SELECT symbol FROM sp500_constituents WHERE is_active = 1 ORDER BY symbol"
-                    ).fetchall()
-                else:
-                    meta_targets = conn.execute(
-                        """
-                        SELECT symbol FROM sp500_constituents
-                        WHERE is_active = 1
-                          AND (market_cap IS NULL OR market_cap <= 0
-                               OR shares_outstanding IS NULL OR shares_outstanding <= 0
-                               OR metadata_synced_at < ?)
-                        ORDER BY symbol
-                        """,
-                        (stale_cutoff,),
-                    ).fetchall()
-
-            meta_syms = [r["symbol"] for r in meta_targets]
+            meta_syms = await asyncio.to_thread(
+                _find_stale_meta_symbols, db_path, stale_cutoff, force
+            )
             if meta_syms:
                 meta_chunk_size = 50
                 for i in range(0, len(meta_syms), meta_chunk_size):
@@ -707,55 +832,15 @@ async def sync_sp500_data(settings: Settings, force: bool = False) -> Sp500SyncS
                         if mcap is not None or shares is not None:
                             updates.append((mcap, shares, ts_now, sym))
                     if updates:
-                        with get_conn(db_path) as conn:
-                            conn.executemany(
-                                """
-                                UPDATE sp500_constituents
-                                SET market_cap = COALESCE(?, market_cap),
-                                    shares_outstanding = COALESCE(?, shares_outstanding),
-                                    metadata_synced_at = ?
-                                WHERE symbol = ?
-                                """,
-                                updates,
-                            )
+                        await asyncio.to_thread(_update_meta_batch, db_path, updates)
 
             # 3. Incremental OHLCV bar sync (seeded from 1995-01-01, zero pruning)
-            with get_conn(db_path) as conn:
-                active_rows_sync = conn.execute(
-                    """
-                    SELECT symbol, bars_covered_since
-                    FROM sp500_constituents
-                    WHERE is_active = 1
-                    ORDER BY symbol
-                    """
-                ).fetchall()
-                bar_counts = {
-                    r["symbol"]: (int(r["cnt"]), r["max_d"])
-                    for r in conn.execute(
-                        "SELECT symbol, COUNT(*) AS cnt, MAX(bar_date) AS max_d FROM sp500_daily_bars GROUP BY symbol"
-                    ).fetchall()
-                }
-                state_after = conn.execute(
-                    "SELECT bars_synced_at, latest_bar_date FROM sp500_sync_state WHERE id = 1"
-                ).fetchone()
+            need_seed, have_history, latest_global, bars_synced_at = await asyncio.to_thread(
+                _find_bar_sync_targets, db_path
+            )
 
-            if active_rows_sync:
+            if need_seed or have_history:
                 today = date.today()
-                latest_global = state_after["latest_bar_date"] if state_after else None
-                bars_synced_at = float(state_after["bars_synced_at"]) if state_after else 0.0
-
-                need_seed = [
-                    r["symbol"]
-                    for r in active_rows_sync
-                    if bar_counts.get(r["symbol"], (0, None))[0] < 10
-                    or not r["bars_covered_since"]
-                    or str(r["bars_covered_since"]) > SP500_SEED_START_DATE
-                ]
-                need_seed_set = set(need_seed)
-                have_history = [
-                    r["symbol"] for r in active_rows_sync if r["symbol"] not in need_seed_set
-                ]
-
                 ttl_seconds = settings.index_cache_ttl_seconds
                 should_delta = bool(have_history) and (
                     force
@@ -771,16 +856,10 @@ async def sync_sp500_data(settings: Settings, force: bool = False) -> Sp500SyncS
                         rows = await asyncio.to_thread(
                             _download_chunk_sync, chunk, SP500_SEED_START_DATE
                         )
-                        upsert_sp500_bars(db_path, rows)
-                        with get_conn(db_path) as conn:
-                            conn.executemany(
-                                """
-                                UPDATE sp500_constituents
-                                SET bars_covered_since = ?
-                                WHERE symbol = ?
-                                """,
-                                [(SP500_SEED_START_DATE, sym) for sym in chunk],
-                            )
+                        await asyncio.to_thread(upsert_sp500_bars, db_path, rows)
+                        await asyncio.to_thread(
+                            _mark_bars_covered, db_path, chunk, SP500_SEED_START_DATE
+                        )
 
                 if should_delta and latest_global:
                     delta_chunk_size = 100
@@ -788,7 +867,7 @@ async def sync_sp500_data(settings: Settings, force: bool = False) -> Sp500SyncS
                     for i in range(0, len(have_history), delta_chunk_size):
                         chunk = have_history[i : i + delta_chunk_size]
                         rows = await asyncio.to_thread(_download_chunk_sync, chunk, delta_start)
-                        upsert_sp500_bars(db_path, rows)
+                        await asyncio.to_thread(upsert_sp500_bars, db_path, rows)
                 elif should_delta and not latest_global and have_history:
                     delta_chunk_size = 25
                     for i in range(0, len(have_history), delta_chunk_size):
@@ -796,18 +875,24 @@ async def sync_sp500_data(settings: Settings, force: bool = False) -> Sp500SyncS
                         rows = await asyncio.to_thread(
                             _download_chunk_sync, chunk, SP500_SEED_START_DATE
                         )
-                        upsert_sp500_bars(db_path, rows)
+                        await asyncio.to_thread(upsert_sp500_bars, db_path, rows)
 
-                _write_sync_state(db_path, bars_synced_at=time.time(), clear_error=True)
+                await asyncio.to_thread(
+                    _write_sync_state, db_path, bars_synced_at=time.time(), clear_error=True
+                )
 
-            return get_sp500_sync_status(db_path)
+            return await asyncio.to_thread(get_sp500_sync_status, db_path)
         except Exception as exc:
             logger.exception("S&P 500 sync failed")
-            _write_sync_state(db_path, last_error=str(exc))
-            return get_sp500_sync_status(db_path)
+            await asyncio.to_thread(_write_sync_state, db_path, last_error=str(exc))
+            return await asyncio.to_thread(get_sp500_sync_status, db_path)
         finally:
             _SYNC_IN_PROGRESS = False
             clear_sp500_caches()
+            try:
+                await asyncio.to_thread(warm_sp500_caches, settings)
+            except Exception as warm_exc:  # noqa: BLE001
+                logger.warning("Post-sync S&P 500 cache warm-up skipped: %s", warm_exc)
 
 
 def _compute_daily_flow_records(
@@ -1783,20 +1868,11 @@ def _resample_daily_to_weekly(bars: list[dict[str, Any]]) -> list[dict[str, Any]
     return weekly
 
 
-async def get_sp500_stock_history(
-    settings: Settings,
+def _load_sp500_stock_bars_sync(
+    db_path: Path,
     symbol: str,
-    period: str = "1y",
-    interval: str = "1d",
-    percentile: float = 95.0,
-    return_mode: Literal["close_to_close", "open_to_close"] = "close_to_close",
-    tenkan: int = 9,
-    kijun: int = 26,
-    senkou_b: int = 52,
-    displacement: int = 26,
-) -> IndexHistoryResponse:
-    """Return candlestick, Ichimoku, and up-bar stats for a whitelisted S&P 500 symbol."""
-    db_path = settings.resolved_db_path
+    display_start_iso: str | None,
+) -> tuple[dict[str, str], list[dict[str, Any]]]:
     req_sym = normalize_yahoo_symbol(symbol)
     with get_conn(db_path) as conn:
         const = conn.execute(
@@ -1808,15 +1884,10 @@ async def get_sp500_stock_history(
             """,
             (req_sym, symbol.strip().upper()),
         ).fetchone()
-    if const is None:
-        raise KeyError(f"Unknown S&P 500 symbol: {symbol}")
+        if const is None:
+            raise KeyError(f"Unknown S&P 500 symbol: {symbol}")
 
-    canonical_sym = const["symbol"]
-    norm_period = normalize_period(period)
-    norm_interval = _normalize_interval(interval)
-
-    display_start_iso, _ = compute_period_start_date(norm_period)
-    with get_conn(db_path) as conn:
+        canonical_sym = str(const["symbol"])
         if display_start_iso:
             rows = conn.execute(
                 """
@@ -1837,6 +1908,13 @@ async def get_sp500_stock_history(
                 """,
                 (canonical_sym,),
             ).fetchall()
+
+    meta = {
+        "symbol": canonical_sym,
+        "display_symbol": str(const["display_symbol"]),
+        "name": str(const["name"]),
+        "sector": str(const["sector"]),
+    }
     raw_bars = [
         {
             "time": r["bar_date"],
@@ -1848,13 +1926,37 @@ async def get_sp500_stock_history(
         }
         for r in rows
     ]
+    return meta, raw_bars
+
+
+async def get_sp500_stock_history(
+    settings: Settings,
+    symbol: str,
+    period: str = "1y",
+    interval: str = "1d",
+    percentile: float = 95.0,
+    return_mode: Literal["close_to_close", "open_to_close"] = "close_to_close",
+    tenkan: int = 9,
+    kijun: int = 26,
+    senkou_b: int = 52,
+    displacement: int = 26,
+) -> IndexHistoryResponse:
+    """Return candlestick, Ichimoku, and up-bar stats for a whitelisted S&P 500 symbol."""
+    db_path = settings.resolved_db_path
+    norm_period = normalize_period(period)
+    norm_interval = _normalize_interval(interval)
+    display_start_iso, _ = compute_period_start_date(norm_period)
+
+    meta, raw_bars = await asyncio.to_thread(
+        _load_sp500_stock_bars_sync, db_path, symbol, display_start_iso
+    )
     if raw_bars and norm_interval == "1wk":
         raw_bars = _resample_daily_to_weekly(raw_bars)
 
     if not raw_bars:
         raw_bars = await get_incremental_bars(
             db_path,
-            symbol=canonical_sym,
+            symbol=meta["symbol"],
             period=norm_period,
             interval=norm_interval,
             ttl_seconds=settings.index_cache_ttl_seconds,
@@ -1862,9 +1964,9 @@ async def get_sp500_stock_history(
 
     return _build_history_response(
         raw_bars or [],
-        symbol=const["display_symbol"],
-        name=const["name"],
-        region=const["sector"],
+        symbol=meta["display_symbol"],
+        name=meta["name"],
+        region=meta["sector"],
         currency="USD",
         period=norm_period,
         interval=norm_interval,

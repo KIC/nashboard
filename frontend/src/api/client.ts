@@ -24,15 +24,25 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!resp.ok) {
-    let message = `HTTP ${resp.status}`;
+    let message = `HTTP ${resp.status}${resp.statusText ? ` ${resp.statusText}` : ""}`;
     try {
-      const errBody = await resp.json();
-      if (errBody?.detail) {
-        message = String(errBody.detail);
+      const rawText = await resp.text();
+      if (rawText) {
+        try {
+          const errBody = JSON.parse(rawText);
+          if (errBody?.detail) {
+            message = String(errBody.detail);
+          } else if (!rawText.trimStart().startsWith("<")) {
+            message = rawText.slice(0, 300);
+          }
+        } catch {
+          if (!rawText.trimStart().startsWith("<")) {
+            message = rawText.slice(0, 300);
+          }
+        }
       }
     } catch {
-      const text = await resp.text();
-      if (text) message = text;
+      // Preserve HTTP status fallback if response stream cannot be read
     }
     throw new Error(message);
   }

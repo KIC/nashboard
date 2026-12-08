@@ -533,3 +533,36 @@ def test_sp500_history_include_tickers_false_and_gzip_payload(tmp_path: Path):
         assert len(resp_hm.json()["stocks"]) == 3
     finally:
         sp500_router.get_settings = orig_get_settings
+
+
+def test_warm_caches_chunked_upsert_and_sync_state(tmp_path: Path):
+    from app.services.sp500 import (
+        _SP500_HTTP_CACHE,
+        _write_sync_state,
+        clear_sp500_caches,
+        get_sp500_sync_status,
+        warm_sp500_caches,
+    )
+
+    settings = _make_settings(tmp_path)
+    _seed_sample_sp500(settings.resolved_db_path)
+
+    # Chunked upsert (chunk_size=2 across 3 bars) + _write_sync_state indexed count
+    upsert_sp500_bars(
+        settings.resolved_db_path,
+        [
+            ("POS", "2026-12-04", 107.1, 109.0, 107.0, 108.5, 0.5),
+            ("NEG", "2026-12-04", 90.0, 91.0, 88.0, 89.0, 0.4),
+            ("CHURN", "2026-12-04", 103.0, 104.0, 102.0, 103.5, 0.3),
+        ],
+        chunk_size=2,
+    )
+    _write_sync_state(settings.resolved_db_path, bars_synced_at=123456.0, clear_error=True)
+    status = get_sp500_sync_status(settings.resolved_db_path)
+    assert status.synced_symbol_count == 3
+    assert status.total_symbol_count == 3
+    assert status.latest_bar_date == "2026-12-04"
+
+    clear_sp500_caches()
+    warm_sp500_caches(settings)
+    assert len(_SP500_HTTP_CACHE._items) == 3

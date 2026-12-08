@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -21,7 +22,7 @@ from app.config import (
 from app.db import init_db
 from app.models import HealthResponse
 from app.routers import heatmap, indices, news, sp500, volatility
-from app.services.heatmap import collect_snapshot, list_snapshots
+from app.services.heatmap import collect_snapshot, list_snapshots, warm_heatmap_caches
 from app.services.news_list import generate_briefing, latest_briefing_created_at
 from app.services.scheduler import (
     build_schedule_trigger,
@@ -29,7 +30,7 @@ from app.services.scheduler import (
     is_run_stale_for_schedule,
     resolve_timezone,
 )
-from app.services.sp500 import is_sp500_sync_stale, sync_sp500_data
+from app.services.sp500 import is_sp500_sync_stale, sync_sp500_data, warm_sp500_caches
 from app.services.volatility import sync_market_history
 
 logger = logging.getLogger("nashboard")
@@ -245,6 +246,23 @@ async def lifespan(_app: FastAPI):
                 catchup_delay_seconds=25,
                 base_job_kwargs=base_job_kwargs,
             )
+
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        async def _startup_cache_warmup():
+            try:
+                await asyncio.to_thread(warm_sp500_caches, settings)
+                await asyncio.to_thread(warm_heatmap_caches, settings)
+                logger.info("Startup heatmap & S&P 500 caches warmed")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Startup cache warm-up skipped: %s", exc)
+
+        scheduler.add_job(
+            _startup_cache_warmup,
+            "date",
+            run_date=datetime.now(UTC) + timedelta(seconds=1),
+            id="startup_cache_warmup",
+            **base_job_kwargs,
+        )
 
     scheduler.start()
 
