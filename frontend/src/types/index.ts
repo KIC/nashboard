@@ -423,6 +423,7 @@ export interface Sp500StreamSeries {
 
 export interface Sp500HistoryResponse {
   timeframe: string;
+  history_timeframe?: string;
   history_trading_days: number;
   window_days: number;
   sector: string;

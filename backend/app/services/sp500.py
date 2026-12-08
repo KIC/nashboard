@@ -47,6 +47,22 @@ SP500_TIMEFRAMES: dict[str, int] = {
     "1m": 21,
     "3m": 63,
     "6m": 126,
+    "1y": 252,
+}
+
+SP500_HISTORY_TIMEFRAMES: dict[str, int | None] = {
+    "1w": 5,
+    "2w": 10,
+    "1m": 21,
+    "3m": 63,
+    "6m": 126,
+    "1y": 252,
+    "max": None,
+}
+SP500_HISTORY_ALIASES: dict[str, str] = {
+    "3mo": "3m",
+    "6mo": "6m",
+    "all": "max",
 }
 
 _SYNC_LOCKS: dict[int, asyncio.Lock] = {}
@@ -64,10 +80,28 @@ def _get_sync_lock() -> asyncio.Lock:
 
 def normalize_sp500_timeframe(timeframe: str) -> tuple[str, int]:
     """Normalize timeframe query string to canonical key and trading-day count."""
-    norm = (timeframe or "1w").strip().lower()
+    norm = SP500_HISTORY_ALIASES.get((timeframe or "1w").strip().lower(), (timeframe or "1w").strip().lower())
     if norm in SP500_TIMEFRAMES:
         return norm, SP500_TIMEFRAMES[norm]
     return "1w", SP500_TIMEFRAMES["1w"]
+
+
+def normalize_sp500_history_timeframe(
+    history_timeframe: str | None,
+    fallback_rank_days: int,
+) -> tuple[str, int | None]:
+    """Normalize Streamgraph history timeframe (independent of ranking window)."""
+    if history_timeframe is None:
+        days = max(21, fallback_rank_days)
+        for key, val in SP500_HISTORY_TIMEFRAMES.items():
+            if val == days:
+                return key, val
+        return "1m", days
+    raw = history_timeframe.strip().lower()
+    norm = SP500_HISTORY_ALIASES.get(raw, raw)
+    if norm in SP500_HISTORY_TIMEFRAMES:
+        return norm, SP500_HISTORY_TIMEFRAMES[norm]
+    return "3m", SP500_HISTORY_TIMEFRAMES["3m"]
 
 
 def normalize_yahoo_symbol(display_symbol: str) -> str:
@@ -710,9 +744,9 @@ def _compute_daily_flow_records(
 
 def _load_constituents_and_bars(
     db_path: Path,
-    num_days_needed: int,
+    num_days_needed: int | None,
 ) -> tuple[dict[str, dict[str, Any]], list[str], dict[str, list[dict[str, Any]]]]:
-    """Load active constituents with market caps and bars covering `num_days_needed` + 1 prior day."""
+    """Load active constituents with market caps and bars covering `num_days_needed` + 1 prior day (or all when None)."""
     with get_conn(db_path) as conn:
         const_rows = conn.execute(
             """
@@ -723,15 +757,24 @@ def _load_constituents_and_bars(
             """
         ).fetchall()
 
-        day_rows = conn.execute(
-            """
-            SELECT DISTINCT bar_date
-            FROM sp500_daily_bars
-            ORDER BY bar_date DESC
-            LIMIT ?
-            """,
-            (num_days_needed + 1,),
-        ).fetchall()
+        if num_days_needed is None:
+            day_rows = conn.execute(
+                """
+                SELECT DISTINCT bar_date
+                FROM sp500_daily_bars
+                ORDER BY bar_date DESC
+                """
+            ).fetchall()
+        else:
+            day_rows = conn.execute(
+                """
+                SELECT DISTINCT bar_date
+                FROM sp500_daily_bars
+                ORDER BY bar_date DESC
+                LIMIT ?
+                """,
+                (num_days_needed + 1,),
+            ).fetchall()
 
         all_days_desc = [r["bar_date"] for r in day_rows]
         if not const_rows or not all_days_desc:
@@ -921,23 +964,27 @@ def compute_sp500_history(
     sector: str = "ALL",
     tickers: list[str] | None = None,
     max_tickers: int | None = None,
+    history_timeframe: str | None = None,
 ) -> Sp500HistoryResponse:
     """Compute moving-average flow streamgraph series for top-N stocks and GICS sectors."""
     db_path = settings.resolved_db_path
     cfg = load_sp500_config(settings)
     norm_tf, rank_days = normalize_sp500_timeframe(timeframe)
+    norm_hist_tf, history_k = normalize_sp500_history_timeframe(
+        history_timeframe, rank_days
+    )
     win_n = max(1, min(30, int(window_days)))
     eff_max_tickers = cfg.history_max_tickers if max_tickers is None else max_tickers
     sync_status = get_sp500_sync_status(db_path)
 
-    # Always show at least 21 trading days (~1 month) of trend even when ranking by 1D or 3D
-    history_k = max(21, rank_days)
+    days_to_load = None if history_k is None else (max(rank_days, history_k) + win_n)
     constituents, all_days, bars_by_sym = _load_constituents_and_bars(
-        db_path, history_k + win_n
+        db_path, days_to_load
     )
     if not all_days or not constituents:
         return Sp500HistoryResponse(
             timeframe=norm_tf,
+            history_timeframe=norm_hist_tf,
             history_trading_days=0,
             window_days=win_n,
             sector=sector,
@@ -948,7 +995,11 @@ def compute_sp500_history(
             sync_status=sync_status,
         )
 
-    display_days = all_days[-min(history_k, len(all_days)) :]
+    display_days = (
+        all_days
+        if history_k is None
+        else all_days[-min(history_k, len(all_days)) :]
+    )
     rank_target_days = all_days[-min(rank_days, len(all_days)) :]
 
     # Pre-compute daily flow records across all loaded days (including warmup days before display_days[0])
@@ -1126,6 +1177,7 @@ def compute_sp500_history(
 
     return Sp500HistoryResponse(
         timeframe=norm_tf,
+        history_timeframe=norm_hist_tf,
         history_trading_days=len(display_days),
         window_days=win_n,
         sector=sector,

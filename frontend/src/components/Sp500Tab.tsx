@@ -28,6 +28,7 @@ import {
   STREAM_PALETTE_LIGHT,
 } from "../utils/sentiment";
 import { usePrefersDark } from "../hooks/useTheme";
+import ChartGuideCard from "./ChartGuideCard";
 import SegmentedControl from "./SegmentedControl";
 import Sp500Treemap from "./Sp500Treemap";
 import Streamgraph, { type StreamgraphSeries } from "./Streamgraph";
@@ -40,7 +41,18 @@ const TIMEFRAME_OPTIONS = [
   { label: "1M", value: "1m" },
   { label: "3M", value: "3m" },
   { label: "6M", value: "6m" },
+  { label: "1Y", value: "1y" },
 ];
+
+const STREAM_TIMEFRAME_OPTIONS = [
+  { id: "1m", label: "1M" },
+  { id: "3m", label: "3M" },
+  { id: "6m", label: "6M" },
+  { id: "1y", label: "1Y" },
+  { id: "max", label: "MAX" },
+] as const;
+
+type StreamTimeframeId = (typeof STREAM_TIMEFRAME_OPTIONS)[number]["id"];
 
 type TableSortKey =
   | "rank"
@@ -59,6 +71,7 @@ export default function Sp500Tab() {
   const isDark = usePrefersDark();
   const [config, setConfig] = useState<Sp500ConfigResponse | null>(null);
   const [timeframe, setTimeframe] = useState<string>("1w");
+  const [historyTimeframe, setHistoryTimeframe] = useState<StreamTimeframeId>("3m");
   const [windowDays, setWindowDays] = useState<number>(5);
   const [viewMode, setViewMode] = useState<"treemap" | "table">("treemap");
   const [treemapGroup, setTreemapGroup] = useState<"sector" | "global">("sector");
@@ -89,6 +102,7 @@ export default function Sp500Tab() {
         api.getSp500Heatmap({ timeframe, sector: sectorFilter }),
         api.getSp500History({
           timeframe,
+          history_timeframe: historyTimeframe,
           window_days: windowDays,
           sector: sectorFilter,
           tickers: focusedSymbols.length > 0 ? focusedSymbols : undefined,
@@ -103,7 +117,7 @@ export default function Sp500Tab() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [timeframe, windowDays, sectorFilter, focusedSymbols]);
+  }, [timeframe, historyTimeframe, windowDays, sectorFilter, focusedSymbols]);
 
   useEffect(() => {
     api.getSp500Config().then(setConfig).catch(() => {});
@@ -208,17 +222,17 @@ export default function Sp500Tab() {
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">
           {/* Timeframe */}
-          <div className="space-y-1">
+          <div className="space-y-1 max-w-full">
             <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Timeframe
             </div>
-            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
+            <div className="inline-flex max-w-full overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
               {TIMEFRAME_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
                   type="button"
                   onClick={() => setTimeframe(opt.value)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition ${
+                  className={`shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1 text-xs font-medium rounded-md transition ${
                     timeframe === opt.value
                       ? "bg-sky-600 text-white"
                       : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
@@ -231,7 +245,7 @@ export default function Sp500Tab() {
           </div>
 
           {/* Moving Average Window */}
-          <div className="space-y-1 min-w-[180px]">
+          <div className="space-y-1 w-full sm:w-auto sm:min-w-[180px]">
             <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               <span>Moving Avg Window</span>
               <span className="text-sky-600 dark:text-sky-400 font-semibold">{windowDays}d</span>
@@ -556,28 +570,28 @@ export default function Sp500Tab() {
       </div>
 
       {/* Historic Evolution Flow Streamgraph */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-5 space-y-4">
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-3.5 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-2">
-              <Waves className="h-4 w-4 text-sky-600 dark:text-sky-400" />
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Flow Evolution ({windowDays}-Day Moving Average ·{" "}
-                {historyMode === "stocks"
-                  ? focusedSymbols.length > 0
-                    ? `${focusedSymbols.length} Focused`
-                    : `Top ${config?.history_max_tickers || "All"} Ranked`
-                  : "All GICS Sectors"}
-                )
-              </h3>
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Thickness = MA daily $ volume / market cap · Color = MA volume-weighted return
-              (supportive green vs selling red vs disbelief churn)
-            </p>
+          <div className="flex items-center gap-2">
+            <Waves className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Flow Evolution ({historyTimeframe.toUpperCase()} · {windowDays}-Day Moving Avg ·{" "}
+              {historyMode === "stocks"
+                ? focusedSymbols.length > 0
+                  ? `${focusedSymbols.length} Focused`
+                  : `Top ${config?.history_max_tickers || "All"} Ranked by ${timeframe.toUpperCase()}`
+                : "All GICS Sectors"}
+              )
+            </h3>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <SegmentedControl
+              value={historyTimeframe}
+              onChange={setHistoryTimeframe}
+              options={STREAM_TIMEFRAME_OPTIONS}
+            />
+
             <SegmentedControl
               value={historyMode}
               onChange={setHistoryMode}
@@ -657,6 +671,34 @@ export default function Sp500Tab() {
           )}
         />
       </section>
+
+      <ChartGuideCard
+        sections={[
+          {
+            title: "S&P 500 Flow Heatmap & Ranked Table",
+            body: (
+              <>
+                Measures each company&apos;s <strong className="text-slate-800 dark:text-slate-200">relative dollar turnover</strong>{" "}
+                (<code className="font-mono text-[11px]">price × volume / market cap</code>), signed positive on up days and negative on down days.{" "}
+                <strong className="text-slate-800 dark:text-slate-200">Tile size</strong> reflects{" "}
+                <code className="font-mono text-[11px]">|Net Flow %|</code> so both heavy accumulation and heavy selling rank large;{" "}
+                <strong className="text-slate-800 dark:text-slate-200">color &amp; intensity</strong> show cumulative price return (deeper green/red = larger move);{" "}
+                <strong className="text-slate-800 dark:text-slate-200">⚡</strong> flags when net flow sign opposes price direction. Click any tile to inspect daily flows.
+              </>
+            ),
+          },
+          {
+            title: "Flow Evolution Streamgraph",
+            body: (
+              <>
+                Plots the top-ranked (or clicked) tickers or GICS sectors over the chosen chart timeframe and moving-average window.{" "}
+                <strong className="text-slate-800 dark:text-slate-200">Ribbon thickness</strong> = rolling MA of daily $ volume as % of market cap;{" "}
+                <strong className="text-slate-800 dark:text-slate-200">color</strong> = volume-weighted daily return. Steady green indicates persistent supportive inflows, steady red indicates sustained distribution, and wide mixed red/slate/green bands highlight heavy two-way churn (&ldquo;disbelief&rdquo;).
+              </>
+            ),
+          },
+        ]}
+      />
 
       {/* Slide-over Stock Flow Inspector Drawer */}
       {activeStock && (

@@ -165,6 +165,15 @@ def test_streamgraph_history_thickness_and_disbelief_weighting(tmp_path: Path):
     assert round(churn_pts["2026-12-03"].ma_rel_vol_pct, 3) == 5.0
     assert churn_pts["2026-12-03"].ma_return_pct < 0
 
+    # Independent history_timeframe decouples Streamgraph span from ranking window
+    hist_1w = compute_sp500_history(
+        settings, timeframe="1d", history_timeframe="max", window_days=1
+    )
+    assert hist_1w.timeframe == "1d"
+    assert hist_1w.history_timeframe == "max"
+    assert hist_1w.ticker_series[0].key == "CHURN"
+    assert len(hist_1w.days) == 3
+
 
 def test_production_db_migration_preserves_existing_tables(tmp_path: Path):
     db_path = tmp_path / "prod_copy.db"

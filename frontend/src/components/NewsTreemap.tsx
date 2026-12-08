@@ -207,6 +207,7 @@ export default function NewsTreemap({
       groups={groups}
       flatItems={flatItems}
       height={560}
+      heightClassName="h-[460px] sm:h-[560px]"
       minValue={0.5}
       tooltipWidth={310}
       tooltipHeight={210}

@@ -437,6 +437,7 @@ class Sp500StreamSeries(BaseModel):
 
 class Sp500HistoryResponse(BaseModel):
     timeframe: str
+    history_timeframe: str = "1m"
     history_trading_days: int
     window_days: int
     sector: str

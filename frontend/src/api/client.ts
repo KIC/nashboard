@@ -160,6 +160,7 @@ export const api = {
   },
   getSp500History: (params: {
     timeframe: string;
+    history_timeframe?: string;
     window_days: number;
     sector?: string;
     tickers?: string[];
@@ -168,6 +169,9 @@ export const api = {
       timeframe: params.timeframe,
       window_days: String(params.window_days),
     });
+    if (params.history_timeframe) {
+      qs.set("history_timeframe", params.history_timeframe);
+    }
     if (params.sector && params.sector !== "ALL") {
       qs.set("sector", params.sector);
     }

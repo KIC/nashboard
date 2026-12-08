@@ -201,6 +201,7 @@ export default function Sp500Treemap({
       groups={groups}
       flatItems={flatItems}
       height={600}
+      heightClassName="h-[480px] sm:h-[600px]"
       minValue={1e-4}
       tooltipWidth={330}
       tooltipHeight={225}

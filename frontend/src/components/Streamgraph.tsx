@@ -125,17 +125,19 @@ export default function Streamgraph<TMeta>({
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const svgHeight = 543;
-  const padL = 24;
-  const padR = 24;
+  const isCompact = width < 640;
+  const svgHeight = width < 480 ? 320 : width < 768 ? 420 : 543;
+  const padL = isCompact ? 10 : 24;
+  const padR = isCompact ? 10 : 24;
   const padT = 16;
-  const padB = 34;
+  const padB = isCompact ? 28 : 34;
 
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
     const update = () => {
-      if (el.clientWidth > 0) setWidth(el.clientWidth);
+      const next = Math.floor(el.getBoundingClientRect().width) || el.clientWidth;
+      if (next > 0) setWidth(next);
     };
     update();
     const obs = new ResizeObserver(update);
@@ -208,7 +210,12 @@ export default function Streamgraph<TMeta>({
               color: divergingColor(s.points[t]?.colorScore ?? 0, 0.9),
             }));
 
-      const labelX = xCoords[peakDay];
+      const rawLabelX = xCoords[peakDay];
+      const edgePad = isCompact ? 26 : 34;
+      const labelX =
+        width > padL + padR + edgePad * 2
+          ? Math.min(Math.max(rawLabelX, padL + edgePad), width - padR - edgePad)
+          : rawLabelX;
       const labelY = (yTops[peakDay] + yBots[peakDay]) / 2;
 
       return {
@@ -226,23 +233,13 @@ export default function Streamgraph<TMeta>({
     });
 
     return { xs: xCoords, ribbons: layouts };
-  }, [days, ordered, width, palette]);
+  }, [days, ordered, width, svgHeight, padL, padR, padT, padB, isCompact, palette]);
 
-  if (days.length === 0 || series.length === 0) {
-    return (
-      <div
-        style={{ height: svgHeight }}
-        className="flex items-center justify-center text-xs text-slate-500"
-      >
-        {emptyMessage}
-      </div>
-    );
-  }
+  const isEmpty = days.length === 0 || series.length === 0;
 
-  const handleSvgMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = e.clientX - rect.left;
-    const relY = e.clientY - rect.top;
+  const updatePointerAt = (clientX: number, clientY: number, rect: DOMRect) => {
+    const relX = clientX - rect.left;
+    const relY = clientY - rect.top;
     setPointerPos({ x: relX, y: relY });
 
     if (xs.length === 0) return;
@@ -258,7 +255,19 @@ export default function Streamgraph<TMeta>({
     setHoverDayIdx(bestIdx);
   };
 
-  const labelStep = Math.max(1, Math.ceil(days.length / 7));
+  const handleSvgMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    updatePointerAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+  };
+
+  const handleSvgTouch = (e: React.TouchEvent<SVGSVGElement>) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    updatePointerAt(touch.clientX, touch.clientY, e.currentTarget.getBoundingClientRect());
+  };
+
+  const plotW = Math.max(120, width - padL - padR);
+  const maxLabels = Math.max(3, Math.floor(plotW / (isCompact ? 68 : 96)));
+  const labelStep = Math.max(1, Math.ceil(days.length / maxLabels));
 
   const activeDayIdx = hoverDayIdx ?? days.length - 1;
   const tooltipItems =
@@ -292,7 +301,7 @@ export default function Streamgraph<TMeta>({
   const estimatedTooltipH =
     44 + visibleTooltipItems.length * 22 + (hiddenTooltipCount > 0 ? 20 : 0);
 
-  const tooltipW = 300;
+  const tooltipW = Math.min(300, Math.max(200, width - 16));
   const tooltipLeft = Math.min(
     Math.max(8, pointerPos.x + 14),
     Math.max(8, width - tooltipW - 8)
@@ -303,18 +312,29 @@ export default function Streamgraph<TMeta>({
   );
 
   return (
-    <div ref={wrapRef} className="relative space-y-3 select-none">
-      <div className="relative">
-        <svg
-          width={width}
-          height={svgHeight}
-          onMouseMove={handleSvgMouseMove}
-          onMouseLeave={() => {
-            setHoverDayIdx(null);
-            setHoveredKey(null);
-          }}
-          className="block w-full overflow-visible"
+    <div ref={wrapRef} className="relative w-full space-y-3 select-none">
+      {isEmpty ? (
+        <div
+          style={{ height: svgHeight }}
+          className="flex items-center justify-center text-xs text-slate-500"
         >
+          {emptyMessage}
+        </div>
+      ) : (
+        <>
+          <div className="relative">
+            <svg
+              width={width}
+              height={svgHeight}
+              onMouseMove={handleSvgMouseMove}
+              onTouchStart={handleSvgTouch}
+              onTouchMove={handleSvgTouch}
+              onMouseLeave={() => {
+                setHoverDayIdx(null);
+                setHoveredKey(null);
+              }}
+              className="block w-full overflow-hidden touch-pan-y"
+            >
           <defs>
             {ribbons.map((r) => (
               <linearGradient key={r.gradId} id={r.gradId} x1="0%" y1="0%" x2="100%" y2="0%">
@@ -370,7 +390,7 @@ export default function Streamgraph<TMeta>({
                     y={r.labelY}
                     textAnchor="middle"
                     dominantBaseline="central"
-                    className="pointer-events-none fill-white text-[11px] font-semibold"
+                    className="pointer-events-none fill-white text-[9.5px] sm:text-[11px] font-semibold"
                     style={{
                       textShadow: "0 1px 3px rgba(0,0,0,0.85)",
                     }}
@@ -396,20 +416,27 @@ export default function Streamgraph<TMeta>({
           )}
 
           {days.map((d, t) => {
-            if (t % labelStep !== 0 && t !== days.length - 1) return null;
+            const isLast = t === days.length - 1;
+            const tooCloseToLast = !isLast && days.length - 1 - t < labelStep * 0.55;
+            if ((t % labelStep !== 0 || tooCloseToLast) && !isLast) return null;
+            const tickLabel = isCompact
+              ? days.length > 140
+                ? d.slice(2, 7)
+                : d.slice(5)
+              : d;
             return (
               <text
                 key={d}
                 x={xs[t]}
-                y={svgHeight - 10}
-                textAnchor="middle"
-                className={`text-[11px] font-mono ${
+                y={svgHeight - 8}
+                textAnchor={t === 0 ? "start" : isLast ? "end" : "middle"}
+                className={`text-[10px] sm:text-[11px] font-mono ${
                   t === activeDayIdx && hoverDayIdx !== null
                     ? "fill-sky-600 dark:fill-sky-300 font-semibold"
                     : "fill-slate-500"
                 }`}
               >
-                {d}
+                {tickLabel}
               </text>
             );
           })}
@@ -495,6 +522,8 @@ export default function Streamgraph<TMeta>({
           );
         })}
       </div>
+        </>
+      )}
     </div>
   );
 }

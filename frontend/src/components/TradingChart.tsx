@@ -151,7 +151,7 @@ export default function TradingChart({
     const themeOptions = getChartThemeOptions(dark);
     const chart = createChart(container, {
       width: container.clientWidth,
-      height: 520,
+      height: container.clientHeight || 420,
       ...themeOptions,
       rightPriceScale: {
         ...themeOptions.rightPriceScale,
@@ -334,7 +334,12 @@ export default function TradingChart({
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         if (entry.contentRect.width > 0) {
-          chart.applyOptions({ width: Math.floor(entry.contentRect.width) });
+          chart.applyOptions({
+            width: Math.floor(entry.contentRect.width),
+            ...(entry.contentRect.height > 0
+              ? { height: Math.floor(entry.contentRect.height) }
+              : {}),
+          });
         }
       }
     });
@@ -421,7 +426,7 @@ export default function TradingChart({
   return (
     <div className="relative rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1420] overflow-hidden">
       {/* Live TradingView-style OHLC & Ichimoku overlay legend */}
-      <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-white/90 dark:bg-[#0b0f19]/85 px-3 py-1.5 text-xs backdrop-blur border border-slate-200 dark:border-slate-800/80 text-slate-600 dark:text-slate-300">
+      <div className="border-b border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#0b0f19]/90 px-3 py-2 text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1 sm:pointer-events-none sm:absolute sm:top-3 sm:left-3 sm:z-10 sm:rounded-lg sm:border sm:py-1.5 sm:backdrop-blur">
         <span className="font-semibold text-slate-900 dark:text-slate-100">
           {name} <span className="text-slate-500 dark:text-slate-400 font-normal">({symbol})</span>
         </span>
@@ -496,7 +501,7 @@ export default function TradingChart({
         )}
       </div>
 
-      <div ref={containerRef} className="w-full h-[520px] cursor-crosshair" />
+      <div ref={containerRef} className="w-full h-[360px] sm:h-[460px] lg:h-[520px] cursor-crosshair" />
     </div>
   );
 }

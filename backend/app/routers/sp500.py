@@ -64,6 +64,7 @@ def api_sp500_heatmap(
 @router.get("/history", response_model=Sp500HistoryResponse)
 def api_sp500_history(
     timeframe: str = Query(default="1w"),
+    history_timeframe: str | None = Query(default=None),
     window_days: int = Query(default=5, ge=1, le=30),
     sector: str = Query(default="ALL"),
     tickers: str | None = Query(default=None, description="Comma-separated ticker symbols"),
@@ -77,6 +78,7 @@ def api_sp500_history(
         sector=sector,
         tickers=ticker_list,
         max_tickers=max_tickers,
+        history_timeframe=history_timeframe,
     )
 
 

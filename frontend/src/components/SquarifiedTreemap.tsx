@@ -13,6 +13,7 @@ interface SquarifiedTreemapProps<T> {
   groups?: TreemapGroup<T>[];
   flatItems?: TreemapInput<T>[];
   height?: number;
+  heightClassName?: string;
   minValue?: number;
   tooltipWidth?: number;
   tooltipHeight?: number;
@@ -36,6 +37,7 @@ export default function SquarifiedTreemap<T>({
   groups = [],
   flatItems = [],
   height = 560,
+  heightClassName,
   minValue = 0.5,
   tooltipWidth = 310,
   tooltipHeight = 210,
@@ -142,8 +144,9 @@ export default function SquarifiedTreemap<T>({
     );
   };
 
+  const effTooltipW = Math.min(tooltipWidth, Math.max(220, size.w - 16));
   const tooltipLeft = hover
-    ? Math.min(Math.max(8, hover.x + 14), Math.max(8, size.w - tooltipWidth - 8))
+    ? Math.min(Math.max(8, hover.x + 14), Math.max(8, size.w - effTooltipW - 8))
     : 0;
   const tooltipTop = hover
     ? Math.min(Math.max(8, hover.y + 14), Math.max(8, size.h - tooltipHeight - 8))
@@ -152,8 +155,8 @@ export default function SquarifiedTreemap<T>({
   return (
     <div
       ref={containerRef}
-      style={{ height }}
-      className="relative w-full bg-slate-200 dark:bg-[#0b0f19] select-none overflow-hidden"
+      style={heightClassName ? undefined : { height }}
+      className={`relative w-full bg-slate-200 dark:bg-[#0b0f19] select-none overflow-hidden ${heightClassName ?? ""}`}
     >
       {mode === "grouped"
         ? groupedLayout.map(({ groupRect, tiles }) => (
@@ -179,7 +182,7 @@ export default function SquarifiedTreemap<T>({
 
       {hover && (
         <div
-          style={{ left: tooltipLeft, top: tooltipTop, width: tooltipWidth }}
+          style={{ left: tooltipLeft, top: tooltipTop, width: effTooltipW }}
           className="pointer-events-none absolute z-30 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0b0f19]/95 p-3 shadow-xl dark:shadow-2xl backdrop-blur text-xs space-y-2"
         >
           {renderTooltip(hover.item)}

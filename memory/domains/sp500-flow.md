@@ -15,6 +15,6 @@
 - **Daily signed flow**: $\text{signed\_flow}_t = \text{sign}(\text{close}_t - \text{close}_{t-1}) \times \text{rel\_vol}_t$.
 - **Treemap tile size & ranking**: $|\sum_{t \in P} \text{signed\_flow}_t|$ (absolute net signed flow %, so pure negative-day names rank faithfully alongside positive-day names).
 - **Treemap tile color**: Cumulative period price move mapped onto Red → Slate → Green (`divergingColor(returnToColorScore(ret, sat * sqrt(K)))`), plus `⚡` indicator when net flow sign diverges from period price return sign (`|net_flow| >= 0.5%`, `|ret| >= 0.25%`).
-- **Streamgraph (`Streamgraph.tsx`)**: Plots top-$N$ configured tickers (`history_max_tickers`, or user-focused tickers, or all 11 GICS sectors) over a parametric `1d–30d` moving-average window (minimum 21 trading days displayed even when ranking by `1D`/`3D`):
+- **Streamgraph (`Streamgraph.tsx`)**: Plots top-$N$ configured tickers (`history_max_tickers`, or user-focused tickers, or all 11 GICS sectors) over a parametric `1d–30d` moving-average window with an independent Streamgraph timeframe selector (`1M`, `3M`, `6M`, `1Y`, `MAX` via `history_timeframe`, decoupled from the Treemap ranking `timeframe`), plus concise reading guides on both the Flow Heatmap and Streamgraph:
   - **Ribbon thickness** = rolling MA of **gross** daily relative dollar volume (`% of mcap / day`), so heavy disbelief churn stays visible instead of cancelling out.
   - **Ribbon color** = rolling volume-weighted daily return (supportive emerald vs distribution crimson vs neutral slate on conflicted churn).
