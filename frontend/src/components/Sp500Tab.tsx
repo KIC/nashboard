@@ -359,23 +359,6 @@ export default function Sp500Tab() {
             </div>
           </div>
 
-          {/* Moving Average Window */}
-          <div className="space-y-1 w-full sm:w-auto sm:min-w-[180px]">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              <span>Moving Avg Window</span>
-              <span className="text-sky-600 dark:text-sky-400 font-semibold">{windowDays}d</span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={30}
-              step={1}
-              value={windowDays}
-              onChange={(e) => setWindowDays(Number(e.target.value))}
-              className="w-full accent-sky-600 dark:accent-sky-500 cursor-pointer"
-            />
-          </div>
-
           {/* View Mode */}
           <div className="space-y-1">
             <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -707,6 +690,28 @@ export default function Sp500Tab() {
               onChange={setHistoryTimeframe}
               options={streamTimeframeOptions}
             />
+
+            <div
+              title="Moving average window in trading days"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] px-2.5 py-1 text-xs"
+            >
+              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                MA Window
+              </span>
+              <input
+                type="range"
+                min={1}
+                max={30}
+                step={1}
+                aria-label="Moving average window in days"
+                value={windowDays}
+                onChange={(e) => setWindowDays(Number(e.target.value))}
+                className="w-24 sm:w-28 accent-sky-600 dark:accent-sky-500 cursor-pointer"
+              />
+              <span className="font-mono text-sky-600 dark:text-sky-400 font-semibold w-7 text-right">
+                {windowDays}d
+              </span>
+            </div>
 
             <SegmentedControl
               value={historyMode}
