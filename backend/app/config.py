@@ -77,7 +77,7 @@ class Sp500Config(BaseModel):
     refresh_hours: int = 4
     schedule_reference_time: str = "21:30"
     schedule_timezone: str = "UTC"
-    history_days: int = 365
+    stream_max_years: int = 3
     history_max_tickers: int = 12
     metadata_refresh_hours: int = 24
     color_saturation_pct: float = 3.0
@@ -472,6 +472,16 @@ def load_sp500_config(settings: Settings) -> Sp500Config:
         raw = _load_yaml_mapping(cfg_path)
         if raw is None:
             return fallback
+        raw_stream_years = raw.get("stream_max_years")
+        if raw_stream_years is None:
+            raw_stream_years = raw.get("stream.max.years")
+        if raw_stream_years is None:
+            raw_stream_years = raw.get("steam.max.years")
+        stream_max_years = (
+            fallback.stream_max_years
+            if raw_stream_years is None
+            else max(0, int(raw_stream_years))
+        )
         raw_max_tickers = raw.get("history_max_tickers")
         history_max_tickers = (
             fallback.history_max_tickers
@@ -492,7 +502,7 @@ def load_sp500_config(settings: Settings) -> Sp500Config:
             schedule_timezone=str(
                 raw.get("schedule_timezone") or fallback.schedule_timezone
             ).strip(),
-            history_days=max(30, int(raw.get("history_days", fallback.history_days))),
+            stream_max_years=stream_max_years,
             history_max_tickers=history_max_tickers,
             metadata_refresh_hours=max(
                 1, int(raw.get("metadata_refresh_hours", fallback.metadata_refresh_hours))

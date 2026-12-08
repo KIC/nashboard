@@ -164,6 +164,7 @@ export const api = {
     window_days: number;
     sector?: string;
     tickers?: string[];
+    include_sectors?: boolean;
   }) => {
     const qs = new URLSearchParams({
       timeframe: params.timeframe,
@@ -177,6 +178,9 @@ export const api = {
     }
     if (params.tickers && params.tickers.length > 0) {
       qs.set("tickers", params.tickers.join(","));
+    }
+    if (params.include_sectors !== undefined) {
+      qs.set("include_sectors", String(params.include_sectors));
     }
     return requestJson<Sp500HistoryResponse>(`/api/sp500/history?${qs.toString()}`);
   },

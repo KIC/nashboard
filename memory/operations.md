@@ -37,7 +37,7 @@ Configurable watchlist ratios (`ratios:` list) for the **Ratios** box on the **I
 | `refresh_hours` | `4` | Cadence in hours between scheduled S&P 500 bar syncs (`0` disables) |
 | `schedule_reference_time` | `"21:30"` | Wall-clock anchor `"HH:MM"` |
 | `schedule_timezone` | `UTC` | IANA timezone for recurring sync slots |
-| `history_days` | `365` | Calendar days of daily OHLCV history seeded & retained |
+| `stream_max_years` | `3` | Max years shown in Flow Streamgraph & rightmost button label (`3Y`; `0` = `ALL` since `1995-01-01`) |
 | `history_max_tickers` | `12` | Max top-ranked tickers plotted in Flow Streamgraph (`0` = up to 25) |
 | `metadata_refresh_hours` | `24` | Constituent roster & `fast_info` market-cap/shares refresh cadence |
 | `color_saturation_pct` | `3.0` | Daily return (%) at which green/red color intensity reaches 100% |

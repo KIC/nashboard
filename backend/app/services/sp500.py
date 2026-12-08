@@ -3,6 +3,7 @@ import csv
 import io
 import logging
 import math
+import re
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +48,8 @@ CONSTITUENTS_CSV_URL = (
 WIKIPEDIA_SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 HTTP_HEADERS = {"User-Agent": "Nashboard/1.0 (https://github.com/KIC/nashboard)"}
 
+SP500_SEED_START_DATE = "1995-01-01"
+
 SP500_TIMEFRAMES: dict[str, int] = {
     "1d": 1,
     "3d": 3,
@@ -72,9 +75,15 @@ SP500_HISTORY_ALIASES: dict[str, str] = {
     "6mo": "6m",
     "all": "max",
 }
+_YEARS_RE = re.compile(r"^(\d+)y$")
 
 _SYNC_LOCKS: dict[int, asyncio.Lock] = {}
 _SYNC_IN_PROGRESS: bool = False
+_SECTOR_DAILY_CACHE: dict[
+    tuple[str, str | None, str | None, str, str, str],
+    dict[str, dict[str, dict[str, float]]],
+] = {}
+_SECTOR_CACHE_MAX = 24
 
 
 def _get_sync_lock() -> asyncio.Lock:
@@ -97,19 +106,43 @@ def normalize_sp500_timeframe(timeframe: str) -> tuple[str, int]:
 def normalize_sp500_history_timeframe(
     history_timeframe: str | None,
     fallback_rank_days: int,
+    stream_max_years: int = 3,
 ) -> tuple[str, int | None]:
-    """Normalize Streamgraph history timeframe (independent of ranking window)."""
+    """Normalize Streamgraph history timeframe and enforce configured `stream_max_years` cap."""
+    max_years = max(0, int(stream_max_years))
+    cap_days: int | None = max_years * 252 if max_years > 0 else None
+    cap_label = f"{max_years}y" if max_years > 0 else "all"
+
     if history_timeframe is None:
-        days = max(21, fallback_rank_days)
+        days: int | None = max(21, fallback_rank_days)
+        if cap_days is not None and days > cap_days:
+            return cap_label, cap_days
         for key, val in SP500_HISTORY_TIMEFRAMES.items():
             if val == days:
                 return key, val
         return "1m", days
+
     raw = history_timeframe.strip().lower()
     norm = SP500_HISTORY_ALIASES.get(raw, raw)
+
+    req_days: int | None
+    req_label: str
     if norm in SP500_HISTORY_TIMEFRAMES:
-        return norm, SP500_HISTORY_TIMEFRAMES[norm]
-    return "3m", SP500_HISTORY_TIMEFRAMES["3m"]
+        req_days = SP500_HISTORY_TIMEFRAMES[norm]
+        req_label = "all" if norm == "max" else norm
+    else:
+        match = _YEARS_RE.match(norm)
+        if match and int(match.group(1)) >= 1:
+            yrs = int(match.group(1))
+            req_days = yrs * 252
+            req_label = f"{yrs}y"
+        else:
+            req_days = SP500_HISTORY_TIMEFRAMES["3m"]
+            req_label = "3m"
+
+    if cap_days is not None and (req_days is None or req_days > cap_days):
+        return cap_label, cap_days
+    return req_label, req_days
 
 
 def normalize_yahoo_symbol(display_symbol: str) -> str:
@@ -440,26 +473,20 @@ def get_sp500_sync_status(db_path: Path) -> Sp500SyncStatus:
             """
         ).fetchone()
         counts = conn.execute(
-            """
-            SELECT
-                COUNT(*) AS total_active,
-                SUM(CASE WHEN market_cap IS NOT NULL AND market_cap > 0 THEN 1 ELSE 0 END) AS with_mcap
-            FROM sp500_constituents
-            WHERE is_active = 1
-            """
+            "SELECT COUNT(*) AS total_active FROM sp500_constituents WHERE is_active = 1"
         ).fetchone()
-        bar_bounds = conn.execute(
-            """
-            SELECT MAX(bar_date) AS latest_bar, COUNT(DISTINCT symbol) AS sym_with_bars
-            FROM sp500_daily_bars
-            """
-        ).fetchone()
+        max_row = conn.execute("SELECT MAX(bar_date) AS latest_bar FROM sp500_daily_bars").fetchone()
 
-    total_active = int(counts["total_active"] or 0) if counts else 0
-    latest_bar = (bar_bounds["latest_bar"] if bar_bounds else None) or (
-        state["latest_bar_date"] if state else None
-    )
-    sym_with_bars = int(bar_bounds["sym_with_bars"] or 0) if bar_bounds else 0
+        total_active = int(counts["total_active"] or 0) if counts else 0
+        latest_bar = (max_row["latest_bar"] if max_row else None) or (
+            state["latest_bar_date"] if state else None
+        )
+        sym_with_bars = int(state["synced_symbol_count"] or 0) if state else 0
+        if sym_with_bars == 0 and latest_bar is not None:
+            cnt_row = conn.execute(
+                "SELECT COUNT(DISTINCT symbol) AS sym_with_bars FROM sp500_daily_bars"
+            ).fetchone()
+            sym_with_bars = int(cnt_row["sym_with_bars"] or 0) if cnt_row else 0
 
     if _SYNC_IN_PROGRESS:
         status_str = "syncing"
@@ -475,9 +502,7 @@ def get_sp500_sync_status(db_path: Path) -> Sp500SyncStatus:
         ),
         bars_synced_at=_epoch_to_iso(float(state["bars_synced_at"]) if state else 0.0),
         latest_bar_date=latest_bar,
-        synced_symbol_count=sym_with_bars
-        if sym_with_bars > 0
-        else (int(state["synced_symbol_count"]) if state else 0),
+        synced_symbol_count=sym_with_bars,
         total_symbol_count=total_active
         if total_active > 0
         else (int(state["total_symbol_count"]) if state else 0),
@@ -492,9 +517,21 @@ def is_sp500_sync_stale(
     timezone_name: str = "UTC",
     now: datetime | None = None,
 ) -> bool:
-    """Return True when S&P 500 bars are missing or missed the last scheduled sync slot."""
+    """Return True when S&P 500 bars are missing, unbackfilled (<1995), or missed the schedule."""
     status = get_sp500_sync_status(db_path)
     if status.status == "empty" or not status.latest_bar_date:
+        return True
+    with get_conn(db_path) as conn:
+        unbackfilled = conn.execute(
+            """
+            SELECT 1 FROM sp500_constituents
+            WHERE is_active = 1
+              AND (bars_covered_since IS NULL OR bars_covered_since > ?)
+            LIMIT 1
+            """,
+            (SP500_SEED_START_DATE,),
+        ).fetchone()
+    if unbackfilled is not None:
         return True
     return is_run_stale_for_schedule(
         status.bars_synced_at,
@@ -521,8 +558,9 @@ def _write_sync_state(
             FROM sp500_sync_state WHERE id = 1
             """
         ).fetchone()
-        bounds = conn.execute(
-            "SELECT MAX(bar_date) AS latest_bar, COUNT(DISTINCT symbol) AS sym_cnt FROM sp500_daily_bars"
+        max_row = conn.execute("SELECT MAX(bar_date) AS latest_bar FROM sp500_daily_bars").fetchone()
+        sym_row = conn.execute(
+            "SELECT COUNT(DISTINCT symbol) AS sym_cnt FROM sp500_daily_bars"
         ).fetchone()
         active_cnt = conn.execute(
             "SELECT COUNT(*) AS cnt FROM sp500_constituents WHERE is_active = 1"
@@ -538,8 +576,8 @@ def _write_sync_state(
             if bars_synced_at is not None
             else (float(prev["bars_synced_at"]) if prev else 0.0)
         )
-        latest_bar = bounds["latest_bar"] if bounds else None
-        synced_cnt = int(bounds["sym_cnt"] or 0) if bounds else 0
+        latest_bar = max_row["latest_bar"] if max_row else None
+        synced_cnt = int(sym_row["sym_cnt"] or 0) if sym_row else 0
         total_cnt = int(active_cnt["cnt"] or 0) if active_cnt else 0
         err_val = None if clear_error else (last_error if last_error is not None else (prev["last_error"] if prev else None))
 
@@ -636,14 +674,16 @@ async def sync_sp500_data(settings: Settings, force: bool = False) -> Sp500SyncS
                                 updates,
                             )
 
-            # 3. Incremental OHLCV bar sync
+            # 3. Incremental OHLCV bar sync (seeded from 1995-01-01, zero pruning)
             with get_conn(db_path) as conn:
-                active_syms = [
-                    r["symbol"]
-                    for r in conn.execute(
-                        "SELECT symbol FROM sp500_constituents WHERE is_active = 1 ORDER BY symbol"
-                    ).fetchall()
-                ]
+                active_rows_sync = conn.execute(
+                    """
+                    SELECT symbol, bars_covered_since
+                    FROM sp500_constituents
+                    WHERE is_active = 1
+                    ORDER BY symbol
+                    """
+                ).fetchall()
                 bar_counts = {
                     r["symbol"]: (int(r["cnt"]), r["max_d"])
                     for r in conn.execute(
@@ -654,14 +694,22 @@ async def sync_sp500_data(settings: Settings, force: bool = False) -> Sp500SyncS
                     "SELECT bars_synced_at, latest_bar_date FROM sp500_sync_state WHERE id = 1"
                 ).fetchone()
 
-            if active_syms:
+            if active_rows_sync:
                 today = date.today()
-                seed_start = (today - timedelta(days=cfg.history_days + 14)).isoformat()
                 latest_global = state_after["latest_bar_date"] if state_after else None
                 bars_synced_at = float(state_after["bars_synced_at"]) if state_after else 0.0
 
-                need_seed = [s for s in active_syms if bar_counts.get(s, (0, None))[0] < 10]
-                have_history = [s for s in active_syms if s not in set(need_seed)]
+                need_seed = [
+                    r["symbol"]
+                    for r in active_rows_sync
+                    if bar_counts.get(r["symbol"], (0, None))[0] < 10
+                    or not r["bars_covered_since"]
+                    or str(r["bars_covered_since"]) > SP500_SEED_START_DATE
+                ]
+                need_seed_set = set(need_seed)
+                have_history = [
+                    r["symbol"] for r in active_rows_sync if r["symbol"] not in need_seed_set
+                ]
 
                 ttl_seconds = settings.index_cache_ttl_seconds
                 should_delta = bool(have_history) and (
@@ -671,31 +719,39 @@ async def sync_sp500_data(settings: Settings, force: bool = False) -> Sp500SyncS
                     )
                 )
 
-                chunk_size = 100
                 if need_seed:
-                    for i in range(0, len(need_seed), chunk_size):
-                        chunk = need_seed[i : i + chunk_size]
-                        rows = await asyncio.to_thread(_download_chunk_sync, chunk, seed_start)
+                    seed_chunk_size = 25
+                    for i in range(0, len(need_seed), seed_chunk_size):
+                        chunk = need_seed[i : i + seed_chunk_size]
+                        rows = await asyncio.to_thread(
+                            _download_chunk_sync, chunk, SP500_SEED_START_DATE
+                        )
                         upsert_sp500_bars(db_path, rows)
+                        with get_conn(db_path) as conn:
+                            conn.executemany(
+                                """
+                                UPDATE sp500_constituents
+                                SET bars_covered_since = ?
+                                WHERE symbol = ?
+                                """,
+                                [(SP500_SEED_START_DATE, sym) for sym in chunk],
+                            )
 
                 if should_delta and latest_global:
+                    delta_chunk_size = 100
                     delta_start = (date.fromisoformat(latest_global) - timedelta(days=5)).isoformat()
-                    for i in range(0, len(have_history), chunk_size):
-                        chunk = have_history[i : i + chunk_size]
+                    for i in range(0, len(have_history), delta_chunk_size):
+                        chunk = have_history[i : i + delta_chunk_size]
                         rows = await asyncio.to_thread(_download_chunk_sync, chunk, delta_start)
                         upsert_sp500_bars(db_path, rows)
                 elif should_delta and not latest_global and have_history:
-                    for i in range(0, len(have_history), chunk_size):
-                        chunk = have_history[i : i + chunk_size]
-                        rows = await asyncio.to_thread(_download_chunk_sync, chunk, seed_start)
+                    delta_chunk_size = 25
+                    for i in range(0, len(have_history), delta_chunk_size):
+                        chunk = have_history[i : i + delta_chunk_size]
+                        rows = await asyncio.to_thread(
+                            _download_chunk_sync, chunk, SP500_SEED_START_DATE
+                        )
                         upsert_sp500_bars(db_path, rows)
-
-                # Trim bars strictly older than retention window + generous warmup (+60d)
-                prune_cutoff = (today - timedelta(days=cfg.history_days + 90)).isoformat()
-                with get_conn(db_path) as conn:
-                    conn.execute(
-                        "DELETE FROM sp500_daily_bars WHERE bar_date < ?", (prune_cutoff,)
-                    )
 
                 _write_sync_state(db_path, bars_synced_at=time.time(), clear_error=True)
 
@@ -965,6 +1021,97 @@ def compute_sp500_heatmap(
     )
 
 
+def _load_sector_daily_aggregates(
+    db_path: Path,
+    lag_start_date: str,
+    display_start_date: str,
+    sector: str = "ALL",
+) -> dict[str, dict[str, dict[str, float]]]:
+    """Aggregate per-(sector, day) flow & vol-weighted return directly in SQLite."""
+    sector_filter_sql = "AND c.sector = ?" if sector and sector != "ALL" else ""
+    params: list[Any] = [lag_start_date]
+    if sector_filter_sql:
+        params.append(sector)
+    params.append(display_start_date)
+
+    sql = f"""
+        WITH ordered_bars AS (
+            SELECT
+                b.symbol,
+                b.bar_date,
+                b.open,
+                b.close,
+                b.volume,
+                LAG(b.close) OVER (PARTITION BY b.symbol ORDER BY b.bar_date) AS prev_close,
+                c.sector,
+                c.market_cap,
+                c.shares_outstanding
+            FROM sp500_daily_bars b
+            JOIN sp500_constituents c ON c.symbol = b.symbol
+            WHERE c.is_active = 1
+              AND c.market_cap IS NOT NULL AND c.market_cap > 0
+              AND b.bar_date >= ?
+              {sector_filter_sql}
+        ),
+        daily_flows AS (
+            SELECT
+                sector,
+                bar_date,
+                CASE WHEN prev_close IS NOT NULL AND prev_close > 0 THEN prev_close ELSE open END AS base_close,
+                close,
+                volume,
+                CASE
+                    WHEN shares_outstanding IS NOT NULL AND shares_outstanding > 0 THEN shares_outstanding * close
+                    ELSE market_cap
+                END AS day_mcap
+            FROM ordered_bars
+            WHERE close > 0
+        ),
+        per_stock AS (
+            SELECT
+                sector,
+                bar_date,
+                ((close - base_close) / base_close) * 100.0 AS ret_pct,
+                CASE WHEN close > base_close THEN 1 WHEN close < base_close THEN -1 ELSE 0 END AS sign,
+                (close * MAX(0.0, volume)) AS dollar_vol,
+                ((close * MAX(0.0, volume)) / day_mcap) * 100.0 AS rel_vol_pct
+            FROM daily_flows
+            WHERE base_close > 0 AND day_mcap > 0
+        )
+        SELECT
+            sector,
+            bar_date,
+            AVG(rel_vol_pct) AS avg_rel_vol,
+            AVG(sign * rel_vol_pct) AS avg_signed_flow,
+            SUM(rel_vol_pct * ret_pct) AS weighted_ret_sum,
+            SUM(rel_vol_pct) AS rel_vol_sum,
+            AVG(ret_pct) AS avg_ret,
+            SUM(dollar_vol) AS tot_dollar_vol
+        FROM per_stock
+        WHERE bar_date >= ?
+        GROUP BY sector, bar_date
+        ORDER BY sector ASC, bar_date ASC
+    """
+    with get_conn(db_path) as conn:
+        rows = conn.execute(sql, params).fetchall()
+
+    out: dict[str, dict[str, dict[str, float]]] = defaultdict(dict)
+    for r in rows:
+        rel_sum = float(r["rel_vol_sum"] or 0.0)
+        avg_ret = (
+            float(r["weighted_ret_sum"]) / rel_sum
+            if rel_sum > 0
+            else float(r["avg_ret"] or 0.0)
+        )
+        out[str(r["sector"])][str(r["bar_date"])] = {
+            "rel_vol_pct": float(r["avg_rel_vol"] or 0.0),
+            "signed_flow_pct": float(r["avg_signed_flow"] or 0.0),
+            "return_pct": avg_ret,
+            "dollar_volume": float(r["tot_dollar_vol"] or 0.0),
+        }
+    return out
+
+
 def compute_sp500_history(
     settings: Settings,
     timeframe: str = "1w",
@@ -973,23 +1120,24 @@ def compute_sp500_history(
     tickers: list[str] | None = None,
     max_tickers: int | None = None,
     history_timeframe: str | None = None,
+    include_sectors: bool = True,
 ) -> Sp500HistoryResponse:
     """Compute moving-average flow streamgraph series for top-N stocks and GICS sectors."""
     db_path = settings.resolved_db_path
     cfg = load_sp500_config(settings)
     norm_tf, rank_days = normalize_sp500_timeframe(timeframe)
     norm_hist_tf, history_k = normalize_sp500_history_timeframe(
-        history_timeframe, rank_days
+        history_timeframe, rank_days, stream_max_years=cfg.stream_max_years
     )
     win_n = max(1, min(30, int(window_days)))
     eff_max_tickers = cfg.history_max_tickers if max_tickers is None else max_tickers
     sync_status = get_sp500_sync_status(db_path)
 
-    days_to_load = None if history_k is None else (max(rank_days, history_k) + win_n)
-    constituents, all_days, bars_by_sym = _load_constituents_and_bars(
-        db_path, days_to_load
+    # 1. Load only the ranking window across all 503 constituents to rank/select tickers
+    rank_constituents, rank_days_loaded, rank_bars_by_sym = _load_constituents_and_bars(
+        db_path, rank_days
     )
-    if not all_days or not constituents:
+    if not rank_days_loaded or not rank_constituents:
         return Sp500HistoryResponse(
             timeframe=norm_tf,
             history_timeframe=norm_hist_tf,
@@ -1003,16 +1151,9 @@ def compute_sp500_history(
             sync_status=sync_status,
         )
 
-    display_days = (
-        all_days
-        if history_k is None
-        else all_days[-min(history_k, len(all_days)) :]
-    )
-    rank_target_days = all_days[-min(rank_days, len(all_days)) :]
-
-    # Pre-compute daily flow records across all loaded days (including warmup days before display_days[0])
-    ranked_stocks, daily_by_sym = _compute_stock_metrics_for_days(
-        constituents, bars_by_sym, rank_target_days
+    rank_target_days = rank_days_loaded[-min(rank_days, len(rank_days_loaded)) :]
+    ranked_stocks, _ = _compute_stock_metrics_for_days(
+        rank_constituents, rank_bars_by_sym, rank_target_days
     )
 
     scoped_stocks = (
@@ -1029,21 +1170,85 @@ def compute_sp500_history(
         cap = 25 if eff_max_tickers <= 0 else eff_max_tickers
         selected_stocks = scoped_stocks[:cap]
 
-    # Build day index lookup over `all_days` for rolling MA warmup
-    day_index_map = {d: i for i, d in enumerate(all_days)}
+    # 2. Fetch distinct trading dates for the requested Streamgraph span (+ MA warmup + 1 LAG day)
+    with get_conn(db_path) as conn:
+        if history_k is None:
+            day_rows = conn.execute(
+                "SELECT DISTINCT bar_date FROM sp500_daily_bars ORDER BY bar_date DESC"
+            ).fetchall()
+        else:
+            day_rows = conn.execute(
+                "SELECT DISTINCT bar_date FROM sp500_daily_bars ORDER BY bar_date DESC LIMIT ?",
+                (history_k + win_n + 1,),
+            ).fetchall()
+
+    all_days_desc = [r["bar_date"] for r in day_rows]
+    if not all_days_desc:
+        return Sp500HistoryResponse(
+            timeframe=norm_tf,
+            history_timeframe=norm_hist_tf,
+            history_trading_days=0,
+            window_days=win_n,
+            sector=sector,
+            color_saturation_pct=cfg.color_saturation_pct,
+            days=[],
+            ticker_series=[],
+            sector_series=[],
+            sync_status=sync_status,
+        )
+
+    full_days = sorted(all_days_desc)
+    lag_start_date = full_days[0]
+    if history_k is None:
+        display_days = full_days
+        calc_days = full_days
+    else:
+        display_days = full_days[-min(history_k, len(full_days)) :]
+        # Keep up to `win_n` warmup days before display_days[0]
+        calc_count = min(len(full_days), len(display_days) + win_n)
+        calc_days = full_days[-calc_count:]
+
+    # 3. Query daily bars ONLY for selected top-N / focused tickers
+    selected_syms = [s.symbol for s in selected_stocks]
+    sel_bars_by_sym: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    if selected_syms:
+        placeholders = ",".join("?" for _ in selected_syms)
+        with get_conn(db_path) as conn:
+            bar_rows = conn.execute(
+                f"""
+                SELECT symbol, bar_date, open, high, low, close, volume
+                FROM sp500_daily_bars
+                WHERE symbol IN ({placeholders}) AND bar_date >= ?
+                ORDER BY symbol ASC, bar_date ASC
+                """,
+                [*selected_syms, lag_start_date],
+            ).fetchall()
+        for r in bar_rows:
+            sel_bars_by_sym[r["symbol"]].append(dict(r))
+
+    day_index_map = {d: i for i, d in enumerate(calc_days)}
     display_indices = [day_index_map[d] for d in display_days]
 
     ticker_series: list[Sp500StreamSeries] = []
     for st in selected_stocks:
-        day_map = daily_by_sym.get(st.symbol, {})
+        info = rank_constituents.get(st.symbol)
+        if not info:
+            continue
+        records = _compute_daily_flow_records(
+            sel_bars_by_sym.get(st.symbol, []),
+            info["market_cap"],
+            info["shares_outstanding"],
+        )
+        day_map = {rec["day"]: rec for rec in records}
+
         points: list[Sp500StreamPoint] = []
         for idx in display_indices:
-            day_str = all_days[idx]
+            day_str = calc_days[idx]
             win_start = max(0, idx - win_n + 1)
             win_recs = [
-                day_map[all_days[j]]
+                day_map[calc_days[j]]
                 for j in range(win_start, idx + 1)
-                if all_days[j] in day_map
+                if calc_days[j] in day_map
             ]
             cur_rec = day_map.get(day_str)
 
@@ -1091,97 +1296,94 @@ def compute_sp500_history(
             )
         )
 
-    # Sector-level streamgraph series
-    sector_stocks: dict[str, list[Sp500StockMetric]] = defaultdict(list)
-    for st in scoped_stocks:
-        sector_stocks[st.sector].append(st)
-
+    # 4. Sector-level streamgraph series computed cleanly via SQLite CTE (cached)
     sector_series: list[Sp500StreamSeries] = []
-    for sec_name, sec_list in sorted(
-        sector_stocks.items(),
-        key=lambda kv: sum(s.abs_flow_pct for s in kv[1]),
-        reverse=True,
-    ):
-        sec_daily: dict[str, dict[str, float]] = {}
-        for d in all_days:
-            recs = [
-                daily_by_sym[s.symbol][d]
-                for s in sec_list
-                if s.symbol in daily_by_sym and d in daily_by_sym[s.symbol]
-            ]
-            if recs:
-                n = len(recs)
-                avg_rel = sum(r["rel_vol_pct"] for r in recs) / n
-                avg_signed = sum(r["signed_flow_pct"] for r in recs) / n
-                vol_w = sum(r["rel_vol_pct"] for r in recs)
-                avg_ret = (
-                    sum(r["rel_vol_pct"] * r["return_pct"] for r in recs) / vol_w
-                    if vol_w > 0
-                    else sum(r["return_pct"] for r in recs) / n
-                )
-                tot_dollar = sum(r["dollar_volume"] for r in recs)
-                sec_daily[d] = {
-                    "rel_vol_pct": avg_rel,
-                    "signed_flow_pct": avg_signed,
-                    "return_pct": avg_ret,
-                    "dollar_volume": tot_dollar,
-                }
+    if include_sectors:
+        sector_stocks: dict[str, list[Sp500StockMetric]] = defaultdict(list)
+        for st in scoped_stocks:
+            sector_stocks[st.sector].append(st)
 
-        points = []
-        for idx in display_indices:
-            day_str = all_days[idx]
-            win_start = max(0, idx - win_n + 1)
-            win_recs = [
-                sec_daily[all_days[j]]
-                for j in range(win_start, idx + 1)
-                if all_days[j] in sec_daily
-            ]
-            cur = sec_daily.get(day_str)
-            raw_rel = cur["rel_vol_pct"] if cur else 0.0
-            raw_signed = cur["signed_flow_pct"] if cur else 0.0
-            raw_ret = cur["return_pct"] if cur else 0.0
-            dollar_vol = cur["dollar_volume"] if cur else 0.0
-
-            if win_recs:
-                ma_rel = sum(r["rel_vol_pct"] for r in win_recs) / len(win_recs)
-                ma_signed = sum(r["signed_flow_pct"] for r in win_recs) / len(win_recs)
-                vol_sum = sum(r["rel_vol_pct"] for r in win_recs)
-                ma_ret = (
-                    sum(r["rel_vol_pct"] * r["return_pct"] for r in win_recs) / vol_sum
-                    if vol_sum > 0
-                    else sum(r["return_pct"] for r in win_recs) / len(win_recs)
-                )
-            else:
-                ma_rel = ma_signed = ma_ret = 0.0
-
-            points.append(
-                Sp500StreamPoint(
-                    day=day_str,
-                    raw_rel_vol_pct=round(raw_rel, 4),
-                    ma_rel_vol_pct=round(ma_rel, 4),
-                    raw_signed_flow_pct=round(raw_signed, 4),
-                    ma_signed_flow_pct=round(ma_signed, 4),
-                    raw_return_pct=round(raw_ret, 3),
-                    ma_return_pct=round(ma_ret, 3),
-                    dollar_volume=round(dollar_vol, 2),
-                )
-            )
-
-        avg_net_flow = sum(s.net_flow_pct for s in sec_list) / len(sec_list)
-        avg_abs_flow = abs(avg_net_flow)
-        avg_ret_period = sum(s.period_return_pct for s in sec_list) / len(sec_list)
-        sector_series.append(
-            Sp500StreamSeries(
-                key=sec_name,
-                label=sec_name,
-                sector=sec_name,
-                rank=None,
-                net_flow_pct=round(avg_net_flow, 3),
-                abs_flow_pct=round(avg_abs_flow, 3),
-                period_return_pct=round(avg_ret_period, 3),
-                points=points,
-            )
+        cache_key = (
+            str(db_path),
+            sync_status.latest_bar_date,
+            sync_status.bars_synced_at,
+            lag_start_date,
+            calc_days[0],
+            sector,
         )
+        sector_daily_map = _SECTOR_DAILY_CACHE.get(cache_key)
+        if sector_daily_map is None:
+            sector_daily_map = _load_sector_daily_aggregates(
+                db_path,
+                lag_start_date=lag_start_date,
+                display_start_date=calc_days[0],
+                sector=sector,
+            )
+            if len(_SECTOR_DAILY_CACHE) >= _SECTOR_CACHE_MAX:
+                _SECTOR_DAILY_CACHE.pop(next(iter(_SECTOR_DAILY_CACHE)))
+            _SECTOR_DAILY_CACHE[cache_key] = sector_daily_map
+
+        for sec_name, sec_list in sorted(
+            sector_stocks.items(),
+            key=lambda kv: sum(s.abs_flow_pct for s in kv[1]),
+            reverse=True,
+        ):
+            sec_daily = sector_daily_map.get(sec_name, {})
+            points = []
+            for idx in display_indices:
+                day_str = calc_days[idx]
+                win_start = max(0, idx - win_n + 1)
+                win_recs = [
+                    sec_daily[calc_days[j]]
+                    for j in range(win_start, idx + 1)
+                    if calc_days[j] in sec_daily
+                ]
+                cur = sec_daily.get(day_str)
+                raw_rel = cur["rel_vol_pct"] if cur else 0.0
+                raw_signed = cur["signed_flow_pct"] if cur else 0.0
+                raw_ret = cur["return_pct"] if cur else 0.0
+                dollar_vol = cur["dollar_volume"] if cur else 0.0
+
+                if win_recs:
+                    ma_rel = sum(r["rel_vol_pct"] for r in win_recs) / len(win_recs)
+                    ma_signed = sum(r["signed_flow_pct"] for r in win_recs) / len(win_recs)
+                    vol_sum = sum(r["rel_vol_pct"] for r in win_recs)
+                    ma_ret = (
+                        sum(r["rel_vol_pct"] * r["return_pct"] for r in win_recs) / vol_sum
+                        if vol_sum > 0
+                        else sum(r["return_pct"] for r in win_recs) / len(win_recs)
+                    )
+                else:
+                    ma_rel = ma_signed = ma_ret = 0.0
+
+                points.append(
+                    Sp500StreamPoint(
+                        day=day_str,
+                        raw_rel_vol_pct=round(raw_rel, 4),
+                        ma_rel_vol_pct=round(ma_rel, 4),
+                        raw_signed_flow_pct=round(raw_signed, 4),
+                        ma_signed_flow_pct=round(ma_signed, 4),
+                        raw_return_pct=round(raw_ret, 3),
+                        ma_return_pct=round(ma_ret, 3),
+                        dollar_volume=round(dollar_vol, 2),
+                    )
+                )
+
+            avg_net_flow = sum(s.net_flow_pct for s in sec_list) / len(sec_list)
+            avg_abs_flow = abs(avg_net_flow)
+            avg_ret_period = sum(s.period_return_pct for s in sec_list) / len(sec_list)
+            sector_series.append(
+                Sp500StreamSeries(
+                    key=sec_name,
+                    label=sec_name,
+                    sector=sec_name,
+                    rank=None,
+                    net_flow_pct=round(avg_net_flow, 3),
+                    abs_flow_pct=round(avg_abs_flow, 3),
+                    period_return_pct=round(avg_ret_period, 3),
+                    points=points,
+                )
+            )
 
     return Sp500HistoryResponse(
         timeframe=norm_tf,
@@ -1370,43 +1572,41 @@ async def get_sp500_stock_history(
     norm_period = normalize_period(period)
     norm_interval = _normalize_interval(interval)
 
-    raw_bars: list[dict[str, Any]] = []
-    if norm_period in ("3mo", "6mo", "1y"):
-        display_start_iso, _ = compute_period_start_date(norm_period)
-        with get_conn(db_path) as conn:
-            if display_start_iso:
-                rows = conn.execute(
-                    """
-                    SELECT bar_date, open, high, low, close, volume
-                    FROM sp500_daily_bars
-                    WHERE symbol = ? AND bar_date >= ?
-                    ORDER BY bar_date ASC
-                    """,
-                    (canonical_sym, display_start_iso),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT bar_date, open, high, low, close, volume
-                    FROM sp500_daily_bars
-                    WHERE symbol = ?
-                    ORDER BY bar_date ASC
-                    """,
-                    (canonical_sym,),
-                ).fetchall()
-        raw_bars = [
-            {
-                "time": r["bar_date"],
-                "open": float(r["open"]),
-                "high": float(r["high"]),
-                "low": float(r["low"]),
-                "close": float(r["close"]),
-                "volume": float(r["volume"]),
-            }
-            for r in rows
-        ]
-        if raw_bars and norm_interval == "1wk":
-            raw_bars = _resample_daily_to_weekly(raw_bars)
+    display_start_iso, _ = compute_period_start_date(norm_period)
+    with get_conn(db_path) as conn:
+        if display_start_iso:
+            rows = conn.execute(
+                """
+                SELECT bar_date, open, high, low, close, volume
+                FROM sp500_daily_bars
+                WHERE symbol = ? AND bar_date >= ?
+                ORDER BY bar_date ASC
+                """,
+                (canonical_sym, display_start_iso),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT bar_date, open, high, low, close, volume
+                FROM sp500_daily_bars
+                WHERE symbol = ?
+                ORDER BY bar_date ASC
+                """,
+                (canonical_sym,),
+            ).fetchall()
+    raw_bars = [
+        {
+            "time": r["bar_date"],
+            "open": float(r["open"]),
+            "high": float(r["high"]),
+            "low": float(r["low"]),
+            "close": float(r["close"]),
+            "volume": float(r["volume"]),
+        }
+        for r in rows
+    ]
+    if raw_bars and norm_interval == "1wk":
+        raw_bars = _resample_daily_to_weekly(raw_bars)
 
     if not raw_bars:
         raw_bars = await get_incremental_bars(

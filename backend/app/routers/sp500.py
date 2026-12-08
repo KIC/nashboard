@@ -44,7 +44,7 @@ def api_sp500_config():
         schedule_timezone=cfg.schedule_timezone,
         schedule_slots=slots,
         next_run_at=next_run_at,
-        history_days=cfg.history_days,
+        stream_max_years=cfg.stream_max_years,
         history_max_tickers=cfg.history_max_tickers,
         metadata_refresh_hours=cfg.metadata_refresh_hours,
         color_saturation_pct=cfg.color_saturation_pct,
@@ -74,6 +74,7 @@ def api_sp500_history(
     sector: str = Query(default="ALL"),
     tickers: str | None = Query(default=None, description="Comma-separated ticker symbols"),
     max_tickers: int | None = Query(default=None, ge=0, le=50),
+    include_sectors: bool = Query(default=True),
 ):
     ticker_list = [t.strip() for t in tickers.split(",") if t.strip()] if tickers else None
     return compute_sp500_history(
@@ -84,6 +85,7 @@ def api_sp500_history(
         tickers=ticker_list,
         max_tickers=max_tickers,
         history_timeframe=history_timeframe,
+        include_sectors=include_sectors,
     )
 
 

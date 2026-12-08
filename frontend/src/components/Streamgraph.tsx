@@ -193,22 +193,36 @@ export default function Streamgraph<TMeta>({
         }
       }
 
-      const stops =
-        days.length === 1
-          ? [
-              {
-                offset: "0%",
-                color: divergingColor(s.points[0]?.colorScore ?? 0, 0.9),
-              },
-              {
-                offset: "100%",
-                color: divergingColor(s.points[0]?.colorScore ?? 0, 0.9),
-              },
-            ]
-          : days.map((_, t) => ({
+      let stops: Array<{ offset: string; color: string }>;
+      if (days.length === 1) {
+        stops = [
+          {
+            offset: "0%",
+            color: divergingColor(s.points[0]?.colorScore ?? 0, 0.9),
+          },
+          {
+            offset: "100%",
+            color: divergingColor(s.points[0]?.colorScore ?? 0, 0.9),
+          },
+        ];
+      } else {
+        const maxStops = 160;
+        if (days.length <= maxStops) {
+          stops = days.map((_, t) => ({
+            offset: `${((t / (days.length - 1)) * 100).toFixed(1)}%`,
+            color: divergingColor(s.points[t]?.colorScore ?? 0, 0.9),
+          }));
+        } else {
+          stops = [];
+          for (let k = 0; k < maxStops; k++) {
+            const t = Math.round((k / (maxStops - 1)) * (days.length - 1));
+            stops.push({
               offset: `${((t / (days.length - 1)) * 100).toFixed(1)}%`,
               color: divergingColor(s.points[t]?.colorScore ?? 0, 0.9),
-            }));
+            });
+          }
+        }
+      }
 
       const rawLabelX = xCoords[peakDay];
       const edgePad = isCompact ? 26 : 34;

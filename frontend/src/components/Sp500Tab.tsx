@@ -47,15 +47,7 @@ const TIMEFRAME_OPTIONS = [
   { label: "1Y", value: "1y" },
 ];
 
-const STREAM_TIMEFRAME_OPTIONS = [
-  { id: "1m", label: "1M" },
-  { id: "3m", label: "3M" },
-  { id: "6m", label: "6M" },
-  { id: "1y", label: "1Y" },
-  { id: "max", label: "MAX" },
-] as const;
-
-type StreamTimeframeId = (typeof STREAM_TIMEFRAME_OPTIONS)[number]["id"];
+type StreamTimeframeId = "1m" | "3m" | "6m" | "1y" | "max";
 
 type TableSortKey =
   | "rank"
@@ -112,6 +104,7 @@ export default function Sp500Tab() {
           window_days: windowDays,
           sector: sectorFilter,
           tickers: focusedSymbols.length > 0 ? focusedSymbols : undefined,
+          include_sectors: historyMode === "sectors",
         }),
       ]);
       setHeatmap(hmRes);
@@ -123,7 +116,7 @@ export default function Sp500Tab() {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [timeframe, historyTimeframe, windowDays, sectorFilter, focusedSymbols]);
+  }, [timeframe, historyTimeframe, windowDays, sectorFilter, focusedSymbols, historyMode]);
 
   useEffect(() => {
     api.getSp500Config().then(setConfig).catch(() => {});
@@ -218,6 +211,36 @@ export default function Sp500Tab() {
     },
     [selectedChartSymbol]
   );
+
+  const streamMaxYears = config?.stream_max_years ?? 3;
+
+  const streamTimeframeOptions = useMemo<
+    Array<{ id: StreamTimeframeId; label: string }>
+  >(() => {
+    const opts: Array<{ id: StreamTimeframeId; label: string }> = [
+      { id: "1m", label: "1M" },
+      { id: "3m", label: "3M" },
+      { id: "6m", label: "6M" },
+    ];
+    if (streamMaxYears === 0 || streamMaxYears > 1) {
+      opts.push({ id: "1y", label: "1Y" });
+    }
+    opts.push({
+      id: "max",
+      label: streamMaxYears > 0 ? `${streamMaxYears}Y` : "ALL",
+    });
+    return opts;
+  }, [streamMaxYears]);
+
+  useEffect(() => {
+    if (streamMaxYears === 1 && historyTimeframe === "1y") {
+      setHistoryTimeframe("max");
+    }
+  }, [streamMaxYears, historyTimeframe]);
+
+  const activeStreamTimeframeLabel =
+    streamTimeframeOptions.find((opt) => opt.id === historyTimeframe)?.label ??
+    historyTimeframe.toUpperCase();
 
   const availableSectors = useMemo(
     () => (heatmap?.sectors ?? []).map((s) => s.sector),
@@ -512,7 +535,7 @@ export default function Sp500Tab() {
             </h3>
             <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
               {syncStatus?.status === "syncing"
-                ? "Initial seed downloads ~500 constituents and 1 year of daily OHLCV bars in the background. This view refreshes automatically."
+                ? "Initial seed downloads ~500 constituents and daily OHLCV bars since 1995 in the background. This view refreshes automatically."
                 : syncStatus?.last_error ||
                   "Scheduled background sync populates constituent market caps and daily bars automatically."}
             </p>
@@ -626,7 +649,7 @@ export default function Sp500Tab() {
           <div className="flex items-center gap-2">
             <Waves className="h-4 w-4 text-sky-600 dark:text-sky-400" />
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Flow Evolution ({historyTimeframe.toUpperCase()} · {windowDays}-Day Moving Avg ·{" "}
+              Flow Evolution ({activeStreamTimeframeLabel} · {windowDays}-Day Moving Avg ·{" "}
               {historyMode === "stocks"
                 ? focusedSymbols.length > 0
                   ? `${focusedSymbols.length} Focused`
@@ -640,7 +663,7 @@ export default function Sp500Tab() {
             <SegmentedControl
               value={historyTimeframe}
               onChange={setHistoryTimeframe}
-              options={STREAM_TIMEFRAME_OPTIONS}
+              options={streamTimeframeOptions}
             />
 
             <SegmentedControl

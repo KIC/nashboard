@@ -340,7 +340,7 @@ export interface Sp500ConfigResponse {
   schedule_timezone: string;
   schedule_slots: string[];
   next_run_at: string | null;
-  history_days: number;
+  stream_max_years: number;
   history_max_tickers: number;
   metadata_refresh_hours: number;
   color_saturation_pct: number;

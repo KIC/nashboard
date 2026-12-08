@@ -354,7 +354,7 @@ class Sp500ConfigResponse(BaseModel):
     schedule_timezone: str = "UTC"
     schedule_slots: list[str] = []
     next_run_at: str | None = None
-    history_days: int
+    stream_max_years: int
     history_max_tickers: int
     metadata_refresh_hours: int
     color_saturation_pct: float

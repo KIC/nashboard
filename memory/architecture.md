@@ -111,7 +111,7 @@ nashboard/
 - **`market_sync_state`** (`symbol`, `interval`, `earliest_date`, `latest_date`, `covered_since`, `has_max_history`, `last_synced_at`, `PRIMARY KEY(symbol, interval)`)
 - **`vx_futures_bars`** (`expiry_date`, `trade_date`, `contract_label`, `open`, `high`, `low`, `close`, `settle`, `volume`, `open_interest`, `PRIMARY KEY(expiry_date, trade_date)`)
 - **`vx_contracts_sync`** (`expiry_date`, `contract_month`, `is_expired`, `last_synced_at`) — marks expired contracts `is_expired=1` permanently.
-- **`sp500_constituents`** (`symbol`, `display_symbol`, `name`, `sector`, `sub_industry`, `market_cap`, `shares_outstanding`, `is_active`, `metadata_synced_at`, `updated_at`) — indexed on `(is_active, sector)`.
+- **`sp500_constituents`** (`symbol`, `display_symbol`, `name`, `sector`, `sub_industry`, `market_cap`, `shares_outstanding`, `is_active`, `metadata_synced_at`, `bars_covered_since`, `updated_at`) — indexed on `(is_active, sector)`.
 - **`sp500_daily_bars`** (`symbol`, `bar_date`, `open`, `high`, `low`, `close`, `volume`, `PRIMARY KEY(symbol, bar_date)`) — indexed on `(bar_date, symbol)`.
 - **`sp500_sync_state`** (`id = 1`, `constituents_synced_at`, `bars_synced_at`, `latest_bar_date`, `synced_symbol_count`, `total_symbol_count`, `last_error`).
 - **`index_cache`** (`cache_key`, `fetched_at`, `payload_json`) — legacy cache table kept for backwards schema compatibility; `indices.py` now reads `market_bars`.

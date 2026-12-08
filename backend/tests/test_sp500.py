@@ -24,7 +24,7 @@ def _make_settings(tmp_path: Path, **overrides: object) -> Settings:
             "refresh_hours: 4\n"
             "schedule_reference_time: 21:30\n"
             "schedule_timezone: UTC\n"
-            "history_days: 365\n"
+            "stream_max_years: 3\n"
             "history_max_tickers: 2\n"
             "metadata_refresh_hours: 24\n"
             "color_saturation_pct: 3.0\n",
@@ -166,13 +166,28 @@ def test_streamgraph_history_thickness_and_disbelief_weighting(tmp_path: Path):
     assert churn_pts["2026-12-03"].ma_return_pct < 0
 
     # Independent history_timeframe decouples Streamgraph span from ranking window
+    # and enforces stream_max_years=3 cap ("3y" when max requested)
     hist_1w = compute_sp500_history(
         settings, timeframe="1d", history_timeframe="max", window_days=1
     )
     assert hist_1w.timeframe == "1d"
-    assert hist_1w.history_timeframe == "max"
+    assert hist_1w.history_timeframe == "3y"
     assert hist_1w.ticker_series[0].key == "CHURN"
     assert len(hist_1w.days) == 3
+
+    # stream_max_years=0 unlocks "all"
+    cfg_path = Path(settings.sp500_config_path)
+    cfg_path.write_text(
+        "refresh_hours: 4\nstream_max_years: 0\nhistory_max_tickers: 2\n",
+        encoding="utf-8",
+    )
+    hist_all = compute_sp500_history(
+        settings, timeframe="1d", history_timeframe="max", window_days=1
+    )
+    assert hist_all.history_timeframe == "all"
+    assert len(hist_all.sector_series) == 3
+    neg_sec = next(s for s in hist_all.sector_series if s.key == "Energy")
+    assert round(neg_sec.points[-1].ma_rel_vol_pct, 3) == 5.0
 
 
 def test_production_db_migration_preserves_existing_tables(tmp_path: Path):
@@ -244,13 +259,14 @@ def test_config_and_constituent_parsers(tmp_path: Path):
     cfg_file = tmp_path / "sp500.yaml"
     # Unquoted 21:30 becomes YAML 1.1 sexagesimal int 1290
     cfg_file.write_text(
-        "refresh_hours: 6\nschedule_reference_time: 21:30\nhistory_max_tickers: 15\n",
+        "refresh_hours: 6\nschedule_reference_time: 21:30\nsteam.max.years: 5\nhistory_max_tickers: 15\n",
         encoding="utf-8",
     )
     settings = Settings(db_path=str(tmp_path / "d.db"), sp500_config_path=str(cfg_file))
     cfg = load_sp500_config(settings)
     assert cfg.refresh_hours == 6
     assert cfg.schedule_reference_time == "21:30"
+    assert cfg.stream_max_years == 5
     assert cfg.history_max_tickers == 15
 
     csv_text = (

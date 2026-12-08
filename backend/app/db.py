@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS sp500_constituents (
     shares_outstanding REAL,
     is_active INTEGER NOT NULL DEFAULT 1,
     metadata_synced_at REAL NOT NULL DEFAULT 0,
+    bars_covered_since TEXT,
     updated_at TEXT NOT NULL
 );
 
@@ -164,6 +165,12 @@ def init_db(db_path: Path) -> None:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.executescript(SCHEMA_SQL)
+        cols = {
+            row[1]
+            for row in conn.execute("PRAGMA table_info(sp500_constituents)").fetchall()
+        }
+        if "bars_covered_since" not in cols:
+            conn.execute("ALTER TABLE sp500_constituents ADD COLUMN bars_covered_since TEXT;")
         conn.commit()
 
 
