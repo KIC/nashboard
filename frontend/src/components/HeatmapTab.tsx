@@ -60,6 +60,7 @@ export default function HeatmapTab() {
   const [timeframeDays, setTimeframeDays] = useState<number>(3);
   const [historyTimeframe, setHistoryTimeframe] = useState<HeatmapStreamTimeframe>("30");
   const [windowDays, setWindowDays] = useState<number>(3);
+  const [debouncedWindowDays, setDebouncedWindowDays] = useState<number>(3);
   const [groupBy, setGroupBy] = useState<"region" | "outlet">("region");
   const [sortBy, setSortBy] = useState<"coverage" | "disagreement" | "sentiment">("coverage");
   const [minOutlets, setMinOutlets] = useState<number>(2);
@@ -126,13 +127,20 @@ export default function HeatmapTab() {
   }, [timeframeDays, effectiveGroupBy, sortBy, minOutlets, includeOther]);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedWindowDays(windowDays);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [windowDays]);
+
+  useEffect(() => {
     let cancelled = false;
     setHistoryError(null);
     setHistoryLoading(true);
     api
       .getHeatmapHistory({
         timeframe_days: Number(historyTimeframe),
-        window_days: windowDays,
+        window_days: debouncedWindowDays,
         region: historyRegion,
         topics: selectedTopicSlugs.length > 0 ? selectedTopicSlugs : undefined,
         include_other: includeOther,
@@ -151,7 +159,7 @@ export default function HeatmapTab() {
     return () => {
       cancelled = true;
     };
-  }, [historyTimeframe, windowDays, historyRegion, selectedTopicSlugs, includeOther]);
+  }, [historyTimeframe, debouncedWindowDays, historyRegion, selectedTopicSlugs, includeOther]);
 
   const toggleTopicFocus = (slug: string) => {
     const maxFocus = heatmapConfig?.history_max_topics ?? 8;

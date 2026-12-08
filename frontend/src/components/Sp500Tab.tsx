@@ -74,6 +74,7 @@ export default function Sp500Tab() {
   const [timeframe, setTimeframe] = useState<string>("3d");
   const [historyTimeframe, setHistoryTimeframe] = useState<StreamTimeframeId>("3m");
   const [windowDays, setWindowDays] = useState<number>(5);
+  const [debouncedWindowDays, setDebouncedWindowDays] = useState<number>(5);
   const [viewMode, setViewMode] = useState<"treemap" | "table">("treemap");
   const [treemapGroup, setTreemapGroup] = useState<"sector" | "global">("sector");
   const [sectorFilter, setSectorFilter] = useState<string>("ALL");
@@ -127,6 +128,13 @@ export default function Sp500Tab() {
     [timeframe, sectorFilter]
   );
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedWindowDays(windowDays);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [windowDays]);
+
   const fetchHistory = useCallback(
     async (silent = false) => {
       const reqId = ++historyReqIdRef.current;
@@ -138,10 +146,11 @@ export default function Sp500Tab() {
         const histRes = await api.getSp500History({
           timeframe,
           history_timeframe: historyTimeframe,
-          window_days: windowDays,
+          window_days: debouncedWindowDays,
           sector: sectorFilter,
           tickers: focusedSymbols.length > 0 ? focusedSymbols : undefined,
           include_sectors: historyMode === "sectors",
+          include_tickers: historyMode === "stocks",
         });
         if (reqId === historyReqIdRef.current) {
           setHistory(histRes);
@@ -158,7 +167,7 @@ export default function Sp500Tab() {
         }
       }
     },
-    [timeframe, historyTimeframe, windowDays, sectorFilter, focusedSymbols, historyMode]
+    [timeframe, historyTimeframe, debouncedWindowDays, sectorFilter, focusedSymbols, historyMode]
   );
 
   useEffect(() => {

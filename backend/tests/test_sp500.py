@@ -503,3 +503,33 @@ def test_default_3d_timeframe_index_plan_and_cache_invalidation(tmp_path: Path):
     updated_hist = compute_sp500_history(settings, timeframe="3d", window_days=2)
     assert updated_hist.color_saturation_pct == 6.0
     assert updated_hist.days[-1] == "2026-12-04"
+
+
+def test_sp500_history_include_tickers_false_and_gzip_payload(tmp_path: Path):
+    settings = _make_settings(tmp_path)
+    _seed_sample_sp500(settings.resolved_db_path)
+
+    import app.routers.sp500 as sp500_router
+
+    orig_get_settings = sp500_router.get_settings
+    sp500_router.get_settings = lambda: settings
+    try:
+        client = TestClient(app)
+
+        resp_sec = client.get(
+            "/api/sp500/history?timeframe=3d&include_sectors=true&include_tickers=false",
+            headers={"Accept-Encoding": "gzip"},
+        )
+        assert resp_sec.status_code == 200
+        body = resp_sec.json()
+        assert body["ticker_series"] == []
+        assert len(body["sector_series"]) == 3
+
+        resp_hm = client.get(
+            "/api/sp500/heatmap?timeframe=3d",
+            headers={"Accept-Encoding": "gzip"},
+        )
+        assert resp_hm.status_code == 200
+        assert len(resp_hm.json()["stocks"]) == 3
+    finally:
+        sp500_router.get_settings = orig_get_settings

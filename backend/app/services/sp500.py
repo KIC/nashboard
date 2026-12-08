@@ -31,6 +31,11 @@ from app.models import (
     Sp500StreamSeries,
     Sp500SyncStatus,
 )
+from app.services.http_cache import (
+    BoundedPayloadCache,
+    CachedJsonPayload,
+    encode_json_payload,
+)
 from app.services.indices import _build_history_response, _normalize_interval
 from app.services.market_store import (
     _safe_float,
@@ -98,14 +103,16 @@ _SECTOR_DAILY_CACHE: dict[
     tuple[str, dict[str, dict[str, dict[str, float]]]],
 ] = {}
 _SECTOR_CACHE_MAX = 24
+_SP500_HTTP_CACHE = BoundedPayloadCache(max_size=64)
 
 
 def clear_sp500_caches() -> None:
-    """Clear in-memory S&P 500 ranked, history, and sector aggregate caches."""
+    """Clear in-memory S&P 500 ranked, history, sector, and HTTP payload caches."""
     with _CACHE_LOCK:
         _RANKED_CACHE.clear()
         _HISTORY_CACHE.clear()
         _SECTOR_DAILY_CACHE.clear()
+    _SP500_HTTP_CACHE.clear()
 
 
 def _sync_data_version(sync_status: Sp500SyncStatus) -> tuple[Any, ...]:
@@ -1288,6 +1295,7 @@ def compute_sp500_history(
     max_tickers: int | None = None,
     history_timeframe: str | None = None,
     include_sectors: bool = True,
+    include_tickers: bool = True,
 ) -> Sp500HistoryResponse:
     """Compute moving-average flow streamgraph series for top-N stocks and GICS sectors."""
     db_path = settings.resolved_db_path
@@ -1312,6 +1320,7 @@ def compute_sp500_history(
         norm_req_syms,
         eff_max_tickers,
         include_sectors,
+        include_tickers,
         cfg.color_saturation_pct,
         cfg.stream_max_years,
         sector_etfs_key,
@@ -1392,10 +1401,14 @@ def compute_sp500_history(
         lag_idx = max(0, len(max_days_loaded) - calc_count - 1)
         lag_start_date = max_days_loaded[lag_idx]
 
-    # 3. Query daily bars ONLY for selected top-N / focused tickers
-    selected_syms = [s.symbol for s in selected_stocks]
-    sel_bars_by_sym: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    if selected_syms:
+    day_index_map = {d: i for i, d in enumerate(calc_days)}
+    display_indices = [day_index_map[d] for d in display_days]
+
+    # 3. Query daily bars ONLY for selected top-N / focused tickers (skip when include_tickers=False)
+    ticker_series: list[Sp500StreamSeries] = []
+    if include_tickers and selected_stocks:
+        selected_syms = [s.symbol for s in selected_stocks]
+        sel_bars_by_sym: dict[str, list[dict[str, Any]]] = defaultdict(list)
         placeholders = ",".join("?" for _ in selected_syms)
         with get_conn(db_path) as conn:
             bar_rows = conn.execute(
@@ -1410,34 +1423,30 @@ def compute_sp500_history(
         for r in bar_rows:
             sel_bars_by_sym[r["symbol"]].append(dict(r))
 
-    day_index_map = {d: i for i, d in enumerate(calc_days)}
-    display_indices = [day_index_map[d] for d in display_days]
-
-    ticker_series: list[Sp500StreamSeries] = []
-    for st in selected_stocks:
-        info = rank_constituents.get(st.symbol)
-        if not info:
-            continue
-        records = _compute_daily_flow_records(
-            sel_bars_by_sym.get(st.symbol, []),
-            info["market_cap"],
-            info["shares_outstanding"],
-        )
-        day_map = {rec["day"]: rec for rec in records}
-        points = _build_stream_points(calc_days, display_indices, day_map, win_n)
-
-        ticker_series.append(
-            Sp500StreamSeries(
-                key=st.symbol,
-                label=st.display_symbol,
-                sector=st.sector,
-                rank=st.rank,
-                net_flow_pct=st.net_flow_pct,
-                abs_flow_pct=st.abs_flow_pct,
-                period_return_pct=st.period_return_pct,
-                points=points,
+        for st in selected_stocks:
+            info = rank_constituents.get(st.symbol)
+            if not info:
+                continue
+            records = _compute_daily_flow_records(
+                sel_bars_by_sym.get(st.symbol, []),
+                info["market_cap"],
+                info["shares_outstanding"],
             )
-        )
+            day_map = {rec["day"]: rec for rec in records}
+            points = _build_stream_points(calc_days, display_indices, day_map, win_n)
+
+            ticker_series.append(
+                Sp500StreamSeries(
+                    key=st.symbol,
+                    label=st.display_symbol,
+                    sector=st.sector,
+                    rank=st.rank,
+                    net_flow_pct=st.net_flow_pct,
+                    abs_flow_pct=st.abs_flow_pct,
+                    period_return_pct=st.period_return_pct,
+                    points=points,
+                )
+            )
 
     # 4. Sector-level streamgraph series computed cleanly via SQLite CTE (cached across MA windows & spans)
     sector_series: list[Sp500StreamSeries] = []
@@ -1520,6 +1529,95 @@ def compute_sp500_history(
             _HISTORY_CACHE.pop(next(iter(_HISTORY_CACHE)))
         _HISTORY_CACHE[hist_cache_key] = response
     return response
+
+
+def get_sp500_heatmap_payload(
+    settings: Settings,
+    timeframe: str = "3d",
+    sector: str = "ALL",
+    limit: int = 0,
+) -> CachedJsonPayload:
+    """Return pre-serialized/gzipped S&P 500 heatmap payload from cache or compute."""
+    db_path = settings.resolved_db_path
+    cfg = load_sp500_config(settings)
+    norm_tf, _ = normalize_sp500_timeframe(timeframe)
+    sync_status = get_sp500_sync_status(db_path)
+    key = (
+        "heatmap",
+        str(db_path),
+        _sync_data_version(sync_status),
+        cfg.color_saturation_pct,
+        tuple(sorted(cfg.sector_etfs.items())),
+        norm_tf,
+        sector,
+        limit,
+    )
+    cached = _SP500_HTTP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    payload = encode_json_payload(
+        compute_sp500_heatmap(settings, timeframe=timeframe, sector=sector, limit=limit)
+    )
+    _SP500_HTTP_CACHE.set(key, payload)
+    return payload
+
+
+def get_sp500_history_payload(
+    settings: Settings,
+    timeframe: str = "3d",
+    window_days: int = 5,
+    sector: str = "ALL",
+    tickers: list[str] | None = None,
+    max_tickers: int | None = None,
+    history_timeframe: str | None = None,
+    include_sectors: bool = True,
+    include_tickers: bool = True,
+) -> CachedJsonPayload:
+    """Return pre-serialized/gzipped S&P 500 history payload from cache or compute."""
+    db_path = settings.resolved_db_path
+    cfg = load_sp500_config(settings)
+    norm_tf, rank_days = normalize_sp500_timeframe(timeframe)
+    norm_hist_tf, _ = normalize_sp500_history_timeframe(
+        history_timeframe, rank_days, stream_max_years=cfg.stream_max_years
+    )
+    win_n = max(1, min(30, int(window_days)))
+    eff_max_tickers = cfg.history_max_tickers if max_tickers is None else max_tickers
+    sync_status = get_sp500_sync_status(db_path)
+    norm_req_syms = tuple(normalize_yahoo_symbol(t) for t in (tickers or []) if t.strip())
+    key = (
+        "history",
+        str(db_path),
+        _sync_data_version(sync_status),
+        cfg.color_saturation_pct,
+        cfg.stream_max_years,
+        tuple(sorted(cfg.sector_etfs.items())),
+        norm_tf,
+        norm_hist_tf,
+        win_n,
+        sector,
+        norm_req_syms,
+        eff_max_tickers,
+        include_sectors,
+        include_tickers,
+    )
+    cached = _SP500_HTTP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    payload = encode_json_payload(
+        compute_sp500_history(
+            settings,
+            timeframe=timeframe,
+            window_days=window_days,
+            sector=sector,
+            tickers=tickers,
+            max_tickers=max_tickers,
+            history_timeframe=history_timeframe,
+            include_sectors=include_sectors,
+            include_tickers=include_tickers,
+        )
+    )
+    _SP500_HTTP_CACHE.set(key, payload)
+    return payload
 
 
 def get_sp500_stock_detail(

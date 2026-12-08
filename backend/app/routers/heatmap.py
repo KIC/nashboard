@@ -1,6 +1,6 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.config import get_settings, load_heatmap_config
 from app.models import (
@@ -16,8 +16,11 @@ from app.services.heatmap import (
     collect_snapshot,
     compute_heatmap_history,
     compute_heatmap_matrix,
+    get_heatmap_history_payload,
+    get_heatmap_matrix_payload,
     list_snapshots,
 )
+from app.services.http_cache import build_cached_json_response
 from app.services.openrouter import OpenRouterError
 from app.services.scheduler import compute_schedule_slots
 
@@ -81,7 +84,8 @@ async def api_collect_snapshot(req: CollectHeatmapRequest | None = None):
 
 @router.get("/matrix", response_model=HeatmapMatrixResponse)
 def api_heatmap_matrix(
-    timeframe_days: int = Query(default=7, ge=0, le=365),
+    request: Request = None,  # type: ignore[assignment]
+    timeframe_days: int = Query(default=3, ge=0, le=365),
     group_by: Literal["region", "outlet"] = Query(default="region"),
     sort_by: Literal["coverage", "disagreement", "sentiment"] = Query(default="coverage"),
     min_mentions: int = Query(default=1, ge=1, le=50),
@@ -90,7 +94,18 @@ def api_heatmap_matrix(
 ):
     settings = get_settings()
     cfg = load_heatmap_config(settings)
-    return compute_heatmap_matrix(
+    if request is None:
+        return compute_heatmap_matrix(
+            db_path=settings.resolved_db_path,
+            timeframe_days=timeframe_days,
+            group_by=group_by,
+            sort_by=sort_by,
+            min_mentions=min_mentions,
+            min_outlets=min_outlets,
+            include_other=include_other,
+            outlets=cfg.outlets,
+        )
+    payload = get_heatmap_matrix_payload(
         db_path=settings.resolved_db_path,
         timeframe_days=timeframe_days,
         group_by=group_by,
@@ -100,10 +115,12 @@ def api_heatmap_matrix(
         include_other=include_other,
         outlets=cfg.outlets,
     )
+    return build_cached_json_response(payload, request.headers.get("accept-encoding"))
 
 
 @router.get("/history", response_model=HeatmapHistoryResponse)
 def api_heatmap_history(
+    request: Request = None,  # type: ignore[assignment]
     timeframe_days: int = Query(default=30, ge=0, le=365),
     window_days: int = Query(default=3, ge=1, le=60),
     region: str = Query(default="ALL"),
@@ -115,7 +132,18 @@ def api_heatmap_history(
     cfg = load_heatmap_config(settings)
     effective_max_topics = cfg.history_max_topics if max_topics is None else max_topics
     topic_list = [t.strip() for t in topics.split(",") if t.strip()] if topics else None
-    return compute_heatmap_history(
+    if request is None:
+        return compute_heatmap_history(
+            db_path=settings.resolved_db_path,
+            timeframe_days=timeframe_days,
+            window_days=window_days,
+            region=region,
+            topic_slugs=topic_list,
+            include_other=include_other,
+            max_topics=effective_max_topics,
+            outlets=cfg.outlets,
+        )
+    payload = get_heatmap_history_payload(
         db_path=settings.resolved_db_path,
         timeframe_days=timeframe_days,
         window_days=window_days,
@@ -125,3 +153,4 @@ def api_heatmap_history(
         max_topics=effective_max_topics,
         outlets=cfg.outlets,
     )
+    return build_cached_json_response(payload, request.headers.get("accept-encoding"))

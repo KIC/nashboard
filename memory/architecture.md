@@ -36,6 +36,7 @@ nashboard/
 │   │       ├── news_list.py               # Briefing prompt rendering (t - lookback_days) & archive
 │   │       ├── outlets.py                 # Default 22 global RSS feeds fallback across USA, Europe, Asia, Rest
 │   │       ├── heatmap.py                 # RSS collection, 36h freshness gate, matrix & history agg
+│   │       ├── http_cache.py              # Pre-serialized + pre-gzipped JSON payload cache & response builder
 │   │       ├── sp500.py                   # S&P 500 constituent/bar sync & relative $-volume flow math
 │   │       ├── scheduler.py               # Wall-clock reference-time slot & trigger math
 │   │       ├── market_store.py            # Incremental SQLite OHLCV bar store + delta sync

@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.config import get_settings, load_sp500_config
 from app.models import (
@@ -13,10 +13,11 @@ from app.models import (
 )
 from app.routers.indices import HistoryQueryParams
 from app.security import require_admin_token
+from app.services.http_cache import build_cached_json_response
 from app.services.scheduler import compute_schedule_slots
 from app.services.sp500 import (
-    compute_sp500_heatmap,
-    compute_sp500_history,
+    get_sp500_heatmap_payload,
+    get_sp500_history_payload,
     get_sp500_sector_etf_history,
     get_sp500_stock_detail,
     get_sp500_stock_history,
@@ -56,20 +57,23 @@ def api_sp500_config():
 
 @router.get("/heatmap", response_model=Sp500HeatmapResponse)
 def api_sp500_heatmap(
+    request: Request,
     timeframe: str = Query(default="3d"),
     sector: str = Query(default="ALL"),
     limit: int = Query(default=0, ge=0, le=600),
 ):
-    return compute_sp500_heatmap(
+    payload = get_sp500_heatmap_payload(
         settings=get_settings(),
         timeframe=timeframe,
         sector=sector,
         limit=limit,
     )
+    return build_cached_json_response(payload, request.headers.get("accept-encoding"))
 
 
 @router.get("/history", response_model=Sp500HistoryResponse)
 def api_sp500_history(
+    request: Request,
     timeframe: str = Query(default="3d"),
     history_timeframe: str | None = Query(default=None),
     window_days: int = Query(default=5, ge=1, le=30),
@@ -77,9 +81,10 @@ def api_sp500_history(
     tickers: str | None = Query(default=None, description="Comma-separated ticker symbols"),
     max_tickers: int | None = Query(default=None, ge=0, le=50),
     include_sectors: bool = Query(default=True),
+    include_tickers: bool = Query(default=True),
 ):
     ticker_list = [t.strip() for t in tickers.split(",") if t.strip()] if tickers else None
-    return compute_sp500_history(
+    payload = get_sp500_history_payload(
         settings=get_settings(),
         timeframe=timeframe,
         window_days=window_days,
@@ -88,7 +93,9 @@ def api_sp500_history(
         max_tickers=max_tickers,
         history_timeframe=history_timeframe,
         include_sectors=include_sectors,
+        include_tickers=include_tickers,
     )
+    return build_cached_json_response(payload, request.headers.get("accept-encoding"))
 
 
 @router.get("/stock/{symbol}/history", response_model=IndexHistoryResponse)

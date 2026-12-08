@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { divergingColor } from "../utils/sentiment";
 import { usePrefersDark } from "../hooks/useTheme";
 
@@ -86,23 +86,132 @@ function buildSmoothRibbonPath(
     return `M ${x0 + r} ${yt} L ${x1 - r} ${yt} Q ${x1} ${yt} ${x1} ${yt + r} L ${x1} ${yb - r} Q ${x1} ${yb} ${x1 - r} ${yb} L ${x0 + r} ${yb} Q ${x0} ${yb} ${x0} ${yb - r} L ${x0} ${yt + r} Q ${x0} ${yt} ${x0 + r} ${yt} Z`;
   }
 
-  const parts: string[] = [`M ${xs[0].toFixed(2)} ${yTops[0].toFixed(2)}`];
-  for (let i = 0; i < n - 1; i++) {
-    const cx = ((xs[i] + xs[i + 1]) / 2).toFixed(2);
+  let sampleIndices: number[];
+  const maxVertices = 240;
+  if (n > 260) {
+    sampleIndices = [];
+    for (let k = 0; k < maxVertices; k++) {
+      const idx = Math.round((k / (maxVertices - 1)) * (n - 1));
+      if (sampleIndices.length === 0 || sampleIndices[sampleIndices.length - 1] !== idx) {
+        sampleIndices.push(idx);
+      }
+    }
+  } else {
+    sampleIndices = Array.from({ length: n }, (_, i) => i);
+  }
+
+  const m = sampleIndices.length;
+  const first = sampleIndices[0];
+  const last = sampleIndices[m - 1];
+  const parts: string[] = [`M ${xs[first].toFixed(2)} ${yTops[first].toFixed(2)}`];
+  for (let i = 0; i < m - 1; i++) {
+    const a = sampleIndices[i];
+    const b = sampleIndices[i + 1];
+    const cx = ((xs[a] + xs[b]) / 2).toFixed(2);
     parts.push(
-      `C ${cx} ${yTops[i].toFixed(2)}, ${cx} ${yTops[i + 1].toFixed(2)}, ${xs[i + 1].toFixed(2)} ${yTops[i + 1].toFixed(2)}`
+      `C ${cx} ${yTops[a].toFixed(2)}, ${cx} ${yTops[b].toFixed(2)}, ${xs[b].toFixed(2)} ${yTops[b].toFixed(2)}`
     );
   }
-  parts.push(`L ${xs[n - 1].toFixed(2)} ${yBots[n - 1].toFixed(2)}`);
-  for (let i = n - 1; i > 0; i--) {
-    const cx = ((xs[i] + xs[i - 1]) / 2).toFixed(2);
+  parts.push(`L ${xs[last].toFixed(2)} ${yBots[last].toFixed(2)}`);
+  for (let i = m - 1; i > 0; i--) {
+    const a = sampleIndices[i];
+    const b = sampleIndices[i - 1];
+    const cx = ((xs[a] + xs[b]) / 2).toFixed(2);
     parts.push(
-      `C ${cx} ${yBots[i].toFixed(2)}, ${cx} ${yBots[i - 1].toFixed(2)}, ${xs[i - 1].toFixed(2)} ${yBots[i - 1].toFixed(2)}`
+      `C ${cx} ${yBots[a].toFixed(2)}, ${cx} ${yBots[b].toFixed(2)}, ${xs[b].toFixed(2)} ${yBots[b].toFixed(2)}`
     );
   }
   parts.push("Z");
   return parts.join(" ");
 }
+
+const StreamgraphDefs = memo(function StreamgraphDefs({
+  ribbons,
+}: {
+  ribbons: RibbonLayout<unknown>[];
+}) {
+  return (
+    <defs>
+      {ribbons.map((r) => (
+        <linearGradient key={r.gradId} id={r.gradId} x1="0%" y1="0%" x2="100%" y2="0%">
+          {r.stops.map((st, sIdx) => (
+            <stop key={sIdx} offset={st.offset} stopColor={st.color} />
+          ))}
+        </linearGradient>
+      ))}
+    </defs>
+  );
+});
+
+const StreamgraphRibbons = memo(function StreamgraphRibbons({
+  ribbons,
+  colorMode,
+  focusedKeys,
+  hoveredKey,
+  isDark,
+  onHoverKey,
+  onToggleKey,
+}: {
+  ribbons: RibbonLayout<unknown>[];
+  colorMode: "signal" | "series";
+  focusedKeys: string[];
+  hoveredKey: string | null;
+  isDark: boolean;
+  onHoverKey: (key: string | null) => void;
+  onToggleKey?: (key: string) => void;
+}) {
+  return (
+    <>
+      {ribbons.map((r) => {
+        const isDimmed = hoveredKey !== null && hoveredKey !== r.key;
+        const isFocused = focusedKeys.includes(r.key);
+        return (
+          <g
+            key={r.key}
+            onMouseEnter={() => onHoverKey(r.key)}
+            onMouseLeave={() => onHoverKey(null)}
+            onClick={() => onToggleKey?.(r.key)}
+            className={onToggleKey ? "cursor-pointer" : "cursor-default"}
+            style={{
+              opacity: isDimmed ? 0.28 : 1,
+              transition: "opacity 140ms ease",
+            }}
+          >
+            <path
+              d={r.path}
+              fill={colorMode === "signal" ? `url(#${r.gradId})` : r.color}
+              fillOpacity={colorMode === "signal" ? 0.92 : 0.8}
+              stroke={
+                isFocused || hoveredKey === r.key
+                  ? isDark
+                    ? "#f8fafc"
+                    : "#0f172a"
+                  : isDark
+                    ? "rgba(11, 15, 25, 0.85)"
+                    : "rgba(255, 255, 255, 0.9)"
+              }
+              strokeWidth={isFocused || hoveredKey === r.key ? 1.6 : 1}
+            />
+            {r.peakPx >= 22 && (
+              <text
+                x={r.labelX}
+                y={r.labelY}
+                textAnchor="middle"
+                dominantBaseline="central"
+                className="pointer-events-none fill-white text-[9.5px] sm:text-[11px] font-semibold"
+                style={{
+                  textShadow: "0 1px 3px rgba(0,0,0,0.85)",
+                }}
+              >
+                {r.label}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </>
+  );
+});
 
 export default function Streamgraph<TMeta>({
   days,
@@ -120,6 +229,7 @@ export default function Streamgraph<TMeta>({
 }: StreamgraphProps<TMeta>) {
   const isDark = usePrefersDark();
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const pointerRafRef = useRef<number | null>(null);
   const [width, setWidth] = useState<number>(960);
   const [hoverDayIdx, setHoverDayIdx] = useState<number | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
@@ -206,7 +316,7 @@ export default function Streamgraph<TMeta>({
           },
         ];
       } else {
-        const maxStops = 160;
+        const maxStops = 96;
         if (days.length <= maxStops) {
           stops = days.map((_, t) => ({
             offset: `${((t / (days.length - 1)) * 100).toFixed(1)}%`,
@@ -251,35 +361,65 @@ export default function Streamgraph<TMeta>({
 
   const isEmpty = days.length === 0 || series.length === 0;
 
-  const updatePointerAt = (clientX: number, clientY: number, rect: DOMRect) => {
-    const relX = clientX - rect.left;
-    const relY = clientY - rect.top;
-    setPointerPos({ x: relX, y: relY });
-
-    if (xs.length === 0) return;
-    let bestIdx = 0;
-    let bestDist = Infinity;
-    for (let i = 0; i < xs.length; i++) {
-      const d = Math.abs(xs[i] - relX);
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = i;
-      }
-    }
-    setHoverDayIdx(bestIdx);
-  };
-
-  const handleSvgMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    updatePointerAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
-  };
-
-  const handleSvgTouch = (e: React.TouchEvent<SVGSVGElement>) => {
-    const touch = e.touches[0];
-    if (!touch) return;
-    updatePointerAt(touch.clientX, touch.clientY, e.currentTarget.getBoundingClientRect());
-  };
-
   const plotW = Math.max(120, width - padL - padR);
+
+  const updatePointerAt = useCallback(
+    (clientX: number, clientY: number, rect: DOMRect) => {
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+      if (pointerRafRef.current !== null) {
+        window.cancelAnimationFrame(pointerRafRef.current);
+      }
+      pointerRafRef.current = window.requestAnimationFrame(() => {
+        pointerRafRef.current = null;
+        setPointerPos({ x: relX, y: relY });
+        if (days.length === 0) return;
+        const bestIdx =
+          days.length === 1
+            ? 0
+            : Math.min(
+                days.length - 1,
+                Math.max(0, Math.round(((relX - padL) / plotW) * (days.length - 1)))
+              );
+        setHoverDayIdx(bestIdx);
+      });
+    },
+    [days.length, padL, plotW]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (pointerRafRef.current !== null) {
+        window.cancelAnimationFrame(pointerRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleSvgMouseMove = useCallback(
+    (e: React.MouseEvent<SVGSVGElement>) => {
+      updatePointerAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+    },
+    [updatePointerAt]
+  );
+
+  const handleSvgTouch = useCallback(
+    (e: React.TouchEvent<SVGSVGElement>) => {
+      const touch = e.touches[0];
+      if (!touch) return;
+      updatePointerAt(touch.clientX, touch.clientY, e.currentTarget.getBoundingClientRect());
+    },
+    [updatePointerAt]
+  );
+
+  const handleSvgMouseLeave = useCallback(() => {
+    if (pointerRafRef.current !== null) {
+      window.cancelAnimationFrame(pointerRafRef.current);
+      pointerRafRef.current = null;
+    }
+    setHoverDayIdx(null);
+    setHoveredKey(null);
+  }, []);
+
   const maxLabels = Math.max(3, Math.floor(plotW / (isCompact ? 68 : 96)));
   const labelStep = Math.max(1, Math.ceil(days.length / maxLabels));
 
@@ -343,21 +483,10 @@ export default function Streamgraph<TMeta>({
               onMouseMove={handleSvgMouseMove}
               onTouchStart={handleSvgTouch}
               onTouchMove={handleSvgTouch}
-              onMouseLeave={() => {
-                setHoverDayIdx(null);
-                setHoveredKey(null);
-              }}
+              onMouseLeave={handleSvgMouseLeave}
               className="block w-full overflow-hidden touch-pan-y"
             >
-          <defs>
-            {ribbons.map((r) => (
-              <linearGradient key={r.gradId} id={r.gradId} x1="0%" y1="0%" x2="100%" y2="0%">
-                {r.stops.map((st, sIdx) => (
-                  <stop key={sIdx} offset={st.offset} stopColor={st.color} />
-                ))}
-              </linearGradient>
-            ))}
-          </defs>
+          <StreamgraphDefs ribbons={ribbons as RibbonLayout<unknown>[]} />
 
           <line
             x1={padL}
@@ -368,53 +497,15 @@ export default function Streamgraph<TMeta>({
             strokeDasharray="3 4"
           />
 
-          {ribbons.map((r) => {
-            const isDimmed = hoveredKey !== null && hoveredKey !== r.key;
-            const isFocused = focusedKeys.includes(r.key);
-            return (
-              <g
-                key={r.key}
-                onMouseEnter={() => setHoveredKey(r.key)}
-                onMouseLeave={() => setHoveredKey(null)}
-                onClick={() => onToggleKey?.(r.key)}
-                className={onToggleKey ? "cursor-pointer" : "cursor-default"}
-                style={{
-                  opacity: isDimmed ? 0.28 : 1,
-                  transition: "opacity 140ms ease",
-                }}
-              >
-                <path
-                  d={r.path}
-                  fill={colorMode === "signal" ? `url(#${r.gradId})` : r.color}
-                  fillOpacity={colorMode === "signal" ? 0.92 : 0.8}
-                  stroke={
-                    isFocused || hoveredKey === r.key
-                      ? isDark
-                        ? "#f8fafc"
-                        : "#0f172a"
-                      : isDark
-                        ? "rgba(11, 15, 25, 0.85)"
-                        : "rgba(255, 255, 255, 0.9)"
-                  }
-                  strokeWidth={isFocused || hoveredKey === r.key ? 1.6 : 1}
-                />
-                {r.peakPx >= 22 && (
-                  <text
-                    x={r.labelX}
-                    y={r.labelY}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    className="pointer-events-none fill-white text-[9.5px] sm:text-[11px] font-semibold"
-                    style={{
-                      textShadow: "0 1px 3px rgba(0,0,0,0.85)",
-                    }}
-                  >
-                    {r.label}
-                  </text>
-                )}
-              </g>
-            );
-          })}
+          <StreamgraphRibbons
+            ribbons={ribbons as RibbonLayout<unknown>[]}
+            colorMode={colorMode}
+            focusedKeys={focusedKeys}
+            hoveredKey={hoveredKey}
+            isDark={isDark}
+            onHoverKey={setHoveredKey}
+            onToggleKey={onToggleKey}
+          />
 
           {hoverDayIdx !== null && xs[hoverDayIdx] !== undefined && (
             <line

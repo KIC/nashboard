@@ -1,5 +1,6 @@
 import logging
 import re
+import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -212,9 +213,29 @@ class Settings(BaseSettings):
         return Path(self.static_dir).expanduser().resolve()
 
 
+_YAML_LOCK = threading.Lock()
+_YAML_CACHE: dict[tuple[str, str], Any] = {}
+_YAML_CACHE_MAX = 16
+
+
+def _load_yaml_raw(path: Path) -> Any:
+    """Parse a YAML file with a content-keyed cache so live edits apply immediately."""
+    text = path.read_text(encoding="utf-8")
+    key = (str(path), text)
+    with _YAML_LOCK:
+        if key in _YAML_CACHE:
+            return _YAML_CACHE[key]
+    parsed = yaml.safe_load(text)
+    with _YAML_LOCK:
+        if len(_YAML_CACHE) >= _YAML_CACHE_MAX:
+            _YAML_CACHE.pop(next(iter(_YAML_CACHE)))
+        _YAML_CACHE[key] = parsed
+    return parsed
+
+
 def _load_yaml_mapping(path: Path) -> dict[str, Any] | None:
     """Parse a YAML config file and return its top-level mapping, or None if empty."""
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw = _load_yaml_raw(path)
     if isinstance(raw, dict):
         return raw
     return None
@@ -398,7 +419,7 @@ def load_ratios_config(settings: Settings) -> RatiosConfig:
     if not cfg_path.is_file():
         return fallback
     try:
-        raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+        raw = _load_yaml_raw(cfg_path)
         if raw is None:
             return RatiosConfig(ratios=[])
         if isinstance(raw, dict):

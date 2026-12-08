@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import math
+import threading
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
@@ -26,6 +27,11 @@ from app.models import (
     OutletInfo,
     SnapshotSummary,
 )
+from app.services.http_cache import (
+    BoundedPayloadCache,
+    CachedJsonPayload,
+    encode_json_payload,
+)
 from app.services.openrouter import (
     OpenRouterError,
     cluster_and_score_headlines,
@@ -35,6 +41,46 @@ from app.services.outlets import DEFAULT_OUTLETS
 
 logger = logging.getLogger("nashboard.heatmap")
 UNCLASSIFIED_TOPIC_LABEL = "Unclassified"
+
+_HEATMAP_CACHE_LOCK = threading.Lock()
+_MATRIX_CACHE: dict[tuple[Any, ...], HeatmapMatrixResponse] = {}
+_MATRIX_CACHE_MAX = 32
+_HISTORY_CACHE: dict[tuple[Any, ...], HeatmapHistoryResponse] = {}
+_HISTORY_CACHE_MAX = 48
+_HEATMAP_HTTP_CACHE = BoundedPayloadCache(max_size=64)
+
+
+def clear_heatmap_caches() -> None:
+    """Clear in-memory News Heatmap matrix, history, and HTTP payload caches."""
+    with _HEATMAP_CACHE_LOCK:
+        _MATRIX_CACHE.clear()
+        _HISTORY_CACHE.clear()
+    _HEATMAP_HTTP_CACHE.clear()
+
+
+def _heatmap_data_version(db_path: Path) -> tuple[int, int, int, int]:
+    """Return lightweight DB version tuple reflecting snapshots, headlines, and mentions."""
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT
+                (SELECT COALESCE(MAX(id), 0) FROM heatmap_snapshots) AS snap_max,
+                (SELECT COUNT(*) FROM topic_mentions) AS tm_cnt,
+                (SELECT COALESCE(MAX(id), 0) FROM topic_mentions) AS tm_max,
+                (SELECT COUNT(*) FROM headlines) AS hl_cnt
+            """
+        ).fetchone()
+    return (
+        int(row["snap_max"]),
+        int(row["tm_cnt"]),
+        int(row["tm_max"]),
+        int(row["hl_cnt"]),
+    )
+
+
+def _outlets_signature(outlets: list[OutletInfo] | None) -> tuple[tuple[str, str, str], ...]:
+    active = DEFAULT_OUTLETS if outlets is None else outlets
+    return tuple((o.id, o.name, o.region) for o in active)
 
 
 def _parse_entry_datetime(entry: Any) -> datetime | None:
@@ -296,6 +342,7 @@ async def collect_snapshot(
         if saved_count == 0 and last_err is not None:
             raise last_err
 
+    clear_heatmap_caches()
     return SnapshotSummary(
         id=snapshot_id,
         collected_at=collected_at,
@@ -525,22 +572,53 @@ def _build_moving_series(
     points: list[HistorySeriesPoint] = []
     window_n = max(1, window_days)
 
+    # Precompute per-day (count, sum, min, max) once so sliding windows avoid copying float lists
+    day_stats: list[tuple[int, float, float, float] | None] = []
+    for d in days:
+        vals = daily_sentiments.get(d)
+        if vals:
+            day_stats.append((len(vals), sum(vals), min(vals), max(vals)))
+        else:
+            day_stats.append(None)
+
     for idx, d in enumerate(days):
-        day_vals = daily_sentiments.get(d, [])
-        raw_sent = round(sum(day_vals) / len(day_vals), 3) if day_vals else None
-        raw_vol = len(day_vals)
-        raw_spread = round(max(day_vals) - min(day_vals), 3) if len(day_vals) >= 2 else (0.0 if day_vals else None)
+        cur_stat = day_stats[idx]
+        if cur_stat is not None:
+            c0, s0, mn0, mx0 = cur_stat
+            raw_sent = round(s0 / c0, 3)
+            raw_vol = c0
+            raw_spread = round(mx0 - mn0, 3) if c0 >= 2 else 0.0
+        else:
+            raw_sent = None
+            raw_vol = 0
+            raw_spread = None
 
         start = max(0, idx - window_n + 1)
-        win_days = days[start : idx + 1]
+        win_len = idx - start + 1
+        win_cnt = 0
+        win_sum = 0.0
+        win_min: float | None = None
+        win_max: float | None = None
+        for j in range(start, idx + 1):
+            st = day_stats[j]
+            if st is None:
+                continue
+            c, s, mn, mx = st
+            win_cnt += c
+            win_sum += s
+            if win_min is None or mn < win_min:
+                win_min = mn
+            if win_max is None or mx > win_max:
+                win_max = mx
 
-        win_vals: list[float] = []
-        for wd in win_days:
-            win_vals.extend(daily_sentiments.get(wd, []))
-
-        ma_sent = round(sum(win_vals) / len(win_vals), 3) if win_vals else None
-        ma_vol = round(len(win_vals) / len(win_days), 2)
-        ma_spread = round(max(win_vals) - min(win_vals), 3) if len(win_vals) >= 2 else (0.0 if win_vals else None)
+        ma_sent = round(win_sum / win_cnt, 3) if win_cnt > 0 else None
+        ma_vol = round(win_cnt / win_len, 2)
+        if win_cnt >= 2 and win_min is not None and win_max is not None:
+            ma_spread = round(win_max - win_min, 3)
+        elif win_cnt > 0:
+            ma_spread = 0.0
+        else:
+            ma_spread = None
 
         points.append(
             HistorySeriesPoint(
@@ -663,3 +741,97 @@ def compute_heatmap_history(
         topic_series=topic_series,
         region_series=region_series,
     )
+
+
+def get_heatmap_matrix_payload(
+    db_path: Path,
+    *,
+    timeframe_days: int = 3,
+    group_by: Literal["region", "outlet"] = "region",
+    sort_by: Literal["coverage", "disagreement", "sentiment"] = "coverage",
+    min_mentions: int = 1,
+    min_outlets: int = 1,
+    include_other: bool = False,
+    reference_day: date | None = None,
+    outlets: list[OutletInfo] | None = None,
+) -> CachedJsonPayload:
+    """Return pre-serialized/gzipped News Heatmap matrix payload from versioned cache."""
+    ref_iso = (reference_day or date.today()).isoformat()
+    version = _heatmap_data_version(db_path)
+    key = (
+        "matrix",
+        str(db_path),
+        version,
+        ref_iso,
+        _outlets_signature(outlets),
+        timeframe_days,
+        group_by,
+        sort_by,
+        min_mentions,
+        min_outlets,
+        include_other,
+    )
+    cached = _HEATMAP_HTTP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    resp_model = compute_heatmap_matrix(
+        db_path=db_path,
+        timeframe_days=timeframe_days,
+        group_by=group_by,
+        sort_by=sort_by,
+        min_mentions=min_mentions,
+        min_outlets=min_outlets,
+        include_other=include_other,
+        reference_day=reference_day,
+        outlets=outlets,
+    )
+    payload = encode_json_payload(resp_model)
+    _HEATMAP_HTTP_CACHE.set(key, payload)
+    return payload
+
+
+def get_heatmap_history_payload(
+    db_path: Path,
+    *,
+    timeframe_days: int = 30,
+    window_days: int = 3,
+    region: str = "ALL",
+    topic_slugs: list[str] | None = None,
+    include_other: bool = False,
+    max_topics: int | None = 8,
+    reference_day: date | None = None,
+    outlets: list[OutletInfo] | None = None,
+) -> CachedJsonPayload:
+    """Return pre-serialized/gzipped News Heatmap history payload from versioned cache."""
+    ref_iso = (reference_day or date.today()).isoformat()
+    version = _heatmap_data_version(db_path)
+    key = (
+        "history",
+        str(db_path),
+        version,
+        ref_iso,
+        _outlets_signature(outlets),
+        timeframe_days,
+        window_days,
+        region,
+        tuple(topic_slugs or ()),
+        include_other,
+        max_topics,
+    )
+    cached = _HEATMAP_HTTP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    resp_model = compute_heatmap_history(
+        db_path=db_path,
+        timeframe_days=timeframe_days,
+        window_days=window_days,
+        region=region,
+        topic_slugs=topic_slugs,
+        include_other=include_other,
+        max_topics=max_topics,
+        reference_day=reference_day,
+        outlets=outlets,
+    )
+    payload = encode_json_payload(resp_model)
+    _HEATMAP_HTTP_CACHE.set(key, payload)
+    return payload

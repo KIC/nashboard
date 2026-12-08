@@ -699,3 +699,88 @@ outlets:
     asyncio.run(heatmap_service.collect_snapshot(settings))
     assert fetch_calls == [3, 5]
     assert discovered_counts == [4, 2]
+
+
+def test_heatmap_http_gzip_cache_and_invalidation(tmp_path: Path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.routers import heatmap as heatmap_router
+
+    db_path = tmp_path / "heatmap_http.db"
+    init_db(db_path)
+    cfg_file = tmp_path / "heatmap.yaml"
+    cfg_file.write_text(
+        """
+history_max_topics: 8
+outlets:
+  - id: cnn
+    name: CNN
+    region: USA
+    rss_url: https://cnn.com/rss
+""",
+        encoding="utf-8",
+    )
+
+    today = datetime.now(UTC).date().isoformat()
+    with get_conn(db_path) as conn:
+        cur = conn.execute(
+            "INSERT INTO heatmap_snapshots (collected_at, outlet_count, failed_outlets_json, headline_count, model) VALUES (?, 1, '[]', 1, 'm')",
+            (datetime.now(UTC).isoformat(),),
+        )
+        snap_id = cur.lastrowid
+        hcur = conn.execute(
+            "INSERT INTO headlines (snapshot_id, region, outlet_id, outlet_name, title, url, published_at, published_day) VALUES (?, 'USA', 'cnn', 'CNN', 'Initial Story', 'https://cnn.com/1', ?, ?)",
+            (snap_id, datetime.now(UTC).isoformat(), today),
+        )
+        conn.execute(
+            "INSERT INTO topic_mentions (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day) VALUES (?, ?, 'initial-story', 'Initial Story', 'USA', 'cnn', 'CNN', 0.4, 'note', ?)",
+            (snap_id, hcur.lastrowid, today),
+        )
+
+    monkeypatch.setattr(
+        heatmap_router,
+        "get_settings",
+        lambda: Settings(db_path=str(db_path), heatmap_config_path=str(cfg_file)),
+    )
+    client = TestClient(app)
+
+    r_mat1 = client.get(
+        "/api/heatmap/matrix?timeframe_days=3",
+        headers={"Accept-Encoding": "gzip"},
+    )
+    assert r_mat1.status_code == 200
+    assert [t["topic_slug"] for t in r_mat1.json()["topics"]] == ["initial-story"]
+
+    r_hist1 = client.get(
+        "/api/heatmap/history?timeframe_days=30&window_days=3",
+        headers={"Accept-Encoding": "gzip"},
+    )
+    assert r_hist1.status_code == 200
+    assert [s["key"] for s in r_hist1.json()["topic_series"]] == ["initial-story"]
+
+    # Insert another topic mention directly and confirm DB-versioned HTTP cache invalidates
+    with get_conn(db_path) as conn:
+        hcur2 = conn.execute(
+            "INSERT INTO headlines (snapshot_id, region, outlet_id, outlet_name, title, url, published_at, published_day) VALUES (?, 'USA', 'cnn', 'CNN', 'Second Story', 'https://cnn.com/2', ?, ?)",
+            (snap_id, datetime.now(UTC).isoformat(), today),
+        )
+        conn.execute(
+            "INSERT INTO topic_mentions (snapshot_id, headline_id, topic_slug, topic_label, region, outlet_id, outlet_name, sentiment, framing_note, published_day) VALUES (?, ?, 'second-story', 'Second Story', 'USA', 'cnn', 'CNN', -0.5, 'note', ?)",
+            (snap_id, hcur2.lastrowid, today),
+        )
+
+    r_mat2 = client.get(
+        "/api/heatmap/matrix?timeframe_days=3",
+        headers={"Accept-Encoding": "gzip"},
+    )
+    assert r_mat2.status_code == 200
+    slugs = {t["topic_slug"] for t in r_mat2.json()["topics"]}
+    assert slugs == {"initial-story", "second-story"}
+
+    r_hist2 = client.get(
+        "/api/heatmap/history?timeframe_days=30&window_days=3",
+        headers={"Accept-Encoding": "gzip"},
+    )
+    assert r_hist2.status_code == 200
+    assert {s["key"] for s in r_hist2.json()["topic_series"]} == {"initial-story", "second-story"}
