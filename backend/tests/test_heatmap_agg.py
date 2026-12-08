@@ -155,7 +155,16 @@ def test_matrix_filters_other_and_min_outlets(tmp_path: Path):
     with_other = compute_heatmap_matrix(
         db_path, timeframe_days=7, min_outlets=1, include_other=True, reference_day=ref
     )
-    assert "other" in [t.topic_slug for t in with_other.topics]
+    other_row = next((t for t in with_other.topics if t.topic_slug == "other"), None)
+    assert other_row is not None
+    assert other_row.topic_label == "Unclassified"
+
+    history_with_other = compute_heatmap_history(
+        db_path, timeframe_days=7, include_other=True, reference_day=ref
+    )
+    other_series = next((s for s in history_with_other.topic_series if s.key == "other"), None)
+    assert other_series is not None
+    assert other_series.label == "Unclassified"
 
 
 def test_is_snapshot_stale(tmp_path: Path):

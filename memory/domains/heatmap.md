@@ -12,10 +12,10 @@
 2. Deduplicates headlines against `headlines(outlet_id, url)`.
 3. Selects only recent unscored headlines (`published_at >= cutoff`, capped at `max_headlines_per_run`, default `90`, `0` = unlimited) to prevent old rows from re-entering history.
 4. **Pass 1 (`discover_story_topics`)**: Generates canonical story slugs/labels without a fixed bucket cap and forbids vague geography buckets.
-5. **Pass 2 (`cluster_and_score_headlines`)**: Processes 30-headline chunks sequentially into SQLite `topic_mentions`, enforcing canonical topics with an `"other"` (`"Other / One-Off"`) fallback, `"reasoning": {"enabled": False}`, `max_tokens: 8192`, `allow_fallback=False`, and truncated JSON salvage.
+5. **Pass 2 (`cluster_and_score_headlines`)**: Processes 30-headline chunks sequentially into SQLite `topic_mentions`, enforcing canonical topics with an `"other"` (`"Unclassified"`) fallback, `"reasoning": {"enabled": False}`, `max_tokens: 8192`, `allow_fallback=False`, and truncated JSON salvage.
 
 ## Visualization (`HeatmapTab.tsx`)
 - **Treemap (`NewsTreemap.tsx`)**: Squarified layout where tile area = outlet count; `By Region` or `Global` grouping; sentiment color diverges red → slate → green; tiles with outlet disagreement fade horizontally red→green (hover card shows stats; click opens Source Inspector drawer).
 - **Table view**: Regional or per-outlet matrix view toggle (`Treemap | Table`).
 - **Historic Evolution (`TopicStreamgraph.tsx`)**: Pure SVG stacked streamgraph (`543px` tall) supporting `By topics | By regions`, `Color: Sentiment` (per-day horizontal SVG `<linearGradient>`) or `Color: Topic`, region filter, moving-average window slider (`1d–30d`), and `history_max_topics` cap configured in `config/heatmap.yaml` (default `8`, `0` = unlimited).
-- **Filters**: `Min Outlets` integer selector (default `2`, presets `1, 2, 3, 5` + custom integer `1–50`), `Show Other / One-Offs` optional toggle.
+- **Filters**: `Min Outlets` integer selector (default `2`, presets `1, 2, 3, 5` + custom integer `1–50`), `Show Unclassified` optional toggle.

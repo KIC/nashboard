@@ -442,7 +442,7 @@ async def cluster_and_score_headlines(
             "Rules:\n"
             "- Assign a headline to one of the exact topic_slug values above ONLY IF it genuinely matches that story's description.\n"
             "- If a headline is an isolated local story, rescue, minor crime, or does NOT clearly fit any story above, "
-            "you MUST assign topic_slug: \"other\" and topic_label: \"Other / One-Off\".\n"
+            'you MUST assign topic_slug: "other" and topic_label: "Unclassified".\n'
             "- NEVER force-fit an unrelated headline into a topic just because it shares a country or continent.\n"
             "- sentiment: float from -1.0 (strongly negative/alarmist/critical) to +1.0 (strongly positive/optimistic/praising), 0.0 is neutral.\n"
             "- framing_note: concise <= 80 char note explaining the outlet's angle.\n"
@@ -457,7 +457,7 @@ async def cluster_and_score_headlines(
             "You are an objective media analyst comparing how global news outlets cover front-page stories. "
             "Group the provided headlines into as many specific canonical news topics as genuinely appear in the headlines (no fixed count) "
             "so that headlines about the same underlying story or theme across different regions share the EXACT same topic_slug and topic_label. "
-            "If a headline is an isolated local one-off, assign topic_slug \"other\" and topic_label \"Other / One-Off\". "
+            'If a headline is an isolated local one-off, assign topic_slug "other" and topic_label "Unclassified". '
             "For EACH headline id, assign:\n"
             "- topic_slug: lowercase kebab-case slug (2-4 words)\n"
             "- topic_label: crisp human-readable title (2-4 words)\n"
@@ -488,7 +488,7 @@ async def cluster_and_score_headlines(
                         label = allowed_map[slug]
                     else:
                         slug = "other"
-                        label = "Other / One-Off"
+                        label = "Unclassified"
                 if slug and label:
                     cleaned.append(
                         {

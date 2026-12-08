@@ -34,6 +34,7 @@ from app.services.openrouter import (
 from app.services.outlets import DEFAULT_OUTLETS
 
 logger = logging.getLogger("nashboard.heatmap")
+UNCLASSIFIED_TOPIC_LABEL = "Unclassified"
 
 
 def _parse_entry_datetime(entry: Any) -> datetime | None:
@@ -423,7 +424,7 @@ def compute_heatmap_matrix(
     for r in rows:
         slug = r["topic_slug"]
         by_topic[slug].append(r)
-        topic_labels[slug] = r["topic_label"]
+        topic_labels[slug] = UNCLASSIFIED_TOPIC_LABEL if slug == "other" else r["topic_label"]
 
     topic_rows: list[HeatmapTopicRow] = []
     for slug, t_rows in by_topic.items():
@@ -614,7 +615,7 @@ def compute_heatmap_history(
 
     for r in rows:
         slug = r["topic_slug"]
-        topic_labels[slug] = r["topic_label"]
+        topic_labels[slug] = UNCLASSIFIED_TOPIC_LABEL if slug == "other" else r["topic_label"]
         topic_counts[slug] += 1
         topic_daily[slug][r["published_day"]].append(float(r["sentiment"]))
         region_daily[r["region"]][r["published_day"]].append(float(r["sentiment"]))
