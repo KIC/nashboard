@@ -12,6 +12,7 @@ interface Sp500TreemapProps {
   colorSaturationPct: number;
   focusedSymbols: string[];
   onSelectStock: (stock: Sp500StockMetric) => void;
+  onSelectSector?: (sector: string) => void;
 }
 
 function formatSignedPct(val: number, digits = 2): string {
@@ -25,6 +26,7 @@ export default function Sp500Treemap({
   colorSaturationPct,
   focusedSymbols,
   onSelectStock,
+  onSelectSector,
 }: Sp500TreemapProps) {
   const sectorMap = useMemo(
     () => new Map(sectors.map((s) => [s.sector, s])),
@@ -209,15 +211,30 @@ export default function Sp500Treemap({
       getTileBackground={tileColor}
       isTileFocused={(s) => focusedSymbols.includes(s.symbol)}
       onSelectTile={onSelectStock}
+      onSelectGroup={onSelectSector}
       renderTileContent={renderTileContent}
       renderTooltip={renderTooltip}
       renderGroupHeaderRight={(sectorKey, width) => {
         const info = sectorMap.get(sectorKey);
-        if (!info || width < 145) return null;
+        if (!info || width < 105) return null;
+        if (width < 175) {
+          return info.etf_symbol ? (
+            <span className="rounded bg-sky-500/10 px-1 py-0.2 font-mono text-[9.5px] font-semibold text-sky-700 dark:text-sky-300 shrink-0">
+              {info.etf_symbol}
+            </span>
+          ) : null;
+        }
         return (
-          <span className="text-[10px] font-mono font-normal text-slate-500 dark:text-slate-400 shrink-0">
-            {info.avg_return_pct >= 0 ? "+" : ""}
-            {info.avg_return_pct.toFixed(1)}% · {info.stock_count}
+          <span className="flex items-center gap-1.5 text-[10px] font-mono font-normal text-slate-500 dark:text-slate-400 shrink-0">
+            {info.etf_symbol && (
+              <span className="rounded bg-sky-500/10 px-1 py-0.2 text-[9.5px] font-semibold text-sky-700 dark:text-sky-300">
+                {info.etf_symbol}
+              </span>
+            )}
+            <span>
+              {info.avg_return_pct >= 0 ? "+" : ""}
+              {info.avg_return_pct.toFixed(1)}% · {info.stock_count}
+            </span>
           </span>
         );
       }}

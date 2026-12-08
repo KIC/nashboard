@@ -58,6 +58,10 @@ type TableSortKey =
   | "market_cap"
   | "net_dollar_volume";
 
+type ChartTarget =
+  | { kind: "stock"; symbol: string }
+  | { kind: "sector"; sector: string };
+
 function fmtSignedPct(val: number, digits = 2): string {
   return `${val >= 0 ? "+" : ""}${val.toFixed(digits)}%`;
 }
@@ -80,7 +84,7 @@ export default function Sp500Tab() {
 
   const [heatmap, setHeatmap] = useState<Sp500HeatmapResponse | null>(null);
   const [history, setHistory] = useState<Sp500HistoryResponse | null>(null);
-  const [selectedChartSymbol, setSelectedChartSymbol] = useState<string | null>(null);
+  const [chartTarget, setChartTarget] = useState<ChartTarget | null>(null);
   const [activeStock, setActiveStock] = useState<Sp500StockMetric | null>(null);
   const [stockDetail, setStockDetail] = useState<Sp500StockDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
@@ -170,46 +174,76 @@ export default function Sp500Tab() {
   useEffect(() => {
     const stocks = heatmap?.stocks ?? [];
     if (stocks.length === 0) return;
-    setSelectedChartSymbol((prev) => {
-      if (prev && stocks.some((s) => s.symbol === prev)) return prev;
-      return stocks[0].symbol;
+    setChartTarget((prev) => {
+      if (prev?.kind === "sector") return prev;
+      if (prev?.kind === "stock" && stocks.some((s) => s.symbol === prev.symbol)) {
+        return prev;
+      }
+      return { kind: "stock", symbol: stocks[0].symbol };
     });
   }, [heatmap?.stocks]);
 
   const selectedStockMeta = useMemo(() => {
-    if (!selectedChartSymbol || !heatmap?.stocks) return null;
-    return heatmap.stocks.find((s) => s.symbol === selectedChartSymbol) ?? null;
-  }, [selectedChartSymbol, heatmap?.stocks]);
+    if (chartTarget?.kind !== "stock" || !heatmap?.stocks) return null;
+    return heatmap.stocks.find((s) => s.symbol === chartTarget.symbol) ?? null;
+  }, [chartTarget, heatmap?.stocks]);
+
+  const selectedSectorMeta = useMemo(() => {
+    if (chartTarget?.kind !== "sector" || !heatmap?.sectors) return null;
+    return heatmap.sectors.find((s) => s.sector === chartTarget.sector) ?? null;
+  }, [chartTarget, heatmap?.sectors]);
+
+  const selectedSectorEtf = useMemo(() => {
+    if (chartTarget?.kind !== "sector") return null;
+    return (
+      selectedSectorMeta?.etf_symbol ??
+      config?.sector_etfs?.[chartTarget.sector] ??
+      null
+    );
+  }, [chartTarget, selectedSectorMeta, config?.sector_etfs]);
 
   const highlightedSymbols = useMemo(() => {
     const set = new Set(focusedSymbols);
-    if (selectedChartSymbol) set.add(selectedChartSymbol);
+    if (chartTarget?.kind === "stock") set.add(chartTarget.symbol);
     return Array.from(set);
-  }, [focusedSymbols, selectedChartSymbol]);
+  }, [focusedSymbols, chartTarget]);
+
+  const scrollToChart = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      chartSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    });
+  }, []);
 
   const handleSelectSymbolForChart = useCallback(
     (symbol: string, scrollIntoView = false) => {
-      setSelectedChartSymbol(symbol);
-      if (scrollIntoView) {
-        window.requestAnimationFrame(() => {
-          chartSectionRef.current?.scrollIntoView({
-            behavior: "smooth",
-            block: "nearest",
-          });
-        });
-      }
+      setChartTarget({ kind: "stock", symbol });
+      if (scrollIntoView) scrollToChart();
     },
-    []
+    [scrollToChart]
   );
 
-  const fetchSelectedStockHistory = useCallback(
-    (params: HistoryQueryParams) => {
-      if (!selectedChartSymbol) {
-        return Promise.reject(new Error("No stock selected"));
-      }
-      return api.getSp500StockHistory({ ...params, symbol: selectedChartSymbol });
+  const handleSelectSectorForChart = useCallback(
+    (sector: string, scrollIntoView = false) => {
+      setChartTarget({ kind: "sector", sector });
+      if (scrollIntoView) scrollToChart();
     },
-    [selectedChartSymbol]
+    [scrollToChart]
+  );
+
+  const fetchSelectedChartHistory = useCallback(
+    (params: HistoryQueryParams) => {
+      if (!chartTarget) {
+        return Promise.reject(new Error("No chart target selected"));
+      }
+      if (chartTarget.kind === "sector") {
+        return api.getSp500SectorHistory({ ...params, sector: chartTarget.sector });
+      }
+      return api.getSp500StockHistory({ ...params, symbol: chartTarget.symbol });
+    },
+    [chartTarget]
   );
 
   const streamMaxYears = config?.stream_max_years ?? 3;
@@ -278,7 +312,14 @@ export default function Sp500Tab() {
     const source = historyMode === "stocks" ? history.ticker_series : history.sector_series;
     return source.map((s) => ({
       key: s.key,
-      label: s.rank ? `${s.label} #${s.rank}` : s.label,
+      label:
+        historyMode === "stocks"
+          ? s.rank
+            ? `${s.label} #${s.rank}`
+            : s.label
+          : s.etf_symbol
+            ? `${s.label} (${s.etf_symbol})`
+            : s.label,
       points: s.points.map((pt) => ({
         day: pt.day,
         thickness: Math.max(0, pt.ma_rel_vol_pct),
@@ -548,6 +589,7 @@ export default function Sp500Tab() {
             colorSaturationPct={treemapSatPct}
             focusedSymbols={highlightedSymbols}
             onSelectStock={(st) => handleSelectSymbolForChart(st.symbol, true)}
+            onSelectSector={(sec) => handleSelectSectorForChart(sec, true)}
           />
         ) : (
           <div className="overflow-x-auto max-h-[600px]">
@@ -691,11 +733,17 @@ export default function Sp500Tab() {
           days={history?.days ?? []}
           series={streamSeries}
           colorMode={streamColorMode}
-          focusedKeys={historyMode === "stocks" ? highlightedSymbols : []}
+          focusedKeys={
+            historyMode === "stocks"
+              ? highlightedSymbols
+              : chartTarget?.kind === "sector"
+                ? [chartTarget.sector]
+                : []
+          }
           onToggleKey={
             historyMode === "stocks"
               ? (sym) => handleSelectSymbolForChart(sym, false)
-              : undefined
+              : (sec) => handleSelectSectorForChart(sec, false)
           }
           palette={isDark ? STREAM_PALETTE_DARK : STREAM_PALETTE_LIGHT}
           emptyMessage="Waiting for S&P 500 daily bars to render flow streamgraph."
@@ -750,54 +798,123 @@ export default function Sp500Tab() {
         />
       </section>
 
-      {/* Selected Symbol Candlestick + Ichimoku Chart */}
-      {selectedChartSymbol && (
+      {/* Selected Symbol or Sector ETF Candlestick + Ichimoku Chart */}
+      {chartTarget && (
         <section ref={chartSectionRef} className="space-y-4">
           <CandlestickIchimokuPanel
-            selectionKey={`sp500:${selectedChartSymbol}`}
-            fetchHistory={fetchSelectedStockHistory}
+            selectionKey={
+              chartTarget.kind === "sector"
+                ? `sp500:sector:${chartTarget.sector}`
+                : `sp500:stock:${chartTarget.symbol}`
+            }
+            fetchHistory={fetchSelectedChartHistory}
             headerLeft={
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <CandlestickChart className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
-                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    {selectedStockMeta
-                      ? `${selectedStockMeta.display_symbol} · ${selectedStockMeta.name}`
-                      : selectedChartSymbol}
-                  </span>
-                </div>
-                {selectedStockMeta && (
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
-                    <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:text-slate-300">
-                      #{selectedStockMeta.rank} · {selectedStockMeta.sector}
-                    </span>
-                    <span
-                      className={`font-mono font-semibold ${
-                        selectedStockMeta.period_return_pct >= 0
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-rose-600 dark:text-rose-400"
-                      }`}
-                    >
-                      {fmtSignedPct(selectedStockMeta.period_return_pct)}
-                    </span>
-                    <span className="font-mono">
-                      Flow{" "}
-                      <strong
-                        className={
-                          selectedStockMeta.net_flow_pct >= 0
-                            ? "text-emerald-600 dark:text-emerald-400"
-                            : "text-rose-600 dark:text-rose-400"
-                        }
-                      >
-                        {fmtSignedPct(selectedStockMeta.net_flow_pct)}
-                      </strong>
+              chartTarget.kind === "sector" ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <CandlestickChart className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {selectedSectorEtf
+                        ? `${selectedSectorEtf} · ${chartTarget.sector} Sector ETF`
+                        : `${chartTarget.sector} Sector ETF`}
                     </span>
                   </div>
-                )}
-              </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                    <span className="rounded bg-sky-500/10 border border-sky-500/30 px-1.5 py-0.5 font-mono text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                      Sector ETF
+                      {selectedSectorMeta ? ` · ${selectedSectorMeta.stock_count} stocks` : ""}
+                    </span>
+                    {selectedSectorMeta && (
+                      <>
+                        <span
+                          className={`font-mono font-semibold ${
+                            selectedSectorMeta.avg_return_pct >= 0
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
+                          {fmtSignedPct(selectedSectorMeta.avg_return_pct)}
+                        </span>
+                        <span className="font-mono">
+                          Avg Flow{" "}
+                          <strong
+                            className={
+                              selectedSectorMeta.avg_net_flow_pct >= 0
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-600 dark:text-rose-400"
+                            }
+                          >
+                            {fmtSignedPct(selectedSectorMeta.avg_net_flow_pct)}
+                          </strong>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <CandlestickChart className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {selectedStockMeta
+                        ? `${selectedStockMeta.display_symbol} · ${selectedStockMeta.name}`
+                        : chartTarget.symbol}
+                    </span>
+                  </div>
+                  {selectedStockMeta && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                      <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                        #{selectedStockMeta.rank} · {selectedStockMeta.sector}
+                      </span>
+                      <span
+                        className={`font-mono font-semibold ${
+                          selectedStockMeta.period_return_pct >= 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400"
+                        }`}
+                      >
+                        {fmtSignedPct(selectedStockMeta.period_return_pct)}
+                      </span>
+                      <span className="font-mono">
+                        Flow{" "}
+                        <strong
+                          className={
+                            selectedStockMeta.net_flow_pct >= 0
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-rose-600 dark:text-rose-400"
+                          }
+                        >
+                          {fmtSignedPct(selectedStockMeta.net_flow_pct)}
+                        </strong>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )
             }
             headerRight={
-              selectedStockMeta ? (
+              chartTarget.kind === "sector" ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSectorFilter((prev) =>
+                      prev === chartTarget.sector ? "ALL" : chartTarget.sector
+                    )
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                    sectorFilter === chartTarget.sector
+                      ? "border-sky-500/60 bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                      : "border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f19] text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-600"
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>
+                    {sectorFilter === chartTarget.sector
+                      ? "Show All Sectors"
+                      : "Filter Heatmap to Sector"}
+                  </span>
+                </button>
+              ) : selectedStockMeta ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -841,7 +958,7 @@ export default function Sp500Tab() {
                 <strong className="text-slate-800 dark:text-slate-200">Tile size</strong> reflects{" "}
                 <code className="font-mono text-[11px]">|Net Flow %|</code> so both heavy accumulation and heavy selling rank large;{" "}
                 <strong className="text-slate-800 dark:text-slate-200">color &amp; intensity</strong> show cumulative price return (deeper green/red = larger move);{" "}
-                <strong className="text-slate-800 dark:text-slate-200">⚡</strong> flags when net flow sign opposes price direction. Click any tile to inspect its Candlestick &amp; Ichimoku chart below.
+                <strong className="text-slate-800 dark:text-slate-200">⚡</strong> flags when net flow sign opposes price direction. Click any tile (or sector header in grouped view) to inspect its Candlestick &amp; Ichimoku chart below.
               </>
             ),
           },
@@ -851,7 +968,7 @@ export default function Sp500Tab() {
               <>
                 Plots the top-ranked (or pinned) tickers or GICS sectors over the chosen chart timeframe and moving-average window.{" "}
                 <strong className="text-slate-800 dark:text-slate-200">Ribbon thickness</strong> = rolling MA of daily $ volume as % of market cap;{" "}
-                <strong className="text-slate-800 dark:text-slate-200">color</strong> = volume-weighted daily return. Steady green indicates persistent supportive inflows, steady red indicates sustained distribution, and wide mixed red/slate/green bands highlight heavy two-way churn (&ldquo;disbelief&rdquo;). Click any ribbon or legend pill to load that symbol&apos;s Candlestick &amp; Ichimoku chart below.
+                <strong className="text-slate-800 dark:text-slate-200">color</strong> = volume-weighted daily return. Steady green indicates persistent supportive inflows, steady red indicates sustained distribution, and wide mixed red/slate/green bands highlight heavy two-way churn (&ldquo;disbelief&rdquo;). Click any ribbon or legend pill (including in <strong className="text-slate-800 dark:text-slate-200">By Sectors</strong> mode) to load that stock or Select Sector SPDR ETF&apos;s Candlestick &amp; Ichimoku chart below.
               </>
             ),
           },

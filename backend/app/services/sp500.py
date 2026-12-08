@@ -993,6 +993,7 @@ def compute_sp500_heatmap(
         sectors.append(
             Sp500SectorSummary(
                 sector=sec_name,
+                etf_symbol=cfg.sector_etfs.get(sec_name),
                 stock_count=cnt,
                 total_abs_flow_pct=round(sum(s.abs_flow_pct for s in sec_stocks), 3),
                 avg_net_flow_pct=round(sum(s.net_flow_pct for s in sec_stocks) / cnt, 3),
@@ -1377,6 +1378,7 @@ def compute_sp500_history(
                     key=sec_name,
                     label=sec_name,
                     sector=sec_name,
+                    etf_symbol=cfg.sector_etfs.get(sec_name),
                     rank=None,
                     net_flow_pct=round(avg_net_flow, 3),
                     abs_flow_pct=round(avg_abs_flow, 3),
@@ -1622,6 +1624,66 @@ async def get_sp500_stock_history(
         symbol=const["display_symbol"],
         name=const["name"],
         region=const["sector"],
+        currency="USD",
+        period=norm_period,
+        interval=norm_interval,
+        percentile=percentile,
+        return_mode=return_mode,
+        tenkan=tenkan,
+        kijun=kijun,
+        senkou_b=senkou_b,
+        displacement=displacement,
+    )
+
+
+def resolve_sector_etf(
+    sector_or_ticker: str,
+    sector_etfs: dict[str, str],
+) -> tuple[str, str]:
+    """Resolve a sector name or configured ETF ticker to `(canonical_sector, etf_symbol)`."""
+    needle = sector_or_ticker.strip().lower()
+    if not needle:
+        raise KeyError(f"Unknown S&P 500 sector: {sector_or_ticker}")
+    for sec, etf in sector_etfs.items():
+        if sec.lower() == needle:
+            return sec, etf
+    for sec, etf in sector_etfs.items():
+        if etf.lower() == needle:
+            return sec, etf
+    raise KeyError(f"Unknown S&P 500 sector: {sector_or_ticker}")
+
+
+async def get_sp500_sector_etf_history(
+    settings: Settings,
+    sector: str,
+    period: str = "1y",
+    interval: str = "1d",
+    percentile: float = 95.0,
+    return_mode: Literal["close_to_close", "open_to_close"] = "close_to_close",
+    tenkan: int = 9,
+    kijun: int = 26,
+    senkou_b: int = 52,
+    displacement: int = 26,
+) -> IndexHistoryResponse:
+    """Return candlestick, Ichimoku, and up-bar stats for a whitelisted GICS sector ETF."""
+    cfg = load_sp500_config(settings)
+    canonical_sector, etf_symbol = resolve_sector_etf(sector, cfg.sector_etfs)
+    norm_period = normalize_period(period)
+    norm_interval = _normalize_interval(interval)
+
+    raw_bars = await get_incremental_bars(
+        settings.resolved_db_path,
+        symbol=etf_symbol,
+        period=norm_period,
+        interval=norm_interval,
+        ttl_seconds=settings.index_cache_ttl_seconds,
+    )
+
+    return _build_history_response(
+        raw_bars or [],
+        symbol=etf_symbol,
+        name=f"{canonical_sector} Sector ETF",
+        region=canonical_sector,
         currency="USD",
         period=norm_period,
         interval=norm_interval,

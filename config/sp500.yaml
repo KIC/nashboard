@@ -22,3 +22,17 @@ metadata_refresh_hours: 24
 
 # Daily price move (%) at which tile/ribbon green/red intensity reaches full saturation.
 color_saturation_pct: 3.0
+
+# Mapping from S&P 500 GICS sector name to its Select Sector SPDR ETF ticker.
+sector_etfs:
+  Communication Services: XLC
+  Consumer Discretionary: XLY
+  Consumer Staples: XLP
+  Energy: XLE
+  Financials: XLF
+  Health Care: XLV
+  Industrials: XLI
+  Information Technology: XLK
+  Materials: XLB
+  Real Estate: XLRE
+  Utilities: XLU

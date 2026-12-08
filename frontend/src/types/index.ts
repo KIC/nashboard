@@ -344,6 +344,7 @@ export interface Sp500ConfigResponse {
   history_max_tickers: number;
   metadata_refresh_hours: number;
   color_saturation_pct: number;
+  sector_etfs: Record<string, string>;
   config_path: string;
 }
 
@@ -381,6 +382,7 @@ export interface Sp500StockMetric {
 
 export interface Sp500SectorSummary {
   sector: string;
+  etf_symbol?: string | null;
   stock_count: number;
   total_abs_flow_pct: number;
   avg_net_flow_pct: number;
@@ -414,6 +416,7 @@ export interface Sp500StreamSeries {
   key: string;
   label: string;
   sector: string;
+  etf_symbol?: string | null;
   rank: number | null;
   net_flow_pct: number;
   abs_flow_pct: number;

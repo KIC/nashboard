@@ -41,6 +41,7 @@ Configurable watchlist ratios (`ratios:` list) for the **Ratios** box on the **I
 | `history_max_tickers` | `12` | Max top-ranked tickers plotted in Flow Streamgraph (`0` = up to 25) |
 | `metadata_refresh_hours` | `24` | Constituent roster & `fast_info` market-cap/shares refresh cadence |
 | `color_saturation_pct` | `3.0` | Daily return (%) at which green/red color intensity reaches 100% |
+| `sector_etfs` | 11 GICS → SPDR | Mapping from GICS sector name to Select Sector SPDR ETF (`XLC`, `XLY`, `XLP`, `XLE`, `XLF`, `XLV`, `XLI`, `XLK`, `XLB`, `XLRE`, `XLU`) |
 
 ## Environment Variables (`.env`)
 See `.env.example` for template keys (never commit or inspect `.env` in logs):

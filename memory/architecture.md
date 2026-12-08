@@ -89,11 +89,12 @@ nashboard/
 | `POST /api/heatmap/collect` | `X-Admin-Token` (`403` default) | Trigger immediate RSS collection & scoring |
 | `GET /api/heatmap/matrix` | Public | Aggregated topic × region/outlet matrix with articles & disagreement metrics |
 | `GET /api/heatmap/history` | Public | Daily + moving-average time series by topic and by region |
-| `GET /api/sp500/config` | Public | Resolved `config/sp500.yaml`, `schedule_slots`, `next_run_at`, sync thresholds |
-| `GET /api/sp500/heatmap` | Public | S&P 500 relative $-volume flow ranking, sector summary, & sync status |
+| `GET /api/sp500/config` | Public | Resolved `config/sp500.yaml`, `schedule_slots`, `next_run_at`, sync thresholds, `sector_etfs` |
+| `GET /api/sp500/heatmap` | Public | S&P 500 relative $-volume flow ranking, sector summary (`etf_symbol`), & sync status |
 | `GET /api/sp500/history` | Public | Rolling MA relative $-volume & weighted-return Streamgraph series |
 | `GET /api/sp500/stock/{symbol}` | Public (`404` if not in `sp500_constituents`) | Stock period flow summary & daily OHLCV/flow breakdown |
 | `GET /api/sp500/stock/{symbol}/history` | Public (`404` if not in `sp500_constituents`) | OHLCV candlesticks, Ichimoku lines/cloud, up-bar percentiles |
+| `GET /api/sp500/sector/{sector}/history` | Public (`404` if not in `sector_etfs`) | Select Sector SPDR ETF candlesticks, Ichimoku lines/cloud, up-bar percentiles (`market_bars`) |
 | `POST /api/sp500/sync` | `X-Admin-Token` (`403` default) | Trigger immediate S&P 500 constituent/bar sync |
 | `GET /api/indices/list` | Public | Quotes for the 18 whitelisted `WORLD_INDICES` |
 | `GET /api/indices/{symbol}/history` | Public (`404` if not in `INDEX_MAP`) | OHLCV bars, Ichimoku lines/cloud, up-bar percentile markers |

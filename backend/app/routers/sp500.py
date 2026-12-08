@@ -17,6 +17,7 @@ from app.services.scheduler import compute_schedule_slots
 from app.services.sp500 import (
     compute_sp500_heatmap,
     compute_sp500_history,
+    get_sp500_sector_etf_history,
     get_sp500_stock_detail,
     get_sp500_stock_history,
     sync_sp500_data,
@@ -48,6 +49,7 @@ def api_sp500_config():
         history_max_tickers=cfg.history_max_tickers,
         metadata_refresh_hours=cfg.metadata_refresh_hours,
         color_saturation_pct=cfg.color_saturation_pct,
+        sector_etfs=cfg.sector_etfs,
         config_path=str(settings.resolved_sp500_config_path),
     )
 
@@ -98,6 +100,21 @@ async def api_sp500_stock_history(
         return await get_sp500_stock_history(
             settings=get_settings(),
             symbol=symbol,
+            **vars(params),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/sector/{sector}/history", response_model=IndexHistoryResponse)
+async def api_sp500_sector_history(
+    sector: str,
+    params: Annotated[HistoryQueryParams, Depends()],
+):
+    try:
+        return await get_sp500_sector_etf_history(
+            settings=get_settings(),
+            sector=sector,
             **vars(params),
         )
     except KeyError as exc:

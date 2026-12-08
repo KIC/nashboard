@@ -2,7 +2,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.config import Settings, get_settings, load_sp500_config
+from app.config import DEFAULT_SECTOR_ETFS, Settings, get_settings, load_sp500_config
 from app.db import get_conn, init_db
 from app.main import app
 from app.services.sp500 import (
@@ -348,7 +348,91 @@ def test_router_security_and_endpoints(tmp_path: Path):
             assert h1wk["interval"] == "1wk"
             assert len(h1wk["bars"]) == 1
             assert h1wk["bars"][0]["close"] == 107.1
+
+            # Sector ETF config mapping + heatmap/history etf_symbol enrichment
+            resp_cfg = client.get("/api/sp500/config")
+            assert resp_cfg.status_code == 200
+            cfg_body = resp_cfg.json()
+            assert len(cfg_body["sector_etfs"]) == 11
+            assert cfg_body["sector_etfs"]["Information Technology"] == "XLK"
+
+            sec_map = {s["sector"]: s for s in resp_hm.json()["sectors"]}
+            assert sec_map["Information Technology"]["etf_symbol"] == "XLK"
+            assert sec_map["Energy"]["etf_symbol"] == "XLE"
+
+            resp_stream = client.get("/api/sp500/history?timeframe=3d&include_sectors=true")
+            assert resp_stream.status_code == 200
+            stream_sec = {s["sector"]: s for s in resp_stream.json()["sector_series"]}
+            assert stream_sec["Information Technology"]["etf_symbol"] == "XLK"
+
+            # Whitelisted Sector ETF history endpoint
+            resp_sec_bad = client.get("/api/sp500/sector/NOT_A_SECTOR/history")
+            assert resp_sec_bad.status_code == 404
+
+            import app.services.sp500 as sp500_service
+
+            async def _fake_get_incremental_bars(*_args, **_kwargs):
+                return [
+                    {
+                        "time": "2026-12-01",
+                        "open": 200.0,
+                        "high": 202.0,
+                        "low": 199.0,
+                        "close": 201.0,
+                        "volume": 1000000.0,
+                    },
+                    {
+                        "time": "2026-12-02",
+                        "open": 201.0,
+                        "high": 206.0,
+                        "low": 200.5,
+                        "close": 205.0,
+                        "volume": 1200000.0,
+                    },
+                    {
+                        "time": "2026-12-03",
+                        "open": 205.0,
+                        "high": 209.0,
+                        "low": 204.0,
+                        "close": 208.0,
+                        "volume": 1300000.0,
+                    },
+                ]
+
+            orig_inc = sp500_service.get_incremental_bars
+            sp500_service.get_incremental_bars = _fake_get_incremental_bars
+            try:
+                resp_sec_ok = client.get(
+                    "/api/sp500/sector/Information%20Technology/history?period=1y&interval=1d&tenkan=2&kijun=2&senkou_b=2&displacement=1"
+                )
+                assert resp_sec_ok.status_code == 200
+                sec_hist = resp_sec_ok.json()
+                assert sec_hist["symbol"] == "XLK"
+                assert sec_hist["region"] == "Information Technology"
+                assert sec_hist["currency"] == "USD"
+                assert len(sec_hist["bars"]) == 3
+                assert len(sec_hist["ichimoku"]["tenkan_sen"]) >= 2
+                assert sec_hist["up_bars"]["total_up_bars"] == 2
+            finally:
+                sp500_service.get_incremental_bars = orig_inc
         finally:
             sp500_router.get_settings = orig_get_settings
     finally:
         app.dependency_overrides.clear()
+
+
+def test_sector_etf_config_defaults_and_overrides(tmp_path: Path):
+    settings = _make_settings(tmp_path)
+    cfg_default = load_sp500_config(settings)
+    assert cfg_default.sector_etfs == DEFAULT_SECTOR_ETFS
+    assert len(cfg_default.sector_etfs) == 11
+
+    Path(settings.sp500_config_path).write_text(
+        "refresh_hours: 4\n"
+        "sector_etfs:\n"
+        "  information technology: xlk_custom\n",
+        encoding="utf-8",
+    )
+    cfg_override = load_sp500_config(settings)
+    assert cfg_override.sector_etfs["Information Technology"] == "XLK_CUSTOM"
+    assert cfg_override.sector_etfs["Energy"] == "XLE"

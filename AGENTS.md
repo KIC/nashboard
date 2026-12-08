@@ -14,7 +14,7 @@
 - **Public lockdown**: `POST /api/news/generate`, `POST /api/heatmap/collect`, and `POST /api/sp500/sync` must remain gated by `require_admin_token` (`403` publicly unless `ADMIN_API_TOKEN` matches `X-Admin-Token`). Do NOT expose manual generate/sync buttons or model selectors in the UI.
 - **Docker deployment**: Always rebuild and restart the local Docker deployment (`docker compose up --build -d`) after code or configuration changes and verify the running container is healthy.
 - **Docker builder compatibility**: Keep `Dockerfile` free of BuildKit-only syntax (`--mount=type=cache`, etc.) so classic `docker compose up --build` works locally while CI uses Buildx.
-- **Market ticker security**: Keep `GET /api/indices/{symbol}/history` restricted to `INDEX_MAP`, `GET /api/indices/ratios/{ratio_id}/history` restricted to `config/ratios.yaml`, and `GET /api/sp500/stock/{symbol}` restricted to `sp500_constituents` (`404` otherwise).
+- **Market ticker security**: Keep `GET /api/indices/{symbol}/history` restricted to `INDEX_MAP`, `GET /api/indices/ratios/{ratio_id}/history` restricted to `config/ratios.yaml`, `GET /api/sp500/stock/{symbol}` restricted to `sp500_constituents`, and `GET /api/sp500/sector/{sector}/history` restricted to `config/sp500.yaml` `sector_etfs` (`404` otherwise).
 
 ## Verification Commands
 ```bash

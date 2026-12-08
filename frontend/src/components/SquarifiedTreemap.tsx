@@ -24,6 +24,7 @@ interface SquarifiedTreemapProps<T> {
   renderTileContent: (rect: TreemapRect<T>) => ReactNode;
   renderTooltip: (item: T) => ReactNode;
   renderGroupHeaderRight?: (groupKey: string, width: number) => ReactNode;
+  onSelectGroup?: (groupKey: string) => void;
 }
 
 interface HoverState<T> {
@@ -48,6 +49,7 @@ export default function SquarifiedTreemap<T>({
   renderTileContent,
   renderTooltip,
   renderGroupHeaderRight,
+  onSelectGroup,
 }: SquarifiedTreemapProps<T>) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 1100, h: height });
@@ -170,10 +172,21 @@ export default function SquarifiedTreemap<T>({
               }}
               className="absolute border border-slate-300 dark:border-slate-900 bg-slate-100 dark:bg-[#0f1420] overflow-hidden"
             >
-              <div className="h-6 px-2 flex items-center justify-between gap-2 bg-slate-100 dark:bg-[#111622] border-b border-slate-200 dark:border-slate-800/90 text-[11px] font-bold tracking-wider uppercase text-slate-800 dark:text-slate-200">
-                <span className="truncate">{groupRect.data.label}</span>
-                {renderGroupHeaderRight?.(groupRect.data.key, groupRect.w)}
-              </div>
+              {onSelectGroup ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectGroup(groupRect.data.key)}
+                  className="h-6 w-full px-2 flex items-center justify-between gap-2 bg-slate-100 dark:bg-[#111622] hover:bg-slate-200/80 dark:hover:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800/90 text-[11px] font-bold tracking-wider uppercase text-slate-800 dark:text-slate-200 cursor-pointer transition text-left"
+                >
+                  <span className="truncate">{groupRect.data.label}</span>
+                  {renderGroupHeaderRight?.(groupRect.data.key, groupRect.w)}
+                </button>
+              ) : (
+                <div className="h-6 px-2 flex items-center justify-between gap-2 bg-slate-100 dark:bg-[#111622] border-b border-slate-200 dark:border-slate-800/90 text-[11px] font-bold tracking-wider uppercase text-slate-800 dark:text-slate-200">
+                  <span className="truncate">{groupRect.data.label}</span>
+                  {renderGroupHeaderRight?.(groupRect.data.key, groupRect.w)}
+                </div>
+              )}
 
               {tiles.map((t) => renderTile(t, groupRect.data.key))}
             </div>

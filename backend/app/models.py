@@ -358,6 +358,7 @@ class Sp500ConfigResponse(BaseModel):
     history_max_tickers: int
     metadata_refresh_hours: int
     color_saturation_pct: float
+    sector_etfs: dict[str, str] = {}
     config_path: str
 
 
@@ -395,6 +396,7 @@ class Sp500StockMetric(BaseModel):
 
 class Sp500SectorSummary(BaseModel):
     sector: str
+    etf_symbol: str | None = None
     stock_count: int
     total_abs_flow_pct: float
     avg_net_flow_pct: float
@@ -428,6 +430,7 @@ class Sp500StreamSeries(BaseModel):
     key: str
     label: str
     sector: str
+    etf_symbol: str | None = None
     rank: int | None = None
     net_flow_pct: float
     abs_flow_pct: float

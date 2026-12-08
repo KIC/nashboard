@@ -71,6 +71,21 @@ class RatiosConfig(BaseModel):
     ratios: list[RatioItem]
 
 
+DEFAULT_SECTOR_ETFS: dict[str, str] = {
+    "Communication Services": "XLC",
+    "Consumer Discretionary": "XLY",
+    "Consumer Staples": "XLP",
+    "Energy": "XLE",
+    "Financials": "XLF",
+    "Health Care": "XLV",
+    "Industrials": "XLI",
+    "Information Technology": "XLK",
+    "Materials": "XLB",
+    "Real Estate": "XLRE",
+    "Utilities": "XLU",
+}
+
+
 class Sp500Config(BaseModel):
     """S&P 500 relative dollar-volume flow config loaded fresh from bind-mounted YAML."""
 
@@ -81,6 +96,7 @@ class Sp500Config(BaseModel):
     history_max_tickers: int = 12
     metadata_refresh_hours: int = 24
     color_saturation_pct: float = 3.0
+    sector_etfs: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_SECTOR_ETFS))
 
 
 DEFAULT_RATIOS: list[RatioItem] = [
@@ -462,6 +478,25 @@ def load_ratios_config(settings: Settings) -> RatiosConfig:
         return fallback
 
 
+def _parse_sector_etfs(raw_map: Any, cfg_path: Path) -> dict[str, str]:
+    """Merge configured GICS sector-to-ETF overrides with the default Select Sector SPDR map."""
+    merged = dict(DEFAULT_SECTOR_ETFS)
+    if raw_map is None:
+        return merged
+    if not isinstance(raw_map, dict):
+        logger.warning("'sector_etfs' must be a mapping in %s; using defaults", cfg_path)
+        return merged
+    case_map = {k.lower(): k for k in merged}
+    for k, v in raw_map.items():
+        sec = str(k or "").strip()
+        ticker = str(v or "").strip()
+        if not sec or not ticker:
+            continue
+        canonical = case_map.get(sec.lower(), sec)
+        merged[canonical] = ticker.upper()
+    return merged
+
+
 def load_sp500_config(settings: Settings) -> Sp500Config:
     """Read S&P 500 flow config from disk on demand so host edits apply immediately."""
     cfg_path = settings.resolved_sp500_config_path
@@ -508,6 +543,7 @@ def load_sp500_config(settings: Settings) -> Sp500Config:
                 1, int(raw.get("metadata_refresh_hours", fallback.metadata_refresh_hours))
             ),
             color_saturation_pct=color_saturation_pct,
+            sector_etfs=_parse_sector_etfs(raw.get("sector_etfs"), cfg_path),
         )
     except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
         logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)

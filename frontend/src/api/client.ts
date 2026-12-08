@@ -192,4 +192,8 @@ export const api = {
     requestJson<IndexHistoryResponse>(
       `/api/sp500/stock/${encodeURIComponent(params.symbol)}/history?${buildHistoryQuery(params)}`
     ),
+  getSp500SectorHistory: (params: HistoryQueryParams & { sector: string }) =>
+    requestJson<IndexHistoryResponse>(
+      `/api/sp500/sector/${encodeURIComponent(params.sector)}/history?${buildHistoryQuery(params)}`
+    ),
 };
