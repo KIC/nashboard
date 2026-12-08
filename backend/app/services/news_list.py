@@ -5,7 +5,10 @@ from pathlib import Path
 from app.config import Settings, load_news_config
 from app.db import get_conn
 from app.models import BriefingResponse, BriefingSummary, Citation
-from app.services.openrouter import generate_web_search_briefing
+from app.services.openrouter import (
+    generate_web_search_briefing,
+    validate_briefing_output,
+)
 from app.services.scheduler import resolve_timezone
 
 
@@ -57,7 +60,7 @@ def list_briefings(settings: Settings) -> list[BriefingSummary]:
             """
             SELECT id, briefing_date, model, created_at, citations_json
             FROM briefings
-            ORDER BY briefing_date DESC, created_at DESC
+            ORDER BY briefing_date DESC, created_at DESC, id DESC
             """
         ).fetchall()
 
@@ -76,20 +79,42 @@ def list_briefings(settings: Settings) -> list[BriefingSummary]:
 def latest_briefing_created_at(db_path: Path) -> str | None:
     with get_conn(db_path) as conn:
         row = conn.execute(
-            "SELECT created_at FROM briefings ORDER BY created_at DESC LIMIT 1"
+            """
+            SELECT content_markdown, citations_json, created_at
+            FROM briefings
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """
         ).fetchone()
-    return str(row["created_at"]) if row else None
+    if not row:
+        return None
+    raw_citations = json.loads(row["citations_json"] or "[]")
+    citations = [Citation(**c) for c in raw_citations]
+    if validate_briefing_output(row["content_markdown"], citations) is not None:
+        return None
+    return str(row["created_at"])
 
 
 def get_briefing(
     settings: Settings,
     briefing_date: str,
     model: str | None = None,
+    briefing_id: int | None = None,
 ) -> BriefingResponse | None:
     with get_conn(settings.resolved_db_path) as conn:
-        if model:
+        if briefing_id is not None:
             row = conn.execute(
-                "SELECT * FROM briefings WHERE briefing_date = ? AND model = ?",
+                "SELECT * FROM briefings WHERE id = ? AND briefing_date = ?",
+                (briefing_id, briefing_date),
+            ).fetchone()
+        elif model:
+            row = conn.execute(
+                """
+                SELECT * FROM briefings
+                WHERE briefing_date = ? AND model = ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+                """,
                 (briefing_date, model),
             ).fetchone()
         else:
@@ -97,7 +122,7 @@ def get_briefing(
                 """
                 SELECT * FROM briefings
                 WHERE briefing_date = ?
-                ORDER BY created_at DESC
+                ORDER BY created_at DESC, id DESC
                 LIMIT 1
                 """,
                 (briefing_date,),
@@ -122,7 +147,7 @@ async def generate_briefing(
 
     if not force:
         existing = get_briefing(settings, target_date, target_model)
-        if existing:
+        if existing and validate_briefing_output(existing.content_markdown, existing.citations) is None:
             return existing
 
     rendered = render_news_prompt(
@@ -139,21 +164,16 @@ async def generate_briefing(
     citations_json = json.dumps([c.model_dump() for c in citations])
 
     with get_conn(settings.resolved_db_path) as conn:
-        conn.execute(
+        cur = conn.execute(
             """
             INSERT INTO briefings (briefing_date, model, prompt_rendered, content_markdown, citations_json, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(briefing_date, model) DO UPDATE SET
-                prompt_rendered = excluded.prompt_rendered,
-                content_markdown = excluded.content_markdown,
-                citations_json = excluded.citations_json,
-                created_at = excluded.created_at
             """,
             (target_date, target_model, rendered, content_markdown, citations_json, created_at),
         )
         row = conn.execute(
-            "SELECT * FROM briefings WHERE briefing_date = ? AND model = ?",
-            (target_date, target_model),
+            "SELECT * FROM briefings WHERE id = ?",
+            (cur.lastrowid,),
         ).fetchone()
 
     return _row_to_response(row, cached=False)

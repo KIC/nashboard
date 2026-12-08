@@ -77,6 +77,61 @@ def extract_citations(message: dict[str, Any], markdown_text: str = "") -> list[
     return citations
 
 
+BRIEFING_SYSTEM_PROMPT = (
+    "You are running inside an automated, non-interactive scheduled news pipeline. "
+    "No human can reply to follow-up questions. "
+    "Immediately invoke web search to gather current news for the requested date window "
+    "and output the complete, formatted Markdown briefing with source links in a single response. "
+    "Never ask for permission, confirmation, or clarification."
+)
+
+_BRIEFING_RETRY_CORRECTION = (
+    "Do NOT ask for permission or confirmation and do NOT explain what you plan to do. "
+    "Run web search immediately right now and output the complete formatted Markdown briefing "
+    "with source links."
+)
+
+_BRIEFING_DEFERRAL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bdo you want me to\b", re.IGNORECASE),
+    re.compile(r"\bwould you like me to\b", re.IGNORECASE),
+    re.compile(r"\bshall i\b", re.IGNORECASE),
+    re.compile(r"\bshould i (?:go ahead|fetch|search|pull|proceed|start)\b", re.IGNORECASE),
+    re.compile(r"\blet me know if you(?:'d| would)? (?:like|want|prefer)\b", re.IGNORECASE),
+    re.compile(r"\bplease (?:confirm|specify|clarify|provide)\b", re.IGNORECASE),
+    re.compile(r"\b(?:need|require) more (?:details|information|context)\b", re.IGNORECASE),
+    re.compile(
+        r"\bi (?:cannot|can't|do not|don't) (?:have access to |browse |fetch |search |access )"
+        r"(?:live|current|real-?time|the web|the internet)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:cannot|can't|unable to) (?:fetch|pull|access|browse|retrieve) "
+        r"(?:live|current|real-?time|today's)?\s*(?:news|stories|articles|web)\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+def validate_briefing_output(content: str, citations: list[Citation]) -> str | None:
+    """Return an error reason if model output is empty or asked confirmation instead of generating a briefing."""
+    text = (content or "").strip()
+    if not text:
+        return "empty briefing content"
+
+    has_heading = bool(re.search(r"(?m)^#{1,4}\s+\S", text))
+    has_list = bool(re.search(r"(?m)^\s*(?:[-*]|\d+\.)\s+\S", text))
+
+    if any(pat.search(text) for pat in _BRIEFING_DEFERRAL_PATTERNS) and (
+        len(citations) == 0 or (not has_heading and not has_list and len(text) < 1200)
+    ):
+        return "model asked for confirmation or declined to fetch news"
+
+    if len(citations) == 0 and "?" in text and not has_heading and not has_list and len(text) < 800:
+        return "model replied with a question instead of a briefing"
+
+    return None
+
+
 def build_web_search_payload(
     prompt: str,
     model: str,
@@ -86,7 +141,10 @@ def build_web_search_payload(
     """Build Chat Completions payload using OpenRouter's openrouter:web_search server tool."""
     return {
         "model": model,
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": [
+            {"role": "system", "content": BRIEFING_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
         "tools": [
             {
                 "type": "openrouter:web_search",
@@ -195,34 +253,55 @@ async def generate_web_search_briefing(
     """Run the daily news prompt through OpenRouter with openrouter:web_search enabled."""
     last_exc: OpenRouterError | None = None
     for candidate in _candidate_models(model):
-        payload = build_web_search_payload(
+        base_payload = build_web_search_payload(
             prompt=prompt,
             model=candidate,
             max_results=max_results,
             max_total_results=max_total_results,
         )
-        try:
-            data = await call_openrouter(api_key=api_key, payload=payload, timeout_seconds=150.0)
-        except OpenRouterError as exc:
-            last_exc = exc
-            if _is_retryable_openrouter_error(exc):
-                logger.warning("Web search model %s failed (%s); trying fallback", candidate, exc)
+        prior_bad_reply: str | None = None
+
+        for attempt in range(3):
+            payload = dict(base_payload)
+            if prior_bad_reply is not None:
+                payload["messages"] = [
+                    *base_payload["messages"],
+                    {"role": "assistant", "content": prior_bad_reply},
+                    {"role": "user", "content": _BRIEFING_RETRY_CORRECTION},
+                ]
+
+            try:
+                data = await call_openrouter(api_key=api_key, payload=payload, timeout_seconds=150.0)
+            except OpenRouterError as exc:
+                last_exc = exc
+                if _is_retryable_openrouter_error(exc):
+                    logger.warning(
+                        "Web search model %s failed (%s); trying fallback", candidate, exc
+                    )
+                    break
+                raise
+
+            choices = data.get("choices") or []
+            if not choices:
+                last_exc = OpenRouterError("OpenRouter returned no choices for briefing.")
                 continue
-            raise
 
-        choices = data.get("choices") or []
-        if not choices:
-            last_exc = OpenRouterError("OpenRouter returned no choices for briefing.")
-            continue
+            message = choices[0].get("message") or {}
+            content = _extract_content_text(message)
+            citations = extract_citations(message, content)
+            invalid_reason = validate_briefing_output(content, citations)
+            if invalid_reason is not None:
+                logger.warning(
+                    "Briefing from %s rejected on attempt %d (%s); retrying",
+                    candidate,
+                    attempt + 1,
+                    invalid_reason,
+                )
+                last_exc = OpenRouterError(f"Briefing output rejected ({invalid_reason})")
+                prior_bad_reply = content or None
+                continue
 
-        message = choices[0].get("message") or {}
-        content = _extract_content_text(message)
-        if not content:
-            last_exc = OpenRouterError("OpenRouter returned empty briefing content.")
-            continue
-
-        citations = extract_citations(message, content)
-        return content, citations
+            return content, citations
 
     raise last_exc or OpenRouterError("OpenRouter failed to generate briefing.")
 

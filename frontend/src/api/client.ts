@@ -11,6 +11,10 @@ import type {
   OutletInfo,
   RatioQuote,
   SnapshotSummary,
+  Sp500ConfigResponse,
+  Sp500HeatmapResponse,
+  Sp500HistoryResponse,
+  Sp500StockDetailResponse,
   VolatilityOverviewResponse,
 } from "../types";
 
@@ -65,9 +69,14 @@ export const api = {
   // Tab 1: News as List (read-only scheduled archive)
   getNewsConfig: () => requestJson<NewsConfigResponse>("/api/news/config"),
   listBriefings: () => requestJson<BriefingSummary[]>("/api/news/briefings"),
-  getBriefing: (date: string, model?: string) => {
-    const qs = model ? `?model=${encodeURIComponent(model)}` : "";
-    return requestJson<BriefingResponse>(`/api/news/briefings/${encodeURIComponent(date)}${qs}`);
+  getBriefing: (date: string, model?: string, id?: number) => {
+    const qs = new URLSearchParams();
+    if (model) qs.set("model", model);
+    if (id !== undefined) qs.set("id", String(id));
+    const query = qs.toString();
+    return requestJson<BriefingResponse>(
+      `/api/news/briefings/${encodeURIComponent(date)}${query ? `?${query}` : ""}`
+    );
   },
 
   // Tab 2: Heatmap (read-only scheduled archive)
@@ -137,4 +146,59 @@ export const api = {
       `/api/volatility/overview?${qs.toString()}`
     );
   },
+
+  // Tab: S&P 500 Flow
+  getSp500Config: () => requestJson<Sp500ConfigResponse>("/api/sp500/config"),
+  getSp500Heatmap: (params: {
+    timeframe: string;
+    sector?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams({ timeframe: params.timeframe });
+    if (params.sector && params.sector !== "ALL") {
+      qs.set("sector", params.sector);
+    }
+    if (params.limit && params.limit > 0) {
+      qs.set("limit", String(params.limit));
+    }
+    return requestJson<Sp500HeatmapResponse>(`/api/sp500/heatmap?${qs.toString()}`);
+  },
+  getSp500History: (params: {
+    timeframe: string;
+    history_timeframe?: string;
+    window_days: number;
+    sector?: string;
+    tickers?: string[];
+    include_sectors?: boolean;
+  }) => {
+    const qs = new URLSearchParams({
+      timeframe: params.timeframe,
+      window_days: String(params.window_days),
+    });
+    if (params.history_timeframe) {
+      qs.set("history_timeframe", params.history_timeframe);
+    }
+    if (params.sector && params.sector !== "ALL") {
+      qs.set("sector", params.sector);
+    }
+    if (params.tickers && params.tickers.length > 0) {
+      qs.set("tickers", params.tickers.join(","));
+    }
+    if (params.include_sectors !== undefined) {
+      qs.set("include_sectors", String(params.include_sectors));
+    }
+    return requestJson<Sp500HistoryResponse>(`/api/sp500/history?${qs.toString()}`);
+  },
+  getSp500StockDetail: (symbol: string, timeframe: string) =>
+    requestJson<Sp500StockDetailResponse>(
+      `/api/sp500/stock/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}`
+    ),
+  getSp500StockHistory: (params: HistoryQueryParams & { symbol: string }) =>
+    requestJson<IndexHistoryResponse>(
+      `/api/sp500/stock/${encodeURIComponent(params.symbol)}/history?${buildHistoryQuery(params)}`
+    ),
+  getSp500SectorHistory: (params: HistoryQueryParams & { sector: string }) =>
+    requestJson<IndexHistoryResponse>(
+      `/api/sp500/sector/${encodeURIComponent(params.sector)}/history?${buildHistoryQuery(params)}`
+    ),
 };

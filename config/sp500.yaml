@@ -1,0 +1,38 @@
+# Scheduled S&P 500 Relative Dollar-Volume Flow Heatmap configuration.
+# Mounted read-only at /app/config/sp500.yaml — edits apply automatically.
+
+# Interval in hours between scheduled S&P 500 EOD bar delta syncs (0 disables scheduled runs).
+refresh_hours: 4
+
+# Wall-clock reference time ("HH:MM") anchoring recurring sync slots.
+schedule_reference_time: "21:30"
+
+# IANA timezone name for schedule_reference_time.
+schedule_timezone: UTC
+
+# Maximum number of years displayed in the Flow Evolution Streamgraph (0 = All stored history since 1995).
+# Also controls the rightmost Streamgraph timeframe button label (e.g. "3Y" when 3, "ALL" when 0).
+stream_max_years: 3
+
+# Maximum number of top-ranked tickers (by |net relative flow %|) shown in the Historic Evolution Streamgraph.
+history_max_tickers: 12
+
+# How often (hours) to refresh the S&P 500 constituent roster and market-cap/shares metadata.
+metadata_refresh_hours: 24
+
+# Daily price move (%) at which tile/ribbon green/red intensity reaches full saturation.
+color_saturation_pct: 3.0
+
+# Mapping from S&P 500 GICS sector name to its Select Sector SPDR ETF ticker.
+sector_etfs:
+  Communication Services: XLC
+  Consumer Discretionary: XLY
+  Consumer Staples: XLP
+  Energy: XLE
+  Financials: XLF
+  Health Care: XLV
+  Industrials: XLI
+  Information Technology: XLK
+  Materials: XLB
+  Real Estate: XLRE
+  Utilities: XLU

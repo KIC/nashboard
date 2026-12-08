@@ -26,3 +26,14 @@ export function formatPrice(value: number, precision?: number): string {
     maximumFractionDigits: p,
   });
 }
+
+/** Format large USD dollar amounts compactly (e.g. $3.42T, -$185.2B, $412.5M). */
+export function formatCompactUsd(value: number, signed = false): string {
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "-" : signed && value > 0 ? "+" : "";
+  if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
+  if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(1)}M`;
+  if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(0)}K`;
+  return `${sign}$${abs.toFixed(0)}`;
+}

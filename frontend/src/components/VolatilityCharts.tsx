@@ -91,10 +91,21 @@ export function UnifiedVolatilityChart({
   showVvixVixOverlay,
 }: UnifiedVolatilityChartProps) {
   const isDark = usePrefersDark();
+  const [isCompact, setIsCompact] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 639px)").matches : false
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const savedRangeRef = useRef<LogicalRange | null>(null);
   const [hoveredTime, setHoveredTime] = useState<string | null>(null);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 639px)");
+    const onChange = (e: MediaQueryListEvent) => setIsCompact(e.matches);
+    setIsCompact(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   useEffect(() => {
     savedRangeRef.current = null;
@@ -157,7 +168,7 @@ export function UnifiedVolatilityChart({
   );
 
   const hasVvix = vvixPoints.length > 0;
-  const chartHeight = hasVvix ? 840 : 620;
+  const chartHeight = hasVvix ? (isCompact ? 620 : 840) : isCompact ? 440 : 620;
   const anyLeftOverlay =
     showCorrVixOverlay ||
     showCorrSpyOverlay ||

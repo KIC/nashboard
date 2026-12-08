@@ -8,20 +8,25 @@ from apscheduler.triggers.interval import IntervalTrigger
 from fastapi.testclient import TestClient
 
 from app.config import Settings, load_news_config
-from app.db import init_db
+from app.db import get_conn, init_db
 from app.main import app, is_briefing_stale
+from app.models import Citation
 from app.services.news_list import (
     compute_prompt_date_window,
     generate_briefing,
+    list_briefings,
     render_news_prompt,
 )
 from app.services.openrouter import (
+    BRIEFING_SYSTEM_PROMPT,
     OpenRouterError,
     _parse_assignments_json,
     build_web_search_payload,
     cluster_and_score_headlines,
     discover_story_topics,
     extract_citations,
+    generate_web_search_briefing,
+    validate_briefing_output,
 )
 from app.services.scheduler import build_schedule_trigger, compute_schedule_slots
 
@@ -42,7 +47,8 @@ def test_render_news_prompt_substitutes_date(tmp_path: Path):
 def test_build_web_search_payload_includes_server_tool():
     payload = build_web_search_payload("Check the news", "openai/gpt-4o-mini")
     assert payload["model"] == "openai/gpt-4o-mini"
-    assert payload["messages"][0]["content"] == "Check the news"
+    assert payload["messages"][0] == {"role": "system", "content": BRIEFING_SYSTEM_PROMPT}
+    assert payload["messages"][1] == {"role": "user", "content": "Check the news"}
     assert payload["tools"][0]["type"] == "openrouter:web_search"
     assert payload["tools"][0]["parameters"]["max_results"] == 5
     assert payload["tools"][0]["parameters"]["max_total_results"] == 40
@@ -491,3 +497,192 @@ def test_public_mutation_endpoints_blocked_without_admin_token(tmp_path: Path, m
     monkeypatch.setattr("app.security.get_settings", lambda: Settings(db_path=str(db_path), admin_api_token="secret-123"))
     r3 = client.post("/api/news/generate", json={}, headers={"X-Admin-Token": "wrong"})
     assert r3.status_code == 403
+
+
+def test_validate_briefing_output_rejects_confirmation_and_accepts_real_briefing():
+    deferral = (
+        "To deliver a accurate, up-to-date briefing in your exact format, I should pull current "
+        "stories from reputable global outlets. Do you want me to go ahead and fetch live news "
+        "for 2026-12-07 to 2026-12-08 now? I'll tag items as unconfirmed where needed and include "
+        "source links, then format them exactly as you requested."
+    )
+    assert validate_briefing_output(deferral, []) is not None
+    assert validate_briefing_output("   ", []) is not None
+
+    valid_md = "## 1. Good news today (Global)\n- Solar milestone reached."
+    assert (
+        validate_briefing_output(
+            valid_md,
+            [Citation(url="https://example.org/solar", title="Solar", snippet="")],
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_generate_web_search_briefing_retries_deferral_and_fails_if_persistent():
+    bad_msg = (
+        "Do you want me to go ahead and fetch live news for 2026-12-07 to 2026-12-08 now?"
+    )
+    calls: list[dict] = []
+
+    async def fake_retry_succeeds(*, api_key: str, payload: dict, timeout_seconds: float = 150.0):
+        calls.append(payload)
+        if len(calls) == 1:
+            return {"choices": [{"message": {"content": bad_msg}}]}
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": "## 1. Good news today\n- Item A ([Source](https://example.com/a))",
+                    }
+                }
+            ]
+        }
+
+    with patch("app.services.openrouter.call_openrouter", side_effect=fake_retry_succeeds):
+        content, citations = await generate_web_search_briefing(
+            api_key="test-key",
+            prompt="Briefing for 2026-12-08",
+            model="openai/gpt-5-nano",
+        )
+    assert len(calls) == 2
+    assert len(calls[1]["messages"]) == 4
+    assert "Good news today" in content
+    assert len(citations) == 1
+
+    async def fake_always_defers(*, api_key: str, payload: dict, timeout_seconds: float = 150.0):
+        return {"choices": [{"message": {"content": bad_msg}}]}
+
+    with (
+        patch("app.services.openrouter.call_openrouter", side_effect=fake_always_defers),
+        pytest.raises(OpenRouterError),
+    ):
+        await generate_web_search_briefing(
+            api_key="test-key",
+            prompt="Briefing for 2026-12-08",
+            model="openai/gpt-5-nano",
+        )
+
+
+@pytest.mark.asyncio
+async def test_multi_edition_briefings_preserved_and_deferral_does_not_overwrite(tmp_path: Path):
+    db_path = tmp_path / "editions.db"
+    init_db(db_path)
+    prompt_file = tmp_path / "news.prompt"
+    prompt_file.write_text("Briefing [DATE] to [TODAY]", encoding="utf-8")
+    cfg_file = tmp_path / "news.yaml"
+    cfg_file.write_text("model: openai/gpt-5-nano\n", encoding="utf-8")
+
+    settings = Settings(
+        or_api_key="test-key-not-real",
+        db_path=str(db_path),
+        news_prompt_path=str(prompt_file),
+        news_config_path=str(cfg_file),
+    )
+
+    morning_resp = {
+        "choices": [
+            {
+                "message": {
+                    "content": "## Morning Edition\n- First story ([Src](https://example.com/1))"
+                }
+            }
+        ]
+    }
+    noon_resp = {
+        "choices": [
+            {
+                "message": {
+                    "content": "## Noon Edition\n- Second story ([Src](https://example.com/2))"
+                }
+            }
+        ]
+    }
+
+    with patch("app.services.openrouter.call_openrouter", new=AsyncMock(return_value=morning_resp)):
+        b1 = await generate_briefing(settings, briefing_date="2026-12-08", force=True)
+
+    with patch("app.services.openrouter.call_openrouter", new=AsyncMock(return_value=noon_resp)):
+        b2 = await generate_briefing(settings, briefing_date="2026-12-08", force=True)
+
+    assert b1.id != b2.id
+    summaries = list_briefings(settings)
+    assert len(summaries) == 2
+
+    # Router ?id= parameter retrieves each distinct same-day edition
+    app.dependency_overrides.clear()
+    import app.routers.news as news_router
+
+    orig_get_settings = news_router.get_settings
+    news_router.get_settings = lambda: settings
+    try:
+        client = TestClient(app)
+        r_first = client.get(f"/api/news/briefings/2026-12-08?id={b1.id}")
+        r_second = client.get(f"/api/news/briefings/2026-12-08?id={b2.id}")
+        assert r_first.status_code == 200
+        assert "Morning Edition" in r_first.json()["content_markdown"]
+        assert r_second.status_code == 200
+        assert "Noon Edition" in r_second.json()["content_markdown"]
+    finally:
+        news_router.get_settings = orig_get_settings
+
+    # If a later scheduled run returns persistent deferrals, existing editions stay intact
+    defer_resp = {"choices": [{"message": {"content": "Do you want me to fetch live news now?"}}]}
+    with (
+        patch("app.services.openrouter.call_openrouter", new=AsyncMock(return_value=defer_resp)),
+        pytest.raises(OpenRouterError),
+    ):
+        await generate_briefing(settings, briefing_date="2026-12-08", force=True)
+
+    assert len(list_briefings(settings)) == 2
+
+
+def test_legacy_briefings_unique_migration_and_stale_deferral_auto_heal(tmp_path: Path):
+    db_path = tmp_path / "legacy.db"
+    import sqlite3
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            """
+            CREATE TABLE briefings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                briefing_date TEXT NOT NULL,
+                model TEXT NOT NULL,
+                prompt_rendered TEXT NOT NULL,
+                content_markdown TEXT NOT NULL,
+                citations_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(briefing_date, model)
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO briefings (id, briefing_date, model, prompt_rendered, content_markdown, citations_json, created_at)
+            VALUES (7, '2026-12-08', 'openai/gpt-5-nano', 'p', 'Do you want me to go ahead and fetch live news now?', '[]', ?)
+            """,
+            (datetime.now(UTC).isoformat(),),
+        )
+        conn.commit()
+
+    # init_db drops the legacy UNIQUE constraint while preserving row id=7
+    init_db(db_path)
+    with get_conn(db_path) as conn:
+        schema_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'briefings'"
+        ).fetchone()
+        assert "UNIQUE" not in str(schema_row["sql"]).upper()
+        # Inserting a second same-(date, model) row now succeeds
+        conn.execute(
+            """
+            INSERT INTO briefings (briefing_date, model, prompt_rendered, content_markdown, citations_json, created_at)
+            VALUES ('2026-12-08', 'openai/gpt-5-nano', 'p2', '## Valid\n- Item', '[]', ?)
+            """,
+            ((datetime.now(UTC) - timedelta(hours=2)).isoformat(),),
+        )
+        cnt = conn.execute("SELECT COUNT(*) FROM briefings").fetchone()[0]
+        assert cnt == 2
+
+    # Even though row id=7 has a fresh timestamp, its deferral content makes is_briefing_stale True
+    assert is_briefing_stale(db_path, refresh_hours=6) is True

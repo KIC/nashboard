@@ -11,10 +11,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.config import get_settings, load_heatmap_config, load_news_config
+from app.config import (
+    get_settings,
+    load_heatmap_config,
+    load_news_config,
+    load_sp500_config,
+)
 from app.db import init_db
 from app.models import HealthResponse
-from app.routers import heatmap, indices, news, volatility
+from app.routers import heatmap, indices, news, sp500, volatility
 from app.services.heatmap import collect_snapshot, list_snapshots
 from app.services.news_list import generate_briefing, latest_briefing_created_at
 from app.services.scheduler import (
@@ -23,6 +28,7 @@ from app.services.scheduler import (
     is_run_stale_for_schedule,
     resolve_timezone,
 )
+from app.services.sp500 import is_sp500_sync_stale, sync_sp500_data
 from app.services.volatility import sync_market_history
 
 logger = logging.getLogger("nashboard")
@@ -121,6 +127,7 @@ async def lifespan(_app: FastAPI):
 
     hm_cfg = load_heatmap_config(settings)
     news_cfg = load_news_config(settings)
+    sp500_cfg = load_sp500_config(settings)
     scheduler = AsyncIOScheduler()
     base_job_kwargs: dict[str, Any] = {
         "coalesce": True,
@@ -148,6 +155,33 @@ async def lifespan(_app: FastAPI):
             run_date=datetime.now(UTC) + timedelta(seconds=10),
             id="market_incremental_sync_startup",
             **base_job_kwargs,
+        )
+
+    if sp500_cfg.refresh_hours > 0:
+        async def _scheduled_sp500_sync():
+            try:
+                await sync_sp500_data(settings)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Scheduled S&P 500 sync failed: %s", exc)
+
+        sp500_stale = is_sp500_sync_stale(
+            settings.resolved_db_path,
+            sp500_cfg.refresh_hours,
+            reference_time=sp500_cfg.schedule_reference_time,
+            timezone_name=sp500_cfg.schedule_timezone,
+        )
+        _register_scheduled_job(
+            scheduler,
+            job_id="sp500_periodic_sync",
+            label="S&P 500 Flow",
+            func=_scheduled_sp500_sync,
+            refresh_hours=sp500_cfg.refresh_hours,
+            reference_time=sp500_cfg.schedule_reference_time,
+            timezone_name=sp500_cfg.schedule_timezone,
+            model="yfinance",
+            is_stale=sp500_stale and not os.environ.get("PYTEST_CURRENT_TEST"),
+            catchup_delay_seconds=20,
+            base_job_kwargs=base_job_kwargs,
         )
 
     if settings.api_key:
@@ -243,6 +277,7 @@ def api_health():
 
 app.include_router(news.router)
 app.include_router(heatmap.router)
+app.include_router(sp500.router)
 app.include_router(indices.router)
 app.include_router(volatility.router)
 

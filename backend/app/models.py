@@ -344,3 +344,128 @@ class VolatilityOverviewResponse(BaseModel):
     term_structure_history: list[TermStructurePoint]
     current_curve: list[FuturesCurvePoint]
     vvix_series: list[VvixPoint] = []
+
+
+# --- S&P 500 Flow ---
+
+class Sp500ConfigResponse(BaseModel):
+    refresh_hours: int
+    schedule_reference_time: str = "21:30"
+    schedule_timezone: str = "UTC"
+    schedule_slots: list[str] = []
+    next_run_at: str | None = None
+    stream_max_years: int
+    history_max_tickers: int
+    metadata_refresh_hours: int
+    color_saturation_pct: float
+    sector_etfs: dict[str, str] = {}
+    config_path: str
+
+
+class Sp500SyncStatus(BaseModel):
+    status: Literal["ready", "syncing", "empty"]
+    constituents_synced_at: str | None = None
+    bars_synced_at: str | None = None
+    latest_bar_date: str | None = None
+    synced_symbol_count: int = 0
+    total_symbol_count: int = 0
+    last_error: str | None = None
+
+
+class Sp500StockMetric(BaseModel):
+    rank: int
+    symbol: str
+    display_symbol: str
+    name: str
+    sector: str
+    sub_industry: str
+    last_close: float
+    market_cap: float
+    period_return_pct: float
+    net_flow_pct: float
+    abs_flow_pct: float
+    gross_turnover_pct: float
+    net_dollar_volume: float
+    gross_dollar_volume: float
+    up_days: int
+    down_days: int
+    flat_days: int
+    trading_days: int
+    has_divergence: bool
+
+
+class Sp500SectorSummary(BaseModel):
+    sector: str
+    etf_symbol: str | None = None
+    stock_count: int
+    total_abs_flow_pct: float
+    avg_net_flow_pct: float
+    avg_return_pct: float
+    net_dollar_volume: float
+
+
+class Sp500HeatmapResponse(BaseModel):
+    timeframe: str
+    trading_days: int
+    start_date: str | None = None
+    end_date: str | None = None
+    color_saturation_pct: float
+    sectors: list[Sp500SectorSummary]
+    stocks: list[Sp500StockMetric]
+    sync_status: Sp500SyncStatus
+
+
+class Sp500StreamPoint(BaseModel):
+    day: str
+    raw_rel_vol_pct: float
+    ma_rel_vol_pct: float
+    raw_signed_flow_pct: float
+    ma_signed_flow_pct: float
+    raw_return_pct: float
+    ma_return_pct: float
+    dollar_volume: float
+
+
+class Sp500StreamSeries(BaseModel):
+    key: str
+    label: str
+    sector: str
+    etf_symbol: str | None = None
+    rank: int | None = None
+    net_flow_pct: float
+    abs_flow_pct: float
+    period_return_pct: float
+    points: list[Sp500StreamPoint]
+
+
+class Sp500HistoryResponse(BaseModel):
+    timeframe: str
+    history_timeframe: str = "1m"
+    history_trading_days: int
+    window_days: int
+    sector: str
+    color_saturation_pct: float
+    days: list[str]
+    ticker_series: list[Sp500StreamSeries]
+    sector_series: list[Sp500StreamSeries]
+    sync_status: Sp500SyncStatus
+
+
+class Sp500StockDailyBar(BaseModel):
+    day: str
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+    return_pct: float
+    dollar_volume: float
+    rel_vol_pct: float
+    signed_flow_pct: float
+
+
+class Sp500StockDetailResponse(BaseModel):
+    stock: Sp500StockMetric
+    timeframe: str
+    bars: list[Sp500StockDailyBar]
+

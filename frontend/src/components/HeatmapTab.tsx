@@ -17,9 +17,16 @@ import type {
   HeatmapHistoryResponse,
   HeatmapMatrixResponse,
 } from "../types";
-import { cellBackground, sentimentColor } from "../utils/sentiment";
+import {
+  cellBackground,
+  sentimentColor,
+  STREAM_PALETTE_DARK,
+  STREAM_PALETTE_LIGHT,
+} from "../utils/sentiment";
 import { usePrefersDark } from "../hooks/useTheme";
+import ChartGuideCard from "./ChartGuideCard";
 import NewsTreemap from "./NewsTreemap";
+import SegmentedControl from "./SegmentedControl";
 import TopicStreamgraph from "./TopicStreamgraph";
 
 const TIMEFRAME_OPTIONS = [
@@ -31,43 +38,17 @@ const TIMEFRAME_OPTIONS = [
   { label: "All", days: 0 },
 ];
 
-const LINE_COLORS = [
-  "#38bdf8",
-  "#34d399",
-  "#f472b6",
-  "#facc15",
-  "#a78bfa",
-  "#fb923c",
-  "#2dd4bf",
-  "#f87171",
-  "#818cf8",
-  "#4ade80",
-  "#fb7185",
-  "#fde047",
-  "#c084fc",
-  "#fdba74",
-  "#22d3ee",
-  "#a3e635",
-];
+const STREAM_TIMEFRAME_OPTIONS = [
+  { id: "7", label: "7D" },
+  { id: "14", label: "14D" },
+  { id: "30", label: "1M" },
+  { id: "90", label: "3M" },
+  { id: "180", label: "6M" },
+  { id: "365", label: "1Y" },
+  { id: "0", label: "ALL" },
+] as const;
 
-const LIGHT_LINE_COLORS = [
-  "#0284c7",
-  "#059669",
-  "#db2777",
-  "#d97706",
-  "#7c3aed",
-  "#ea580c",
-  "#0d9488",
-  "#dc2626",
-  "#4f46e5",
-  "#16a34a",
-  "#e11d48",
-  "#ca8a04",
-  "#9333ea",
-  "#c2410c",
-  "#0891b2",
-  "#65a30d",
-];
+type HeatmapStreamTimeframe = (typeof STREAM_TIMEFRAME_OPTIONS)[number]["id"];
 
 export default function HeatmapTab() {
   const isDark = usePrefersDark();
@@ -75,6 +56,7 @@ export default function HeatmapTab() {
   const [viewMode, setViewMode] = useState<"treemap" | "table">("treemap");
   const [treemapGroup, setTreemapGroup] = useState<"region" | "global">("region");
   const [timeframeDays, setTimeframeDays] = useState<number>(7);
+  const [historyTimeframe, setHistoryTimeframe] = useState<HeatmapStreamTimeframe>("30");
   const [windowDays, setWindowDays] = useState<number>(3);
   const [groupBy, setGroupBy] = useState<"region" | "outlet">("region");
   const [sortBy, setSortBy] = useState<"coverage" | "disagreement" | "sentiment">("coverage");
@@ -107,7 +89,7 @@ export default function HeatmapTab() {
           include_other: includeOther,
         }),
         api.getHeatmapHistory({
-          timeframe_days: timeframeDays === 1 ? 7 : timeframeDays,
+          timeframe_days: Number(historyTimeframe),
           window_days: windowDays,
           region: historyRegion,
           topics: selectedTopicSlugs.length > 0 ? selectedTopicSlugs : undefined,
@@ -131,6 +113,7 @@ export default function HeatmapTab() {
     void loadData();
   }, [
     timeframeDays,
+    historyTimeframe,
     windowDays,
     effectiveGroupBy,
     sortBy,
@@ -188,16 +171,16 @@ export default function HeatmapTab() {
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-4">
           {/* Timeframe parameter */}
-          <div className="space-y-1">
+          <div className="space-y-1 max-w-full">
             <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Timeframe
             </div>
-            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
+            <div className="inline-flex max-w-full overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
               {TIMEFRAME_OPTIONS.map((opt) => (
                 <button
                   key={opt.label}
                   onClick={() => setTimeframeDays(opt.days)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition ${
+                  className={`shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1 text-xs font-medium rounded-md transition ${
                     timeframeDays === opt.days
                       ? "bg-sky-600 text-white"
                       : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
@@ -209,52 +192,19 @@ export default function HeatmapTab() {
             </div>
           </div>
 
-          {/* Moving average window parameter */}
-          <div className="space-y-1 min-w-[180px]">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              <span>Moving Avg Window</span>
-              <span className="text-sky-600 dark:text-sky-400 font-semibold">{windowDays}d</span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={30}
-              step={1}
-              value={windowDays}
-              onChange={(e) => setWindowDays(Number(e.target.value))}
-              className="w-full accent-sky-600 dark:accent-sky-500 cursor-pointer"
-            />
-          </div>
-
           {/* View toggle: Treemap vs Matrix Table */}
           <div className="space-y-1">
             <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               View
             </div>
-            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
-              <button
-                onClick={() => setViewMode("treemap")}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition ${
-                  viewMode === "treemap"
-                    ? "bg-sky-600 text-white"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span>Treemap</span>
-              </button>
-              <button
-                onClick={() => setViewMode("table")}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition ${
-                  viewMode === "table"
-                    ? "bg-sky-600 text-white"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                }`}
-              >
-                <Table2 className="h-3.5 w-3.5" />
-                <span>Table</span>
-              </button>
-            </div>
+            <SegmentedControl
+              value={viewMode}
+              onChange={setViewMode}
+              options={[
+                { id: "treemap", label: "Treemap", icon: <LayoutGrid className="h-3.5 w-3.5" /> },
+                { id: "table", label: "Table", icon: <Table2 className="h-3.5 w-3.5" /> },
+              ]}
+            />
           </div>
 
           {/* Grouping / Columns & Sort */}
@@ -263,26 +213,15 @@ export default function HeatmapTab() {
               <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Grouping
               </div>
-              <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
-                {(
-                  [
-                    { id: "region", label: "By Region" },
-                    { id: "global", label: "Global" },
-                  ] as const
-                ).map((g) => (
-                  <button
-                    key={g.id}
-                    onClick={() => setTreemapGroup(g.id)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition ${
-                      treemapGroup === g.id
-                        ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white dark:shadow-none"
-                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                    }`}
-                  >
-                    {g.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                value={treemapGroup}
+                onChange={setTreemapGroup}
+                variant="subtle"
+                options={[
+                  { id: "region", label: "By Region" },
+                  { id: "global", label: "Global" },
+                ]}
+              />
             </div>
           ) : (
             <>
@@ -600,7 +539,7 @@ export default function HeatmapTab() {
       </div>
 
       {/* Historical Moving Average Streamgraph */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-5 space-y-4">
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-3.5 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Waves className="h-4 w-4 text-sky-600 dark:text-sky-400" />
@@ -610,42 +549,52 @@ export default function HeatmapTab() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
-              {(["topics", "regions"] as const).map((m) => (
-                <button
-                  key={m}
-                  onClick={() => setHistoryMode(m)}
-                  className={`px-2.5 py-1 rounded-md capitalize transition ${
-                    historyMode === m
-                      ? "bg-sky-600 text-white"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                  }`}
-                >
-                  By {m}
-                </button>
-              ))}
+            <SegmentedControl
+              value={historyTimeframe}
+              onChange={setHistoryTimeframe}
+              options={STREAM_TIMEFRAME_OPTIONS}
+            />
+
+            <div
+              title="Moving average window in days"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] px-2.5 py-1 text-xs"
+            >
+              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                MA Window
+              </span>
+              <input
+                type="range"
+                min={1}
+                max={30}
+                step={1}
+                aria-label="Moving average window in days"
+                value={windowDays}
+                onChange={(e) => setWindowDays(Number(e.target.value))}
+                className="w-24 sm:w-28 accent-sky-600 dark:accent-sky-500 cursor-pointer"
+              />
+              <span className="font-mono text-sky-600 dark:text-sky-400 font-semibold w-7 text-right">
+                {windowDays}d
+              </span>
             </div>
 
-            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
-              {(
-                [
-                  { id: "sentiment", label: "Color: Sentiment" },
-                  { id: "topic", label: "Color: Topic" },
-                ] as const
-              ).map((c) => (
-                <button
-                  key={c.id}
-                  onClick={() => setStreamColorMode(c.id)}
-                  className={`px-2.5 py-1 rounded-md transition ${
-                    streamColorMode === c.id
-                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white dark:shadow-none"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                  }`}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              value={historyMode}
+              onChange={setHistoryMode}
+              options={[
+                { id: "topics", label: "By Topics" },
+                { id: "regions", label: "By Regions" },
+              ]}
+            />
+
+            <SegmentedControl
+              value={streamColorMode}
+              onChange={setStreamColorMode}
+              variant="subtle"
+              options={[
+                { id: "sentiment", label: "Color: Sentiment" },
+                { id: "topic", label: "Color: Topic" },
+              ]}
+            />
 
             <div className="flex items-center gap-1.5">
               <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
@@ -671,9 +620,34 @@ export default function HeatmapTab() {
           colorMode={streamColorMode}
           focusedKeys={historyMode === "topics" ? selectedTopicSlugs : []}
           onToggleKey={historyMode === "topics" ? toggleTopicFocus : undefined}
-          palette={isDark ? LINE_COLORS : LIGHT_LINE_COLORS}
+          palette={isDark ? STREAM_PALETTE_DARK : STREAM_PALETTE_LIGHT}
         />
       </section>
+
+      <ChartGuideCard
+        sections={[
+          {
+            title: "News Sentiment Heatmap & Table",
+            body: (
+              <>
+                Clusters international RSS headlines into recurring stories and scores each outlet&apos;s framing from negative (red) through neutral (slate) to positive (green).{" "}
+                <strong className="text-slate-800 dark:text-slate-200">Tile size</strong> = distinct media outlets covering the story;{" "}
+                <strong className="text-slate-800 dark:text-slate-200">horizontal gradient (Δ)</strong> = disagreement where outlets diverge on tone. Click any tile to inspect source articles.
+              </>
+            ),
+          },
+          {
+            title: "Historic Evolution Streamgraph",
+            body: (
+              <>
+                Tracks how story coverage and tone evolve over the selected chart timeframe and moving-average window.{" "}
+                <strong className="text-slate-800 dark:text-slate-200">Ribbon thickness</strong> = rolling MA daily headline volume;{" "}
+                <strong className="text-slate-800 dark:text-slate-200">color</strong> = rolling MA sentiment (or topic identity). Click any ribbon or legend pill to focus specific stories.
+              </>
+            ),
+          },
+        ]}
+      />
 
       {/* Cell Source & Disagreement Drawer */}
       {activeCell && (

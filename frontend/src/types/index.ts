@@ -331,3 +331,127 @@ export interface VolatilityOverviewResponse {
   current_curve: FuturesCurvePoint[];
   vvix_series: VvixPoint[];
 }
+
+// --- S&P 500 Flow ---
+
+export interface Sp500ConfigResponse {
+  refresh_hours: number;
+  schedule_reference_time: string;
+  schedule_timezone: string;
+  schedule_slots: string[];
+  next_run_at: string | null;
+  stream_max_years: number;
+  history_max_tickers: number;
+  metadata_refresh_hours: number;
+  color_saturation_pct: number;
+  sector_etfs: Record<string, string>;
+  config_path: string;
+}
+
+export interface Sp500SyncStatus {
+  status: "ready" | "syncing" | "empty";
+  constituents_synced_at: string | null;
+  bars_synced_at: string | null;
+  latest_bar_date: string | null;
+  synced_symbol_count: number;
+  total_symbol_count: number;
+  last_error: string | null;
+}
+
+export interface Sp500StockMetric {
+  rank: number;
+  symbol: string;
+  display_symbol: string;
+  name: string;
+  sector: string;
+  sub_industry: string;
+  last_close: number;
+  market_cap: number;
+  period_return_pct: number;
+  net_flow_pct: number;
+  abs_flow_pct: number;
+  gross_turnover_pct: number;
+  net_dollar_volume: number;
+  gross_dollar_volume: number;
+  up_days: number;
+  down_days: number;
+  flat_days: number;
+  trading_days: number;
+  has_divergence: boolean;
+}
+
+export interface Sp500SectorSummary {
+  sector: string;
+  etf_symbol?: string | null;
+  stock_count: number;
+  total_abs_flow_pct: number;
+  avg_net_flow_pct: number;
+  avg_return_pct: number;
+  net_dollar_volume: number;
+}
+
+export interface Sp500HeatmapResponse {
+  timeframe: string;
+  trading_days: number;
+  start_date: string | null;
+  end_date: string | null;
+  color_saturation_pct: number;
+  sectors: Sp500SectorSummary[];
+  stocks: Sp500StockMetric[];
+  sync_status: Sp500SyncStatus;
+}
+
+export interface Sp500StreamPoint {
+  day: string;
+  raw_rel_vol_pct: number;
+  ma_rel_vol_pct: number;
+  raw_signed_flow_pct: number;
+  ma_signed_flow_pct: number;
+  raw_return_pct: number;
+  ma_return_pct: number;
+  dollar_volume: number;
+}
+
+export interface Sp500StreamSeries {
+  key: string;
+  label: string;
+  sector: string;
+  etf_symbol?: string | null;
+  rank: number | null;
+  net_flow_pct: number;
+  abs_flow_pct: number;
+  period_return_pct: number;
+  points: Sp500StreamPoint[];
+}
+
+export interface Sp500HistoryResponse {
+  timeframe: string;
+  history_timeframe?: string;
+  history_trading_days: number;
+  window_days: number;
+  sector: string;
+  color_saturation_pct: number;
+  days: string[];
+  ticker_series: Sp500StreamSeries[];
+  sector_series: Sp500StreamSeries[];
+  sync_status: Sp500SyncStatus;
+}
+
+export interface Sp500StockDailyBar {
+  day: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  return_pct: number;
+  dollar_volume: number;
+  rel_vol_pct: number;
+  signed_flow_pct: number;
+}
+
+export interface Sp500StockDetailResponse {
+  stock: Sp500StockMetric;
+  timeframe: string;
+  bars: Sp500StockDailyBar[];
+}
