@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import pandas as pd
@@ -18,6 +18,7 @@ import yfinance as yf
 from app.config import Settings, load_sp500_config
 from app.db import get_conn
 from app.models import (
+    IndexHistoryResponse,
     Sp500HeatmapResponse,
     Sp500HistoryResponse,
     Sp500SectorSummary,
@@ -28,7 +29,14 @@ from app.models import (
     Sp500StreamSeries,
     Sp500SyncStatus,
 )
-from app.services.market_store import _safe_float, needs_recent_delta_sync
+from app.services.indices import _build_history_response, _normalize_interval
+from app.services.market_store import (
+    _safe_float,
+    compute_period_start_date,
+    get_incremental_bars,
+    needs_recent_delta_sync,
+    normalize_period,
+)
 from app.services.scheduler import is_run_stale_for_schedule
 
 logger = logging.getLogger("nashboard.sp500")
@@ -1292,4 +1300,135 @@ def get_sp500_stock_detail(
         stock=stock_metric,
         timeframe=norm_tf,
         bars=daily_bars,
+    )
+
+
+def _resample_daily_to_weekly(bars: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Aggregate chronological daily OHLCV bars into ISO-week (Monday-keyed) bars."""
+    if not bars:
+        return []
+    weekly: list[dict[str, Any]] = []
+    cur_week: str | None = None
+    cur_bar: dict[str, Any] | None = None
+
+    for b in bars:
+        dt = date.fromisoformat(str(b["time"]))
+        week_key = (dt - timedelta(days=dt.weekday())).isoformat()
+        if week_key != cur_week:
+            if cur_bar is not None:
+                weekly.append(cur_bar)
+            cur_week = week_key
+            cur_bar = {
+                "time": week_key,
+                "open": float(b["open"]),
+                "high": float(b["high"]),
+                "low": float(b["low"]),
+                "close": float(b["close"]),
+                "volume": float(b.get("volume", 0.0) or 0.0),
+            }
+        else:
+            assert cur_bar is not None
+            cur_bar["high"] = max(cur_bar["high"], float(b["high"]))
+            cur_bar["low"] = min(cur_bar["low"], float(b["low"]))
+            cur_bar["close"] = float(b["close"])
+            cur_bar["volume"] += float(b.get("volume", 0.0) or 0.0)
+
+    if cur_bar is not None:
+        weekly.append(cur_bar)
+    return weekly
+
+
+async def get_sp500_stock_history(
+    settings: Settings,
+    symbol: str,
+    period: str = "1y",
+    interval: str = "1d",
+    percentile: float = 95.0,
+    return_mode: Literal["close_to_close", "open_to_close"] = "close_to_close",
+    tenkan: int = 9,
+    kijun: int = 26,
+    senkou_b: int = 52,
+    displacement: int = 26,
+) -> IndexHistoryResponse:
+    """Return candlestick, Ichimoku, and up-bar stats for a whitelisted S&P 500 symbol."""
+    db_path = settings.resolved_db_path
+    req_sym = normalize_yahoo_symbol(symbol)
+    with get_conn(db_path) as conn:
+        const = conn.execute(
+            """
+            SELECT symbol, display_symbol, name, sector
+            FROM sp500_constituents
+            WHERE UPPER(symbol) = ? OR UPPER(display_symbol) = ?
+            LIMIT 1
+            """,
+            (req_sym, symbol.strip().upper()),
+        ).fetchone()
+    if const is None:
+        raise KeyError(f"Unknown S&P 500 symbol: {symbol}")
+
+    canonical_sym = const["symbol"]
+    norm_period = normalize_period(period)
+    norm_interval = _normalize_interval(interval)
+
+    raw_bars: list[dict[str, Any]] = []
+    if norm_period in ("3mo", "6mo", "1y"):
+        display_start_iso, _ = compute_period_start_date(norm_period)
+        with get_conn(db_path) as conn:
+            if display_start_iso:
+                rows = conn.execute(
+                    """
+                    SELECT bar_date, open, high, low, close, volume
+                    FROM sp500_daily_bars
+                    WHERE symbol = ? AND bar_date >= ?
+                    ORDER BY bar_date ASC
+                    """,
+                    (canonical_sym, display_start_iso),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT bar_date, open, high, low, close, volume
+                    FROM sp500_daily_bars
+                    WHERE symbol = ?
+                    ORDER BY bar_date ASC
+                    """,
+                    (canonical_sym,),
+                ).fetchall()
+        raw_bars = [
+            {
+                "time": r["bar_date"],
+                "open": float(r["open"]),
+                "high": float(r["high"]),
+                "low": float(r["low"]),
+                "close": float(r["close"]),
+                "volume": float(r["volume"]),
+            }
+            for r in rows
+        ]
+        if raw_bars and norm_interval == "1wk":
+            raw_bars = _resample_daily_to_weekly(raw_bars)
+
+    if not raw_bars:
+        raw_bars = await get_incremental_bars(
+            db_path,
+            symbol=canonical_sym,
+            period=norm_period,
+            interval=norm_interval,
+            ttl_seconds=settings.index_cache_ttl_seconds,
+        )
+
+    return _build_history_response(
+        raw_bars or [],
+        symbol=const["display_symbol"],
+        name=const["name"],
+        region=const["sector"],
+        currency="USD",
+        period=norm_period,
+        interval=norm_interval,
+        percentile=percentile,
+        return_mode=return_mode,
+        tenkan=tenkan,
+        kijun=kijun,
+        senkou_b=senkou_b,
+        displacement=displacement,
     )

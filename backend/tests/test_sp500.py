@@ -308,6 +308,30 @@ def test_router_security_and_endpoints(tmp_path: Path):
             resp_hm = client.get("/api/sp500/heatmap?timeframe=3d")
             assert resp_hm.status_code == 200
             assert resp_hm.json()["stocks"][0]["symbol"] == "NEG"
+
+            # Candlestick + Ichimoku stock history endpoint (whitelisted)
+            resp_hist_bad = client.get("/api/sp500/stock/NOT_IN_SP500/history")
+            assert resp_hist_bad.status_code == 404
+
+            resp_hist_1d = client.get(
+                "/api/sp500/stock/POS/history?period=1y&interval=1d&tenkan=2&kijun=2&senkou_b=2&displacement=1"
+            )
+            assert resp_hist_1d.status_code == 200
+            h1d = resp_hist_1d.json()
+            assert h1d["symbol"] == "POS"
+            assert h1d["currency"] == "USD"
+            assert len(h1d["bars"]) == 3
+            assert len(h1d["ichimoku"]["tenkan_sen"]) >= 2
+            assert h1d["up_bars"]["total_up_bars"] == 2
+
+            resp_hist_1wk = client.get(
+                "/api/sp500/stock/POS/history?period=1y&interval=1wk"
+            )
+            assert resp_hist_1wk.status_code == 200
+            h1wk = resp_hist_1wk.json()
+            assert h1wk["interval"] == "1wk"
+            assert len(h1wk["bars"]) == 1
+            assert h1wk["bars"][0]["close"] == 107.1
         finally:
             sp500_router.get_settings = orig_get_settings
     finally:

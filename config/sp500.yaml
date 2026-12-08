@@ -11,7 +11,7 @@ schedule_reference_time: "21:30"
 schedule_timezone: UTC
 
 # Calendar days of daily OHLCV history seeded and retained for S&P 500 constituents.
-history_days: 365
+history_days: 2000
 
 # Maximum number of top-ranked tickers (by |net relative flow %|) shown in the Historic Evolution Streamgraph.
 history_max_tickers: 12

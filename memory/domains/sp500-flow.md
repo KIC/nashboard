@@ -3,7 +3,8 @@
 ## Key Files
 - Config: `config/sp500.yaml` (`refresh_hours`, `schedule_reference_time`, `schedule_timezone`, `history_days`, `history_max_tickers`, `metadata_refresh_hours`, `color_saturation_pct`).
 - Backend pipeline & analytics: `backend/app/services/sp500.py`, `backend/app/routers/sp500.py`, `backend/app/models.py`, `backend/app/db.py`.
-- Frontend components: `frontend/src/components/Sp500Tab.tsx`, `Sp500Treemap.tsx`, plus DRY shared `SquarifiedTreemap.tsx`, `Streamgraph.tsx`, `SegmentedControl.tsx`, `frontend/src/utils/treemap.ts`, `frontend/src/utils/sentiment.ts`.
+- Frontend components: `frontend/src/components/Sp500Tab.tsx`, `Sp500Treemap.tsx`, plus DRY shared `SquarifiedTreemap.tsx`, `Streamgraph.tsx`, `SegmentedControl.tsx`, `ChartGuideCard.tsx`, `CandlestickIchimokuPanel.tsx`, `frontend/src/utils/treemap.ts`, `frontend/src/utils/sentiment.ts`.
+- Selecting any stock in the Treemap, Table, or Streamgraph loads its Candlestick + Ichimoku + Up-Bar Percentile chart (`CandlestickIchimokuPanel` backed by `GET /api/sp500/stock/{symbol}/history`) directly below the Streamgraph, with buttons to pin it in the Streamgraph or open the daily flow breakdown drawer.
 
 ## Data Sync Pipeline (`sp500.py`)
 1. **Constituent list**: Primary CSV from `datasets/s-and-p-500-companies` (`httpx` + `csv.DictReader`), fallback Wikipedia `<table id="constituents">` (`html.parser`); maps `.` tickers (`BRK.B` → `BRK-B`) for Yahoo Finance while keeping `display_symbol` for UI display; soft-deactivates removed tickers (`is_active = 0`) without deleting historical bars.

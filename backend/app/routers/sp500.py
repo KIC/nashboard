@@ -1,19 +1,24 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.config import get_settings, load_sp500_config
 from app.models import (
+    IndexHistoryResponse,
     Sp500ConfigResponse,
     Sp500HeatmapResponse,
     Sp500HistoryResponse,
     Sp500StockDetailResponse,
     Sp500SyncStatus,
 )
+from app.routers.indices import HistoryQueryParams
 from app.security import require_admin_token
 from app.services.scheduler import compute_schedule_slots
 from app.services.sp500 import (
     compute_sp500_heatmap,
     compute_sp500_history,
     get_sp500_stock_detail,
+    get_sp500_stock_history,
     sync_sp500_data,
 )
 
@@ -80,6 +85,21 @@ def api_sp500_history(
         max_tickers=max_tickers,
         history_timeframe=history_timeframe,
     )
+
+
+@router.get("/stock/{symbol}/history", response_model=IndexHistoryResponse)
+async def api_sp500_stock_history(
+    symbol: str,
+    params: Annotated[HistoryQueryParams, Depends()],
+):
+    try:
+        return await get_sp500_stock_history(
+            settings=get_settings(),
+            symbol=symbol,
+            **vars(params),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/stock/{symbol}", response_model=Sp500StockDetailResponse)

@@ -184,4 +184,8 @@ export const api = {
     requestJson<Sp500StockDetailResponse>(
       `/api/sp500/stock/${encodeURIComponent(symbol)}?timeframe=${encodeURIComponent(timeframe)}`
     ),
+  getSp500StockHistory: (params: HistoryQueryParams & { symbol: string }) =>
+    requestJson<IndexHistoryResponse>(
+      `/api/sp500/stock/${encodeURIComponent(params.symbol)}/history?${buildHistoryQuery(params)}`
+    ),
 };

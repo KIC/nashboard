@@ -66,6 +66,7 @@ nashboard/
             ├── Streamgraph.tsx            # Shared moving-average SVG Streamgraph
             ├── SegmentedControl.tsx       # Shared segmented button bar
             ├── ChartGuideCard.tsx         # Shared bottom chart reading guide card
+            ├── CandlestickIchimokuPanel.tsx # Shared candlestick + Ichimoku + up-bar percentile panel
             ├── IndicesTab.tsx             # Tab 4: Watchlist, chart toolbar, percentile & Ichimoku panes
             ├── TradingChart.tsx           # lightweight-charts v5 candlesticks + Kumo + v5 markers
             ├── ichimokuSeries.ts          # Custom ICustomSeriesPaneView cloud renderer
@@ -92,6 +93,7 @@ nashboard/
 | `GET /api/sp500/heatmap` | Public | S&P 500 relative $-volume flow ranking, sector summary, & sync status |
 | `GET /api/sp500/history` | Public | Rolling MA relative $-volume & weighted-return Streamgraph series |
 | `GET /api/sp500/stock/{symbol}` | Public (`404` if not in `sp500_constituents`) | Stock period flow summary & daily OHLCV/flow breakdown |
+| `GET /api/sp500/stock/{symbol}/history` | Public (`404` if not in `sp500_constituents`) | OHLCV candlesticks, Ichimoku lines/cloud, up-bar percentiles |
 | `POST /api/sp500/sync` | `X-Admin-Token` (`403` default) | Trigger immediate S&P 500 constituent/bar sync |
 | `GET /api/indices/list` | Public | Quotes for the 18 whitelisted `WORLD_INDICES` |
 | `GET /api/indices/{symbol}/history` | Public (`404` if not in `INDEX_MAP`) | OHLCV bars, Ichimoku lines/cloud, up-bar percentile markers |
