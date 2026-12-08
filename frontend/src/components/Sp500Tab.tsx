@@ -32,6 +32,7 @@ import {
 import { usePrefersDark } from "../hooks/useTheme";
 import CandlestickIchimokuPanel from "./CandlestickIchimokuPanel";
 import ChartGuideCard from "./ChartGuideCard";
+import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
 import SegmentedControl from "./SegmentedControl";
 import Sp500Treemap from "./Sp500Treemap";
 import Streamgraph, { type StreamgraphSeries } from "./Streamgraph";
@@ -69,7 +70,8 @@ function fmtSignedPct(val: number, digits = 2): string {
 export default function Sp500Tab() {
   const isDark = usePrefersDark();
   const [config, setConfig] = useState<Sp500ConfigResponse | null>(null);
-  const [timeframe, setTimeframe] = useState<string>("1w");
+  const [configLoading, setConfigLoading] = useState<boolean>(true);
+  const [timeframe, setTimeframe] = useState<string>("3d");
   const [historyTimeframe, setHistoryTimeframe] = useState<StreamTimeframeId>("3m");
   const [windowDays, setWindowDays] = useState<number>(5);
   const [viewMode, setViewMode] = useState<"treemap" | "table">("treemap");
@@ -90,54 +92,115 @@ export default function Sp500Tab() {
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
 
   const chartSectionRef = useRef<HTMLDivElement | null>(null);
+  const heatmapReqIdRef = useRef(0);
+  const historyReqIdRef = useRef(0);
 
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const [heatmapLoading, setHeatmapLoading] = useState<boolean>(true);
+  const [historyLoading, setHistoryLoading] = useState<boolean>(true);
+  const [heatmapError, setHeatmapError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
-  const loadData = useCallback(async (silent = false) => {
-    if (!silent) {
-      setError(null);
-      setLoading(true);
-    }
-    try {
-      const [hmRes, histRes] = await Promise.all([
-        api.getSp500Heatmap({ timeframe, sector: sectorFilter }),
-        api.getSp500History({
+  const fetchHeatmap = useCallback(
+    async (silent = false) => {
+      const reqId = ++heatmapReqIdRef.current;
+      if (!silent) {
+        setHeatmapError(null);
+        setHeatmapLoading(true);
+      }
+      try {
+        const hmRes = await api.getSp500Heatmap({ timeframe, sector: sectorFilter });
+        if (reqId === heatmapReqIdRef.current) {
+          setHeatmap(hmRes);
+        }
+      } catch (err) {
+        if (!silent && reqId === heatmapReqIdRef.current) {
+          setHeatmapError(
+            err instanceof Error ? err.message : "Failed to load S&P 500 heatmap data"
+          );
+        }
+      } finally {
+        if (!silent && reqId === heatmapReqIdRef.current) {
+          setHeatmapLoading(false);
+        }
+      }
+    },
+    [timeframe, sectorFilter]
+  );
+
+  const fetchHistory = useCallback(
+    async (silent = false) => {
+      const reqId = ++historyReqIdRef.current;
+      if (!silent) {
+        setHistoryError(null);
+        setHistoryLoading(true);
+      }
+      try {
+        const histRes = await api.getSp500History({
           timeframe,
           history_timeframe: historyTimeframe,
           window_days: windowDays,
           sector: sectorFilter,
           tickers: focusedSymbols.length > 0 ? focusedSymbols : undefined,
           include_sectors: historyMode === "sectors",
-        }),
-      ]);
-      setHeatmap(hmRes);
-      setHistory(histRes);
-    } catch (err) {
-      if (!silent) {
-        setError(err instanceof Error ? err.message : "Failed to load S&P 500 flow data");
+        });
+        if (reqId === historyReqIdRef.current) {
+          setHistory(histRes);
+        }
+      } catch (err) {
+        if (!silent && reqId === historyReqIdRef.current) {
+          setHistoryError(
+            err instanceof Error ? err.message : "Failed to load S&P 500 flow history"
+          );
+        }
+      } finally {
+        if (!silent && reqId === historyReqIdRef.current) {
+          setHistoryLoading(false);
+        }
       }
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, [timeframe, historyTimeframe, windowDays, sectorFilter, focusedSymbols, historyMode]);
+    },
+    [timeframe, historyTimeframe, windowDays, sectorFilter, focusedSymbols, historyMode]
+  );
 
   useEffect(() => {
-    api.getSp500Config().then(setConfig).catch(() => {});
+    let cancelled = false;
+    setConfigLoading(true);
+    api
+      .getSp500Config()
+      .then((res) => {
+        if (!cancelled) setConfig(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setConfigLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
-    void loadData(false);
-  }, [loadData]);
+    void fetchHeatmap(false);
+    return () => {
+      heatmapReqIdRef.current++;
+    };
+  }, [fetchHeatmap]);
+
+  useEffect(() => {
+    void fetchHistory(false);
+    return () => {
+      historyReqIdRef.current++;
+    };
+  }, [fetchHistory]);
 
   // Poll gently while initial startup sync is running so empty state transitions automatically to ready
   useEffect(() => {
     if (heatmap?.sync_status.status !== "syncing") return;
     const timer = window.setInterval(() => {
-      void loadData(true);
+      void fetchHeatmap(true);
+      void fetchHistory(true);
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [heatmap?.sync_status.status, loadData]);
+  }, [heatmap?.sync_status.status, fetchHeatmap, fetchHistory]);
 
   useEffect(() => {
     if (!activeStock) {
@@ -462,7 +525,7 @@ export default function Sp500Tab() {
             </div>
           )}
 
-          {config && (
+          {config ? (
             <div
               title="Configured in config/sp500.yaml"
               className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] px-3 py-1.5 text-[11px] text-slate-600 dark:text-slate-400"
@@ -477,13 +540,17 @@ export default function Sp500Tab() {
                 Top {config.history_max_tickers || "All"}
               </span>
             </div>
-          )}
+          ) : configLoading ? (
+            <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] px-3 py-1.5">
+              <LoadingSpinner inline size="xs" label="Loading schedule..." />
+            </div>
+          ) : null}
         </div>
       </div>
 
-      {error && (
+      {heatmapError && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-200">
-          {error}
+          {heatmapError}
         </div>
       )}
 
@@ -541,130 +608,140 @@ export default function Sp500Tab() {
 
       {/* Main Heatmap / Table */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] overflow-hidden">
-        {loading && !heatmap ? (
-          <div className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
-            Loading S&amp;P 500 relative dollar-volume heatmap...
-          </div>
-        ) : !heatmap || heatmap.stocks.length === 0 ? (
-          <div className="p-12 text-center space-y-3">
-            {syncStatus?.status === "syncing" ? (
-              <RefreshCw className="h-10 w-10 text-sky-500 animate-spin mx-auto" />
-            ) : (
-              <Grid2x2 className="h-10 w-10 text-slate-400 dark:text-slate-600 mx-auto" />
-            )}
-            <h3 className="text-base font-semibold text-slate-800 dark:text-slate-200">
-              {syncStatus?.status === "syncing"
-                ? "Syncing S&P 500 Constituents & Daily Bars..."
-                : "No S&P 500 Flow Data Available Yet"}
-            </h3>
-            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-              {syncStatus?.status === "syncing"
-                ? "Initial seed downloads ~500 constituents and daily OHLCV bars since 1995 in the background. This view refreshes automatically."
-                : syncStatus?.last_error ||
-                  "Scheduled background sync populates constituent market caps and daily bars automatically."}
-            </p>
-          </div>
-        ) : viewMode === "treemap" ? (
-          <Sp500Treemap
-            stocks={heatmap.stocks}
-            sectors={heatmap.sectors}
-            grouping={treemapGroup}
-            colorSaturationPct={treemapSatPct}
-            focusedSymbols={highlightedSymbols}
-            onSelectStock={(st) => handleSelectSymbolForChart(st.symbol, true)}
-            onSelectSector={(sec) => handleSelectSectorForChart(sec, true)}
+        {heatmapLoading && !heatmap ? (
+          <LoadingSpinner
+            size="md"
+            label="Loading S&P 500 relative dollar-volume heatmap..."
+            className="min-h-[380px] p-12"
           />
         ) : (
-          <div className="overflow-x-auto max-h-[600px]">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-[#0f1420] text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
-                <tr>
-                  <th className="px-3 py-2.5 font-semibold w-14">Rank</th>
-                  <th className="px-3 py-2.5 font-semibold min-w-[180px]">Ticker / Company</th>
-                  <th className="px-3 py-2.5 font-semibold">Sector</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">Price</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">Mkt Cap</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">Return</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">Net Flow %</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">|Flow| %</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">Gross Turn %</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">Net $ Flow</th>
-                  <th className="px-3 py-2.5 font-semibold text-center">Up / Dn</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/70">
-                {filteredTableStocks.map((st) => {
-                  const isFocused = highlightedSymbols.includes(st.symbol);
-                  const retScore = returnToColorScore(st.period_return_pct, treemapSatPct);
-                  return (
-                    <tr
-                      key={st.symbol}
-                      onClick={() => handleSelectSymbolForChart(st.symbol, true)}
-                      className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition ${
-                        isFocused ? "bg-sky-500/5" : ""
-                      }`}
-                    >
-                      <td className="px-3 py-2 font-mono text-slate-500">#{st.rank}</td>
-                      <td className="px-3 py-2">
-                        <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
-                          <span>{st.display_symbol}</span>
-                          {st.has_divergence && (
-                            <span
-                              title="Net flow opposes period return"
-                              className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-700 dark:text-amber-300"
-                            >
-                              ⚡
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate max-w-[220px]">
-                          {st.name}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2 text-slate-600 dark:text-slate-400">
-                        {st.sector}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-slate-800 dark:text-slate-200">
-                        ${formatPrice(st.last_close)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-slate-700 dark:text-slate-300">
-                        {formatCompactUsd(st.market_cap)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono">
-                        <span
-                          style={{ backgroundColor: divergingColor(retScore, 0.9) }}
-                          className="inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold text-white"
-                        >
-                          {fmtSignedPct(st.period_return_pct)}
-                        </span>
-                      </td>
-                      <td
-                        className={`px-3 py-2 text-right font-mono font-semibold ${
-                          st.net_flow_pct >= 0
-                            ? "text-emerald-600 dark:text-emerald-400"
-                            : "text-rose-600 dark:text-rose-400"
-                        }`}
-                      >
-                        {fmtSignedPct(st.net_flow_pct)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-slate-800 dark:text-slate-200">
-                        {st.abs_flow_pct.toFixed(2)}%
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-slate-600 dark:text-slate-400">
-                        {st.gross_turnover_pct.toFixed(2)}%
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-slate-700 dark:text-slate-300">
-                        {formatCompactUsd(st.net_dollar_volume, true)}
-                      </td>
-                      <td className="px-3 py-2 text-center font-mono text-slate-600 dark:text-slate-400">
-                        {st.up_days}G/{st.down_days}R
-                      </td>
+          <LoadingOverlay
+            loading={heatmapLoading}
+            label="Updating S&P 500 heatmap..."
+            align={viewMode === "table" ? "top" : "center"}
+          >
+            {!heatmap || heatmap.stocks.length === 0 ? (
+              <div className="p-12 text-center space-y-3">
+                {syncStatus?.status === "syncing" ? (
+                  <RefreshCw className="h-10 w-10 text-sky-500 animate-spin mx-auto" />
+                ) : (
+                  <Grid2x2 className="h-10 w-10 text-slate-400 dark:text-slate-600 mx-auto" />
+                )}
+                <h3 className="text-base font-semibold text-slate-800 dark:text-slate-200">
+                  {syncStatus?.status === "syncing"
+                    ? "Syncing S&P 500 Constituents & Daily Bars..."
+                    : "No S&P 500 Flow Data Available Yet"}
+                </h3>
+                <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+                  {syncStatus?.status === "syncing"
+                    ? "Initial seed downloads ~500 constituents and daily OHLCV bars since 1995 in the background. This view refreshes automatically."
+                    : syncStatus?.last_error ||
+                      "Scheduled background sync populates constituent market caps and daily bars automatically."}
+                </p>
+              </div>
+            ) : viewMode === "treemap" ? (
+              <Sp500Treemap
+                stocks={heatmap.stocks}
+                sectors={heatmap.sectors}
+                grouping={treemapGroup}
+                colorSaturationPct={treemapSatPct}
+                focusedSymbols={highlightedSymbols}
+                onSelectStock={(st) => handleSelectSymbolForChart(st.symbol, true)}
+                onSelectSector={(sec) => handleSelectSectorForChart(sec, true)}
+              />
+            ) : (
+              <div className="overflow-x-auto max-h-[600px]">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-[#0f1420] text-slate-700 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
+                    <tr>
+                      <th className="px-3 py-2.5 font-semibold w-14">Rank</th>
+                      <th className="px-3 py-2.5 font-semibold min-w-[180px]">Ticker / Company</th>
+                      <th className="px-3 py-2.5 font-semibold">Sector</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Price</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Mkt Cap</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Return</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Net Flow %</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">|Flow| %</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Gross Turn %</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Net $ Flow</th>
+                      <th className="px-3 py-2.5 font-semibold text-center">Up / Dn</th>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/70">
+                    {filteredTableStocks.map((st) => {
+                      const isFocused = highlightedSymbols.includes(st.symbol);
+                      const retScore = returnToColorScore(st.period_return_pct, treemapSatPct);
+                      return (
+                        <tr
+                          key={st.symbol}
+                          onClick={() => handleSelectSymbolForChart(st.symbol, true)}
+                          className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition ${
+                            isFocused ? "bg-sky-500/5" : ""
+                          }`}
+                        >
+                          <td className="px-3 py-2 font-mono text-slate-500">#{st.rank}</td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                              <span>{st.display_symbol}</span>
+                              {st.has_divergence && (
+                                <span
+                                  title="Net flow opposes period return"
+                                  className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-700 dark:text-amber-300"
+                                >
+                                  ⚡
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate max-w-[220px]">
+                              {st.name}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 text-slate-600 dark:text-slate-400">
+                            {st.sector}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-slate-800 dark:text-slate-200">
+                            ${formatPrice(st.last_close)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-slate-700 dark:text-slate-300">
+                            {formatCompactUsd(st.market_cap)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono">
+                            <span
+                              style={{ backgroundColor: divergingColor(retScore, 0.9) }}
+                              className="inline-block rounded px-1.5 py-0.5 text-[11px] font-semibold text-white"
+                            >
+                              {fmtSignedPct(st.period_return_pct)}
+                            </span>
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right font-mono font-semibold ${
+                              st.net_flow_pct >= 0
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            {fmtSignedPct(st.net_flow_pct)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-slate-800 dark:text-slate-200">
+                            {st.abs_flow_pct.toFixed(2)}%
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-slate-600 dark:text-slate-400">
+                            {st.gross_turnover_pct.toFixed(2)}%
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-slate-700 dark:text-slate-300">
+                            {formatCompactUsd(st.net_dollar_volume, true)}
+                          </td>
+                          <td className="px-3 py-2 text-center font-mono text-slate-600 dark:text-slate-400">
+                            {st.up_days}G/{st.down_days}R
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </LoadingOverlay>
         )}
       </div>
 
@@ -734,73 +811,93 @@ export default function Sp500Tab() {
           </div>
         </div>
 
-        <Streamgraph
-          days={history?.days ?? []}
-          series={streamSeries}
-          colorMode={streamColorMode}
-          focusedKeys={
-            historyMode === "stocks"
-              ? highlightedSymbols
-              : chartTarget?.kind === "sector"
-                ? [chartTarget.sector]
-                : []
-          }
-          onToggleKey={
-            historyMode === "stocks"
-              ? (sym) => handleSelectSymbolForChart(sym, false)
-              : (sec) => handleSelectSectorForChart(sec, false)
-          }
-          palette={isDark ? STREAM_PALETTE_DARK : STREAM_PALETTE_LIGHT}
-          emptyMessage="Waiting for S&P 500 daily bars to render flow streamgraph."
-          singleDayMessage="Single trading day stored so far — subsequent sessions will stream across days"
-          tooltipHeaderRight="MA Vol %/d · Net Flow · MA Ret"
-          moreLabel="more series"
-          renderTooltipRow={({ label, seriesColor, point, colorMode: mode }) => {
-            const relVol = point.meta.ma_rel_vol_pct;
-            const netFlow = point.meta.ma_signed_flow_pct;
-            const ret = point.meta.ma_return_pct;
-            const badgeColor = divergingColor(returnToColorScore(ret, dailySatPct), 0.92);
-            return (
-              <>
-                <span className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200 truncate">
-                  <span
-                    className="inline-block h-2 w-2 rounded-full shrink-0"
-                    style={{
-                      backgroundColor:
-                        mode === "signal" ? badgeColor : seriesColor,
-                    }}
-                  />
-                  <span className="truncate">{label}</span>
+        {historyError && (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-200">
+            {historyError}
+          </div>
+        )}
+
+        {historyLoading && !history ? (
+          <LoadingSpinner
+            size="md"
+            label="Loading flow evolution streamgraph..."
+            className="h-[340px]"
+          />
+        ) : (
+          <LoadingOverlay
+            loading={historyLoading}
+            label="Updating flow streamgraph..."
+            className="rounded-xl"
+          >
+            <Streamgraph
+              days={history?.days ?? []}
+              series={streamSeries}
+              colorMode={streamColorMode}
+              focusedKeys={
+                historyMode === "stocks"
+                  ? highlightedSymbols
+                  : chartTarget?.kind === "sector"
+                    ? [chartTarget.sector]
+                    : []
+              }
+              onToggleKey={
+                historyMode === "stocks"
+                  ? (sym) => handleSelectSymbolForChart(sym, false)
+                  : (sec) => handleSelectSectorForChart(sec, false)
+              }
+              palette={isDark ? STREAM_PALETTE_DARK : STREAM_PALETTE_LIGHT}
+              emptyMessage="Waiting for S&P 500 daily bars to render flow streamgraph."
+              singleDayMessage="Single trading day stored so far — subsequent sessions will stream across days"
+              tooltipHeaderRight="MA Vol %/d · Net Flow · MA Ret"
+              moreLabel="more series"
+              renderTooltipRow={({ label, seriesColor, point, colorMode: mode }) => {
+                const relVol = point.meta.ma_rel_vol_pct;
+                const netFlow = point.meta.ma_signed_flow_pct;
+                const ret = point.meta.ma_return_pct;
+                const badgeColor = divergingColor(returnToColorScore(ret, dailySatPct), 0.92);
+                return (
+                  <>
+                    <span className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200 truncate">
+                      <span
+                        className="inline-block h-2 w-2 rounded-full shrink-0"
+                        style={{
+                          backgroundColor:
+                            mode === "signal" ? badgeColor : seriesColor,
+                        }}
+                      />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 font-mono text-[10.5px] shrink-0">
+                      <span className="text-slate-700 dark:text-slate-300">
+                        {relVol.toFixed(2)}%
+                      </span>
+                      <span
+                        className={
+                          netFlow >= 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-rose-600 dark:text-rose-400"
+                        }
+                      >
+                        {fmtSignedPct(netFlow)}
+                      </span>
+                      <span
+                        style={{ backgroundColor: badgeColor }}
+                        className="rounded px-1 py-0.2 text-[10px] text-white"
+                      >
+                        {fmtSignedPct(ret, 1)}
+                      </span>
+                    </span>
+                  </>
+                );
+              }}
+              renderLegendMetric={(lastPt) => (
+                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                  {(lastPt?.meta.ma_rel_vol_pct ?? 0).toFixed(2)}%/d
                 </span>
-                <span className="flex items-center gap-1.5 font-mono text-[10.5px] shrink-0">
-                  <span className="text-slate-700 dark:text-slate-300">
-                    {relVol.toFixed(2)}%
-                  </span>
-                  <span
-                    className={
-                      netFlow >= 0
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : "text-rose-600 dark:text-rose-400"
-                    }
-                  >
-                    {fmtSignedPct(netFlow)}
-                  </span>
-                  <span
-                    style={{ backgroundColor: badgeColor }}
-                    className="rounded px-1 py-0.2 text-[10px] text-white"
-                  >
-                    {fmtSignedPct(ret, 1)}
-                  </span>
-                </span>
-              </>
-            );
-          }}
-          renderLegendMetric={(lastPt) => (
-            <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-              {(lastPt?.meta.ma_rel_vol_pct ?? 0).toFixed(2)}%/d
-            </span>
-          )}
-        />
+              )}
+            />
+          </LoadingOverlay>
+        )}
       </section>
 
       {/* Selected Symbol or Sector ETF Candlestick + Ichimoku Chart */}
@@ -1085,9 +1182,7 @@ export default function Sp500Tab() {
                 Daily Flow Breakdown ({timeframe.toUpperCase()})
               </h4>
               {detailLoading ? (
-                <div className="py-8 text-center text-xs text-slate-500">
-                  Loading daily bars...
-                </div>
+                <LoadingSpinner size="sm" label="Loading daily bars..." className="py-8" />
               ) : !stockDetail || stockDetail.bars.length === 0 ? (
                 <div className="py-8 text-center text-xs text-slate-500">
                   No daily bars in selected timeframe.

@@ -25,6 +25,7 @@ import {
 } from "../utils/sentiment";
 import { usePrefersDark } from "../hooks/useTheme";
 import ChartGuideCard from "./ChartGuideCard";
+import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
 import NewsTreemap from "./NewsTreemap";
 import SegmentedControl from "./SegmentedControl";
 import TopicStreamgraph from "./TopicStreamgraph";
@@ -53,9 +54,10 @@ type HeatmapStreamTimeframe = (typeof STREAM_TIMEFRAME_OPTIONS)[number]["id"];
 export default function HeatmapTab() {
   const isDark = usePrefersDark();
   const [heatmapConfig, setHeatmapConfig] = useState<HeatmapConfigResponse | null>(null);
+  const [configLoading, setConfigLoading] = useState<boolean>(true);
   const [viewMode, setViewMode] = useState<"treemap" | "table">("treemap");
   const [treemapGroup, setTreemapGroup] = useState<"region" | "global">("region");
-  const [timeframeDays, setTimeframeDays] = useState<number>(7);
+  const [timeframeDays, setTimeframeDays] = useState<number>(3);
   const [historyTimeframe, setHistoryTimeframe] = useState<HeatmapStreamTimeframe>("30");
   const [windowDays, setWindowDays] = useState<number>(3);
   const [groupBy, setGroupBy] = useState<"region" | "outlet">("region");
@@ -71,57 +73,85 @@ export default function HeatmapTab() {
   const [history, setHistory] = useState<HeatmapHistoryResponse | null>(null);
   const [activeCell, setActiveCell] = useState<HeatmapCell | null>(null);
 
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const [matrixLoading, setMatrixLoading] = useState<boolean>(true);
+  const [historyLoading, setHistoryLoading] = useState<boolean>(true);
+  const [matrixError, setMatrixError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   const effectiveGroupBy = viewMode === "treemap" ? "region" : groupBy;
 
-  const loadData = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const [mRes, hRes] = await Promise.all([
-        api.getHeatmapMatrix({
-          timeframe_days: timeframeDays,
-          group_by: effectiveGroupBy,
-          sort_by: sortBy,
-          min_outlets: minOutlets,
-          include_other: includeOther,
-        }),
-        api.getHeatmapHistory({
-          timeframe_days: Number(historyTimeframe),
-          window_days: windowDays,
-          region: historyRegion,
-          topics: selectedTopicSlugs.length > 0 ? selectedTopicSlugs : undefined,
-          include_other: includeOther,
-        }),
-      ]);
-      setMatrix(mRes);
-      setHistory(hRes);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load heatmap data");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    api.getHeatmapConfig().then(setHeatmapConfig).catch(() => {});
+    let cancelled = false;
+    setConfigLoading(true);
+    api
+      .getHeatmapConfig()
+      .then((res) => {
+        if (!cancelled) setHeatmapConfig(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setConfigLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
-    void loadData();
-  }, [
-    timeframeDays,
-    historyTimeframe,
-    windowDays,
-    effectiveGroupBy,
-    sortBy,
-    minOutlets,
-    includeOther,
-    historyRegion,
-    selectedTopicSlugs,
-  ]);
+    let cancelled = false;
+    setMatrixError(null);
+    setMatrixLoading(true);
+    api
+      .getHeatmapMatrix({
+        timeframe_days: timeframeDays,
+        group_by: effectiveGroupBy,
+        sort_by: sortBy,
+        min_outlets: minOutlets,
+        include_other: includeOther,
+      })
+      .then((mRes) => {
+        if (!cancelled) setMatrix(mRes);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setMatrixError(err instanceof Error ? err.message : "Failed to load heatmap matrix");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setMatrixLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [timeframeDays, effectiveGroupBy, sortBy, minOutlets, includeOther]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setHistoryError(null);
+    setHistoryLoading(true);
+    api
+      .getHeatmapHistory({
+        timeframe_days: Number(historyTimeframe),
+        window_days: windowDays,
+        region: historyRegion,
+        topics: selectedTopicSlugs.length > 0 ? selectedTopicSlugs : undefined,
+        include_other: includeOther,
+      })
+      .then((hRes) => {
+        if (!cancelled) setHistory(hRes);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setHistoryError(err instanceof Error ? err.message : "Failed to load heatmap history");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [historyTimeframe, windowDays, historyRegion, selectedTopicSlugs, includeOther]);
 
   const toggleTopicFocus = (slug: string) => {
     const maxFocus = heatmapConfig?.history_max_topics ?? 8;
@@ -283,7 +313,7 @@ export default function HeatmapTab() {
             </div>
           )}
 
-          {heatmapConfig && (
+          {heatmapConfig ? (
             <div
               title="Configured in config/heatmap.yaml"
               className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] px-3 py-1.5 text-[11px] text-slate-600 dark:text-slate-400"
@@ -296,13 +326,17 @@ export default function HeatmapTab() {
               <span className="text-slate-300 dark:text-slate-700">·</span>
               <code className="text-sky-700 dark:text-sky-300 font-mono">{heatmapConfig.model}</code>
             </div>
-          )}
+          ) : configLoading ? (
+            <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] px-3 py-1.5">
+              <LoadingSpinner inline size="xs" label="Loading schedule..." />
+            </div>
+          ) : null}
         </div>
       </div>
 
-      {error && (
+      {matrixError && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-200">
-          {error}
+          {matrixError}
         </div>
       )}
 
@@ -394,147 +428,157 @@ export default function HeatmapTab() {
 
       {/* Heatmap Matrix */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] overflow-hidden">
-        {loading && !matrix ? (
-          <div className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
-            Loading world news heatmap...
-          </div>
-        ) : !matrix || matrix.topics.length === 0 ? (
-          <div className="p-12 text-center space-y-3">
-            <Flame className="h-10 w-10 text-slate-400 dark:text-slate-600 mx-auto" />
-            <h3 className="text-base font-semibold text-slate-800 dark:text-slate-200">
-              No Heatmap Data for This Timeframe
-            </h3>
-            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-              Snapshots are collected automatically every{" "}
-              {heatmapConfig?.refresh_hours ?? 6} hours across{" "}
-              {heatmapConfig?.regions?.length
-                ? heatmapConfig.regions.join(", ")
-                : "configured"}{" "}
-              outlets. Try expanding the timeframe or check back shortly.
-            </p>
-          </div>
-        ) : viewMode === "treemap" ? (
-          <NewsTreemap
-            matrix={matrix}
-            grouping={treemapGroup}
-            focusedTopicSlugs={selectedTopicSlugs}
-            onSelectCell={setActiveCell}
+        {matrixLoading && !matrix ? (
+          <LoadingSpinner
+            size="md"
+            label="Loading world news heatmap..."
+            className="min-h-[360px] p-12"
           />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0f1420] text-slate-700 dark:text-slate-300">
-                  <th className="sticky left-0 z-10 bg-slate-100 dark:bg-[#0f1420] px-4 py-3 font-semibold min-w-[210px]">
-                    Topic ({matrix.topics.length})
-                  </th>
-                  <th className="px-3 py-3 text-center font-semibold w-20">Mentions</th>
-                  <th className="px-3 py-3 text-center font-semibold w-24">Avg / Δ</th>
-                  {matrix.columns.map((col) => (
-                    <th
-                      key={col.key}
-                      className="px-2.5 py-3 text-center font-semibold min-w-[125px]"
-                    >
-                      <div>{col.label}</div>
-                      {groupBy === "outlet" && (
-                        <div className="text-[10px] font-normal text-slate-500">
-                          {col.region}
-                        </div>
-                      )}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/70">
-                {matrix.topics.map((topic) => {
-                  const isFocused = selectedTopicSlugs.includes(topic.topic_slug);
-                  return (
-                    <tr
-                      key={topic.topic_slug}
-                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/30 transition ${
-                        isFocused ? "bg-sky-500/5" : ""
-                      }`}
-                    >
-                      <td className="sticky left-0 z-10 bg-white dark:bg-[#131722] px-4 py-2.5 border-r border-slate-200/80 dark:border-slate-800/70">
-                        <button
-                          onClick={() => toggleTopicFocus(topic.topic_slug)}
-                          title="Click to focus this topic in the historical chart below"
-                          className="text-left group"
+          <LoadingOverlay
+            loading={matrixLoading}
+            label="Updating news heatmap..."
+            align={viewMode === "table" ? "top" : "center"}
+          >
+            {!matrix || matrix.topics.length === 0 ? (
+              <div className="p-12 text-center space-y-3">
+                <Flame className="h-10 w-10 text-slate-400 dark:text-slate-600 mx-auto" />
+                <h3 className="text-base font-semibold text-slate-800 dark:text-slate-200">
+                  No Heatmap Data for This Timeframe
+                </h3>
+                <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+                  Snapshots are collected automatically every{" "}
+                  {heatmapConfig?.refresh_hours ?? 6} hours across{" "}
+                  {heatmapConfig?.regions?.length
+                    ? heatmapConfig.regions.join(", ")
+                    : "configured"}{" "}
+                  outlets. Try expanding the timeframe or check back shortly.
+                </p>
+              </div>
+            ) : viewMode === "treemap" ? (
+              <NewsTreemap
+                matrix={matrix}
+                grouping={treemapGroup}
+                focusedTopicSlugs={selectedTopicSlugs}
+                onSelectCell={setActiveCell}
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0f1420] text-slate-700 dark:text-slate-300">
+                      <th className="sticky left-0 z-10 bg-slate-100 dark:bg-[#0f1420] px-4 py-3 font-semibold min-w-[210px]">
+                        Topic ({matrix.topics.length})
+                      </th>
+                      <th className="px-3 py-3 text-center font-semibold w-20">Mentions</th>
+                      <th className="px-3 py-3 text-center font-semibold w-24">Avg / Δ</th>
+                      {matrix.columns.map((col) => (
+                        <th
+                          key={col.key}
+                          className="px-2.5 py-3 text-center font-semibold min-w-[125px]"
                         >
-                          <div
-                            className={`font-medium group-hover:text-sky-600 dark:group-hover:text-sky-300 transition ${
-                              isFocused
-                                ? "text-sky-600 dark:text-sky-400"
-                                : "text-slate-900 dark:text-slate-100"
-                            }`}
-                          >
-                            {topic.topic_label}
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            {topic.topic_slug}
-                          </div>
-                        </button>
-                      </td>
-                      <td className="px-3 py-2.5 text-center text-slate-700 dark:text-slate-300 font-medium">
-                        {topic.total_mentions}
-                      </td>
-                      <td className="px-3 py-2.5 text-center">
-                        <div className="font-mono text-[11px] text-slate-800 dark:text-slate-200">
-                          {topic.overall_sentiment >= 0 ? "+" : ""}
-                          {topic.overall_sentiment.toFixed(2)}
-                        </div>
-                        <div className="text-[10px] text-slate-500">
-                          Δ {topic.overall_spread.toFixed(2)}
-                        </div>
-                      </td>
-                      {matrix.columns.map((col) => {
-                        const cell = topic.cells[col.key];
-                        if (!cell) {
-                          return (
-                            <td key={col.key} className="p-1.5 text-center">
-                              <div className="h-12 rounded-lg border border-slate-200/80 dark:border-slate-800/60 bg-slate-50 dark:bg-[#0b0f19]/40 flex items-center justify-center text-slate-400 dark:text-slate-700">
-                                —
-                              </div>
-                            </td>
-                          );
-                        }
-                        return (
-                          <td key={col.key} className="p-1.5">
+                          <div>{col.label}</div>
+                          {groupBy === "outlet" && (
+                            <div className="text-[10px] font-normal text-slate-500">
+                              {col.region}
+                            </div>
+                          )}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/70">
+                    {matrix.topics.map((topic) => {
+                      const isFocused = selectedTopicSlugs.includes(topic.topic_slug);
+                      return (
+                        <tr
+                          key={topic.topic_slug}
+                          className={`hover:bg-slate-50 dark:hover:bg-slate-800/30 transition ${
+                            isFocused ? "bg-sky-500/5" : ""
+                          }`}
+                        >
+                          <td className="sticky left-0 z-10 bg-white dark:bg-[#131722] px-4 py-2.5 border-r border-slate-200/80 dark:border-slate-800/70">
                             <button
-                              onClick={() => setActiveCell(cell)}
-                              style={{ background: cellBackground(cell) }}
-                              className="w-full h-12 rounded-lg border border-slate-900/10 dark:border-white/10 hover:border-slate-900/50 dark:hover:border-white/50 px-2 py-1 flex flex-col justify-between text-left transition shadow-sm"
+                              onClick={() => toggleTopicFocus(topic.topic_slug)}
+                              title="Click to focus this topic in the historical chart below"
+                              className="text-left group"
                             >
-                              <div className="flex items-center justify-between w-full">
-                                <span className="font-mono font-semibold text-white drop-shadow-sm">
-                                  {cell.mean_sentiment >= 0 ? "+" : ""}
-                                  {cell.mean_sentiment.toFixed(2)}
-                                </span>
-                                {cell.has_disagreement && (
-                                  <span
-                                    title={`Outlets disagree: min ${cell.min_sentiment.toFixed(
-                                      2
-                                    )} to max ${cell.max_sentiment.toFixed(2)}`}
-                                    className="rounded bg-black/45 px-1 py-0.5 text-[10px] font-bold text-amber-300"
-                                  >
-                                    Δ{cell.spread.toFixed(1)}
-                                  </span>
-                                )}
+                              <div
+                                className={`font-medium group-hover:text-sky-600 dark:group-hover:text-sky-300 transition ${
+                                  isFocused
+                                    ? "text-sky-600 dark:text-sky-400"
+                                    : "text-slate-900 dark:text-slate-100"
+                                }`}
+                              >
+                                {topic.topic_label}
                               </div>
-                              <div className="flex items-center justify-between w-full text-[10px] text-white/85">
-                                <span>{cell.mention_count} art.</span>
-                                <span>{cell.outlet_count} src</span>
+                              <div className="text-[10px] text-slate-500">
+                                {topic.topic_slug}
                               </div>
                             </button>
                           </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                          <td className="px-3 py-2.5 text-center text-slate-700 dark:text-slate-300 font-medium">
+                            {topic.total_mentions}
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            <div className="font-mono text-[11px] text-slate-800 dark:text-slate-200">
+                              {topic.overall_sentiment >= 0 ? "+" : ""}
+                              {topic.overall_sentiment.toFixed(2)}
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              Δ {topic.overall_spread.toFixed(2)}
+                            </div>
+                          </td>
+                          {matrix.columns.map((col) => {
+                            const cell = topic.cells[col.key];
+                            if (!cell) {
+                              return (
+                                <td key={col.key} className="p-1.5 text-center">
+                                  <div className="h-12 rounded-lg border border-slate-200/80 dark:border-slate-800/60 bg-slate-50 dark:bg-[#0b0f19]/40 flex items-center justify-center text-slate-400 dark:text-slate-700">
+                                    —
+                                  </div>
+                                </td>
+                              );
+                            }
+                            return (
+                              <td key={col.key} className="p-1.5">
+                                <button
+                                  onClick={() => setActiveCell(cell)}
+                                  style={{ background: cellBackground(cell) }}
+                                  className="w-full h-12 rounded-lg border border-slate-900/10 dark:border-white/10 hover:border-slate-900/50 dark:hover:border-white/50 px-2 py-1 flex flex-col justify-between text-left transition shadow-sm"
+                                >
+                                  <div className="flex items-center justify-between w-full">
+                                    <span className="font-mono font-semibold text-white drop-shadow-sm">
+                                      {cell.mean_sentiment >= 0 ? "+" : ""}
+                                      {cell.mean_sentiment.toFixed(2)}
+                                    </span>
+                                    {cell.has_disagreement && (
+                                      <span
+                                        title={`Outlets disagree: min ${cell.min_sentiment.toFixed(
+                                          2
+                                        )} to max ${cell.max_sentiment.toFixed(2)}`}
+                                        className="rounded bg-black/45 px-1 py-0.5 text-[10px] font-bold text-amber-300"
+                                      >
+                                        Δ{cell.spread.toFixed(1)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center justify-between w-full text-[10px] text-white/85">
+                                    <span>{cell.mention_count} art.</span>
+                                    <span>{cell.outlet_count} src</span>
+                                  </div>
+                                </button>
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </LoadingOverlay>
         )}
       </div>
 
@@ -614,14 +658,34 @@ export default function HeatmapTab() {
           </div>
         </div>
 
-        <TopicStreamgraph
-          days={history?.days ?? []}
-          series={activeSeriesList}
-          colorMode={streamColorMode}
-          focusedKeys={historyMode === "topics" ? selectedTopicSlugs : []}
-          onToggleKey={historyMode === "topics" ? toggleTopicFocus : undefined}
-          palette={isDark ? STREAM_PALETTE_DARK : STREAM_PALETTE_LIGHT}
-        />
+        {historyError && (
+          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-200">
+            {historyError}
+          </div>
+        )}
+
+        {historyLoading && !history ? (
+          <LoadingSpinner
+            size="md"
+            label="Loading historical evolution..."
+            className="h-[340px]"
+          />
+        ) : (
+          <LoadingOverlay
+            loading={historyLoading}
+            label="Updating evolution streamgraph..."
+            className="rounded-xl"
+          >
+            <TopicStreamgraph
+              days={history?.days ?? []}
+              series={activeSeriesList}
+              colorMode={streamColorMode}
+              focusedKeys={historyMode === "topics" ? selectedTopicSlugs : []}
+              onToggleKey={historyMode === "topics" ? toggleTopicFocus : undefined}
+              palette={isDark ? STREAM_PALETTE_DARK : STREAM_PALETTE_LIGHT}
+            />
+          </LoadingOverlay>
+        )}
       </section>
 
       <ChartGuideCard

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Activity, ArrowDownRight, ArrowUpRight, Loader2, Sliders } from "lucide-react";
 import { api } from "../api/client";
 import type { VolatilityDailyPoint, VolatilityOverviewResponse } from "../types";
+import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
 import { UnifiedVolatilityChart } from "./VolatilityCharts";
 
 const VOL_PERIODS = [
@@ -261,7 +262,7 @@ export default function VolatilityTab() {
       )}
 
       {/* 5 Summary KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 transition-opacity ${loading ? "opacity-60" : ""}`}>
         {/* Card 1: SPY & VIX */}
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-4 space-y-2">
           <div className="text-xs text-slate-500 dark:text-slate-400">SPY &amp; Spot VIX</div>
@@ -636,84 +637,95 @@ export default function VolatilityTab() {
         </div>
 
         {alignedDates.length > 0 ? (
-          <UnifiedVolatilityChart
-            alignedDates={alignedDates}
-            resetKey={syncResetKey}
-            corrPoints={liveCorr.displayed}
-            termPoints={data?.term_structure_history ?? []}
-            vvixPoints={data?.vvix_series ?? []}
-            spyByTime={spyByTime}
-            windowDays={windowDays}
-            showCorrVixOverlay={showVixOverlay}
-            showCorrSpyOverlay={showCorrSpyOverlay}
-            metricSource={metricSource}
-            unit={unit}
-            showTermLegsOverlay={showLegsOverlay}
-            showTermSpyOverlay={showTermSpyOverlay}
-            showVvixVixOverlay={showVvixVixOverlay}
-          />
+          <LoadingOverlay
+            loading={loading}
+            label="Updating volatility charts..."
+            className="space-y-4 rounded-xl"
+          >
+            <UnifiedVolatilityChart
+              alignedDates={alignedDates}
+              resetKey={syncResetKey}
+              corrPoints={liveCorr.displayed}
+              termPoints={data?.term_structure_history ?? []}
+              vvixPoints={data?.vvix_series ?? []}
+              spyByTime={spyByTime}
+              windowDays={windowDays}
+              showCorrVixOverlay={showVixOverlay}
+              showCorrSpyOverlay={showCorrSpyOverlay}
+              metricSource={metricSource}
+              unit={unit}
+              showTermLegsOverlay={showLegsOverlay}
+              showTermSpyOverlay={showTermSpyOverlay}
+              showVvixVixOverlay={showVvixVixOverlay}
+            />
+
+            {/* Current Futures Forward Curve Strip */}
+            {data && data.current_curve.length > 0 && (
+              <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2.5">
+                <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+                  <span className="font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                    Latest VIX Futures Term Curve
+                  </span>
+                  <span>Source: CBOE Settlement Prices</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                  {data.current_curve.map((pt, idx) => {
+                    const prev = idx > 0 ? data.current_curve[idx - 1] : null;
+                    const stepDiff = prev ? pt.price - prev.price : null;
+                    const hasSpotFirst = data.current_curve[0]?.is_spot;
+                    const legIndex = hasSpotFirst ? idx : idx + 1;
+                    return (
+                      <div
+                        key={`${pt.label}-${pt.expiry_date ?? "spot"}`}
+                        className={`rounded-lg border p-3 ${
+                          pt.is_spot
+                            ? "border-pink-500/30 bg-pink-500/5"
+                            : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19]/70"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="font-medium text-slate-800 dark:text-slate-200">{pt.label}</span>
+                          {!pt.is_spot && (
+                            <span className="text-[10px] font-mono text-slate-500">
+                              M{legIndex}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100 mt-1">
+                          {pt.price.toFixed(2)}
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] mt-1">
+                          <span className="text-slate-500 font-mono">
+                            {pt.expiry_date ?? "Index"}
+                          </span>
+                          {stepDiff !== null && (
+                            <span
+                              className={`font-mono font-medium ${
+                                stepDiff >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
+                              }`}
+                            >
+                              {stepDiff >= 0 ? "+" : ""}
+                              {stepDiff.toFixed(2)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </LoadingOverlay>
         ) : (
           <div className="h-[620px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0f1420] flex items-center justify-center text-sm text-slate-500">
-            {loading
-              ? "Loading SPY, VIX, VX futures, and VVIX panels..."
-              : "No volatility data available."}
-          </div>
-        )}
-
-        {/* Current Futures Forward Curve Strip */}
-        {data && data.current_curve.length > 0 && (
-          <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2.5">
-            <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
-              <span className="font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                Latest VIX Futures Term Curve
-              </span>
-              <span>Source: CBOE Settlement Prices</span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
-              {data.current_curve.map((pt, idx) => {
-                const prev = idx > 0 ? data.current_curve[idx - 1] : null;
-                const stepDiff = prev ? pt.price - prev.price : null;
-                const hasSpotFirst = data.current_curve[0]?.is_spot;
-                const legIndex = hasSpotFirst ? idx : idx + 1;
-                return (
-                  <div
-                    key={`${pt.label}-${pt.expiry_date ?? "spot"}`}
-                    className={`rounded-lg border p-3 ${
-                      pt.is_spot
-                        ? "border-pink-500/30 bg-pink-500/5"
-                        : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19]/70"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                      <span className="font-medium text-slate-800 dark:text-slate-200">{pt.label}</span>
-                      {!pt.is_spot && (
-                        <span className="text-[10px] font-mono text-slate-500">
-                          M{legIndex}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100 mt-1">
-                      {pt.price.toFixed(2)}
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] mt-1">
-                      <span className="text-slate-500 font-mono">
-                        {pt.expiry_date ?? "Index"}
-                      </span>
-                      {stepDiff !== null && (
-                        <span
-                          className={`font-mono font-medium ${
-                            stepDiff >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
-                          }`}
-                        >
-                          {stepDiff >= 0 ? "+" : ""}
-                          {stepDiff.toFixed(2)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            {loading ? (
+              <LoadingSpinner
+                size="md"
+                label="Loading SPY, VIX, VX futures, and VVIX panels..."
+              />
+            ) : (
+              "No volatility data available."
+            )}
           </div>
         )}
       </section>

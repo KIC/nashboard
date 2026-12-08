@@ -56,7 +56,7 @@ def api_sp500_config():
 
 @router.get("/heatmap", response_model=Sp500HeatmapResponse)
 def api_sp500_heatmap(
-    timeframe: str = Query(default="1w"),
+    timeframe: str = Query(default="3d"),
     sector: str = Query(default="ALL"),
     limit: int = Query(default=0, ge=0, le=600),
 ):
@@ -70,7 +70,7 @@ def api_sp500_heatmap(
 
 @router.get("/history", response_model=Sp500HistoryResponse)
 def api_sp500_history(
-    timeframe: str = Query(default="1w"),
+    timeframe: str = Query(default="3d"),
     history_timeframe: str | None = Query(default=None),
     window_days: int = Query(default=5, ge=1, le=30),
     sector: str = Query(default="ALL"),
@@ -124,7 +124,7 @@ async def api_sp500_sector_history(
 @router.get("/stock/{symbol}", response_model=Sp500StockDetailResponse)
 def api_sp500_stock_detail(
     symbol: str,
-    timeframe: str = Query(default="1w"),
+    timeframe: str = Query(default="3d"),
 ):
     try:
         return get_sp500_stock_detail(

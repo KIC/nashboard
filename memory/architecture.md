@@ -65,6 +65,7 @@ nashboard/
             ├── SquarifiedTreemap.tsx      # Shared Finviz-style grouped/flat Treemap container
             ├── Streamgraph.tsx            # Shared moving-average SVG Streamgraph
             ├── SegmentedControl.tsx       # Shared segmented button bar
+            ├── LoadingState.tsx           # Shared LoadingSpinner & translucent LoadingOverlay components
             ├── ChartGuideCard.tsx         # Shared bottom chart reading guide card
             ├── CandlestickIchimokuPanel.tsx # Shared candlestick + Ichimoku + up-bar percentile panel
             ├── IndicesTab.tsx             # Tab 4: Watchlist, chart toolbar, percentile & Ichimoku panes

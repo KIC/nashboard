@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Clock, ExternalLink, History, Newspaper } from "lucide-react";
@@ -8,47 +8,88 @@ import type {
   BriefingSummary,
   NewsConfigResponse,
 } from "../types";
+import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
 
 export default function NewsListTab() {
   const [newsConfig, setNewsConfig] = useState<NewsConfigResponse | null>(null);
+  const [loadingConfig, setLoadingConfig] = useState<boolean>(true);
   const [history, setHistory] = useState<BriefingSummary[]>([]);
   const [briefing, setBriefing] = useState<BriefingResponse | null>(null);
+  const [selectedBriefingId, setSelectedBriefingId] = useState<number | null>(null);
   const [loadingList, setLoadingList] = useState<boolean>(true);
+  const [loadingBriefing, setLoadingBriefing] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const briefingReqIdRef = useRef(0);
 
   useEffect(() => {
-    api.getNewsConfig().then(setNewsConfig).catch(() => {});
+    let cancelled = false;
+    setLoadingConfig(true);
+    api
+      .getNewsConfig()
+      .then((res) => {
+        if (!cancelled) setNewsConfig(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingConfig(false);
+      });
 
     const loadHistory = async () => {
       setLoadingList(true);
+      setLoadingBriefing(true);
       try {
         const list = await api.listBriefings();
+        if (cancelled) return;
         setHistory(list);
+        setLoadingList(false);
         if (list.length > 0) {
+          const reqId = ++briefingReqIdRef.current;
+          setSelectedBriefingId(list[0].id);
           const latest = await api.getBriefing(
             list[0].briefing_date,
             list[0].model,
             list[0].id
           );
-          setBriefing(latest);
+          if (!cancelled && reqId === briefingReqIdRef.current) {
+            setBriefing(latest);
+          }
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load briefings");
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load briefings");
+        }
       } finally {
-        setLoadingList(false);
+        if (!cancelled) {
+          setLoadingList(false);
+          setLoadingBriefing(false);
+        }
       }
     };
 
     void loadHistory();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleSelectCached = async (item: BriefingSummary) => {
+    const reqId = ++briefingReqIdRef.current;
+    setSelectedBriefingId(item.id);
     setError(null);
+    setLoadingBriefing(true);
     try {
       const data = await api.getBriefing(item.briefing_date, item.model, item.id);
-      setBriefing(data);
+      if (reqId === briefingReqIdRef.current) {
+        setBriefing(data);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load briefing");
+      if (reqId === briefingReqIdRef.current) {
+        setError(err instanceof Error ? err.message : "Failed to load briefing");
+      }
+    } finally {
+      if (reqId === briefingReqIdRef.current) {
+        setLoadingBriefing(false);
+      }
     }
   };
 
@@ -99,8 +140,12 @@ export default function NewsListTab() {
                 </span>
               </div>
             </div>
+          ) : loadingConfig ? (
+            <div className="py-1">
+              <LoadingSpinner inline size="xs" label="Loading schedule config..." />
+            </div>
           ) : (
-            <div className="text-xs text-slate-500">Loading schedule config...</div>
+            <div className="text-xs text-slate-500">Schedule config unavailable.</div>
           )}
 
           <p className="text-[11px] text-slate-500 leading-relaxed pt-1 border-t border-slate-200 dark:border-slate-800/80">
@@ -121,9 +166,7 @@ export default function NewsListTab() {
           </div>
 
           {loadingList ? (
-            <div className="text-xs text-slate-500 py-4 text-center">
-              Loading archive...
-            </div>
+            <LoadingSpinner size="sm" label="Loading archive..." className="py-6" />
           ) : history.length === 0 ? (
             <div className="text-xs text-slate-500 py-4 text-center">
               No scheduled briefings saved yet. The next scheduled run will populate this
@@ -132,7 +175,7 @@ export default function NewsListTab() {
           ) : (
             <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
               {history.map((item) => {
-                const isActive = briefing?.id === item.id;
+                const isActive = (selectedBriefingId ?? briefing?.id) === item.id;
                 const timeLabel = new Date(item.created_at).toLocaleTimeString([], {
                   hour: "2-digit",
                   minute: "2-digit",
@@ -177,7 +220,11 @@ export default function NewsListTab() {
           </div>
         )}
 
-        {!briefing ? (
+        {(loadingList || loadingBriefing) && !briefing ? (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-12">
+            <LoadingSpinner size="md" label="Loading briefing..." className="py-16" />
+          </div>
+        ) : !briefing ? (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-12 text-center space-y-3">
             <Newspaper className="h-10 w-10 text-slate-400 dark:text-slate-600 mx-auto" />
             <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-200">
@@ -190,7 +237,13 @@ export default function NewsListTab() {
             </p>
           </div>
         ) : (
-          <article className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-6 sm:p-8 space-y-7">
+          <LoadingOverlay
+            loading={loadingBriefing}
+            label="Loading briefing..."
+            align="top"
+            className="rounded-xl"
+          >
+            <article className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-6 sm:p-8 space-y-7">
             <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
               <div>
                 <h2 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
@@ -330,6 +383,7 @@ export default function NewsListTab() {
               </section>
             )}
           </article>
+          </LoadingOverlay>
         )}
       </main>
     </div>

@@ -11,6 +11,7 @@ import {
 import { api } from "./api/client";
 import HeatmapTab from "./components/HeatmapTab";
 import IndicesTab from "./components/IndicesTab";
+import { LoadingSpinner } from "./components/LoadingState";
 import NewsListTab from "./components/NewsListTab";
 import Sp500Tab from "./components/Sp500Tab";
 import VolatilityTab from "./components/VolatilityTab";
@@ -71,26 +72,31 @@ export default function App() {
     { id: "volatility", label: "Volatility", icon: Activity },
   ];
 
-  const statusBadge = (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
-        health?.openrouter_configured
-          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-          : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-      }`}
-    >
+  const statusBadge =
+    health === null ? (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-2.5 py-1 text-slate-600 dark:text-slate-300">
+        <LoadingSpinner inline size="xs" label="Checking status..." />
+      </span>
+    ) : (
       <span
-        className={`h-1.5 w-1.5 rounded-full ${
-          health?.openrouter_configured
-            ? "bg-emerald-500 dark:bg-emerald-400"
-            : "bg-amber-500 dark:bg-amber-400"
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
+          health.openrouter_configured
+            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+            : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
         }`}
-      />
-      {health?.openrouter_configured
-        ? "OpenRouter Ready"
-        : "OR_API_KEY Missing"}
-    </span>
-  );
+      >
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            health.openrouter_configured
+              ? "bg-emerald-500 dark:bg-emerald-400"
+              : "bg-amber-500 dark:bg-amber-400"
+          }`}
+        />
+        {health.openrouter_configured
+          ? "OpenRouter Ready"
+          : "OR_API_KEY Missing"}
+      </span>
+    );
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#0b0f19] text-slate-900 dark:text-slate-100 flex flex-col">

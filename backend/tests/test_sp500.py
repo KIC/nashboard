@@ -436,3 +436,70 @@ def test_sector_etf_config_defaults_and_overrides(tmp_path: Path):
     cfg_override = load_sp500_config(settings)
     assert cfg_override.sector_etfs["Information Technology"] == "XLK_CUSTOM"
     assert cfg_override.sector_etfs["Energy"] == "XLE"
+
+
+def test_default_3d_timeframe_index_plan_and_cache_invalidation(tmp_path: Path):
+    settings = _make_settings(tmp_path)
+    _seed_sample_sp500(settings.resolved_db_path)
+
+    # Default timeframe on compute_sp500_heatmap and router is 3d
+    default_hm = compute_sp500_heatmap(settings)
+    assert default_hm.timeframe == "3d"
+    assert default_hm.trading_days == 3
+
+    import app.routers.sp500 as sp500_router
+
+    orig_get_settings = sp500_router.get_settings
+    sp500_router.get_settings = lambda: settings
+    try:
+        client = TestClient(app)
+        resp_default = client.get("/api/sp500/heatmap")
+        assert resp_default.status_code == 200
+        assert resp_default.json()["timeframe"] == "3d"
+    finally:
+        sp500_router.get_settings = orig_get_settings
+
+    # Verify _load_constituents_and_bars uses date-indexed SEARCH, not full PK scan
+    with get_conn(settings.resolved_db_path) as conn:
+        plan_rows = conn.execute(
+            """
+            EXPLAIN QUERY PLAN
+            SELECT symbol, bar_date, open, high, low, close, volume
+            FROM sp500_daily_bars
+            WHERE bar_date >= ?
+            ORDER BY bar_date ASC
+            """,
+            ("2026-12-01",),
+        ).fetchall()
+    plan_text = " ".join(str(r[-1]) for r in plan_rows)
+    assert "idx_sp500_daily_bars_date" in plan_text
+    assert "sqlite_autoindex_sp500_daily_bars_1" not in plan_text
+
+    # Cache hit + invalidation on upsert_sp500_bars & YAML config change
+    hist1 = compute_sp500_history(settings, timeframe="3d", window_days=2)
+    hist2 = compute_sp500_history(settings, timeframe="3d", window_days=2)
+    assert hist1.days == hist2.days
+    assert hist1.ticker_series == hist2.ticker_series
+
+    # Upserting a new bar day must invalidate caches immediately
+    upsert_sp500_bars(
+        settings.resolved_db_path,
+        [("POS", "2026-12-04", 107.1, 112.0, 107.0, 110.0, 2.0)],
+    )
+    updated_hm = compute_sp500_heatmap(settings)
+    assert updated_hm.end_date == "2026-12-04"
+    updated_detail = get_sp500_stock_detail(settings, "POS")
+    assert updated_detail.timeframe == "3d"
+    assert updated_detail.bars[0].day == "2026-12-04"
+    assert updated_detail.stock.rank == next(
+        s.rank for s in updated_hm.stocks if s.symbol == "POS"
+    )
+
+    # Config color_saturation_pct change must reflect immediately without stale cache
+    Path(settings.sp500_config_path).write_text(
+        "refresh_hours: 4\ncolor_saturation_pct: 6.0\nhistory_max_tickers: 2\n",
+        encoding="utf-8",
+    )
+    updated_hist = compute_sp500_history(settings, timeframe="3d", window_days=2)
+    assert updated_hist.color_saturation_pct == 6.0
+    assert updated_hist.days[-1] == "2026-12-04"

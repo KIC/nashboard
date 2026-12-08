@@ -4,6 +4,7 @@ import { api, type HistoryQueryParams } from "../api/client";
 import type { IndexQuote, RatioQuote } from "../types";
 import { formatPrice } from "../utils/format";
 import CandlestickIchimokuPanel from "./CandlestickIchimokuPanel";
+import { LoadingSpinner } from "./LoadingState";
 
 type ChartSelection =
   | { kind: "index"; symbol: string }
@@ -172,30 +173,34 @@ export default function IndicesTab() {
           maxHeightClass="max-h-[560px]"
           bodyClassName="space-y-4"
         >
-          {REGIONS.map((reg) => {
-            const items = quotes.filter((q) => q.region === reg);
-            if (items.length === 0) return null;
-            return (
-              <div key={reg} className="space-y-1.5">
-                <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  {reg}
+          {loadingQuotes && quotes.length === 0 ? (
+            <LoadingSpinner size="sm" label="Loading world indices..." className="py-10" />
+          ) : (
+            REGIONS.map((reg) => {
+              const items = quotes.filter((q) => q.region === reg);
+              if (items.length === 0) return null;
+              return (
+                <div key={reg} className="space-y-1.5">
+                  <div className="px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    {reg}
+                  </div>
+                  <div className="space-y-1">
+                    {items.map((q) => (
+                      <WatchlistRow
+                        key={q.symbol}
+                        name={q.name}
+                        subtitle={`${q.symbol} · ${q.country}`}
+                        lastClose={q.last_close}
+                        changePct={q.change_pct}
+                        active={selection.kind === "index" && selection.symbol === q.symbol}
+                        onClick={() => setSelection({ kind: "index", symbol: q.symbol })}
+                      />
+                    ))}
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  {items.map((q) => (
-                    <WatchlistRow
-                      key={q.symbol}
-                      name={q.name}
-                      subtitle={`${q.symbol} · ${q.country}`}
-                      lastClose={q.last_close}
-                      changePct={q.change_pct}
-                      active={selection.kind === "index" && selection.symbol === q.symbol}
-                      onClick={() => setSelection({ kind: "index", symbol: q.symbol })}
-                    />
-                  ))}
-                </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </WatchlistBox>
 
         {/* Ratios Box */}
@@ -206,7 +211,9 @@ export default function IndicesTab() {
           maxHeightClass="max-h-[360px]"
           bodyClassName="space-y-1"
         >
-          {!loadingRatios && ratios.length === 0 ? (
+          {loadingRatios && ratios.length === 0 ? (
+            <LoadingSpinner size="sm" label="Loading ratios..." className="py-8" />
+          ) : !loadingRatios && ratios.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19]/60 px-3 py-3 text-xs text-slate-600 dark:text-slate-400">
               No ratios configured. Add entries under{" "}
               <span className="font-mono text-slate-800 dark:text-slate-300">ratios:</span> in{" "}

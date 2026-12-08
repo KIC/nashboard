@@ -3,6 +3,7 @@ import { Layers, Loader2, Sliders, TrendingUp } from "lucide-react";
 import type { HistoryQueryParams } from "../api/client";
 import type { CandleBar, FlaggedUpBar, IndexHistoryResponse } from "../types";
 import { formatPrice, getBarsPricePrecision } from "../utils/format";
+import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
 import SegmentedControl from "./SegmentedControl";
 import TradingChart from "./TradingChart";
 
@@ -215,23 +216,33 @@ export default function CandlestickIchimokuPanel({
 
       {/* TradingView Candlestick + Ichimoku Chart */}
       {history && history.bars.length > 0 ? (
-        <TradingChart
-          symbol={history.symbol}
-          name={history.name}
-          currency={history.currency}
-          bars={history.bars}
-          ichimoku={history.ichimoku}
-          flaggedBars={liveUpBars.flaggedBars}
-          returnMode={returnMode}
-          showIchimoku={showIchimoku}
-          showCloud={showCloud}
-          showTenkanKijun={showTenkanKijun}
-          showChikou={showChikou}
-          focusDate={focusDate}
-        />
+        <LoadingOverlay
+          loading={loadingChart}
+          label="Updating candlestick chart..."
+          className="rounded-xl"
+        >
+          <TradingChart
+            symbol={history.symbol}
+            name={history.name}
+            currency={history.currency}
+            bars={history.bars}
+            ichimoku={history.ichimoku}
+            flaggedBars={liveUpBars.flaggedBars}
+            returnMode={returnMode}
+            showIchimoku={showIchimoku}
+            showCloud={showCloud}
+            showTenkanKijun={showTenkanKijun}
+            showChikou={showChikou}
+            focusDate={focusDate}
+          />
+        </LoadingOverlay>
       ) : (
         <div className="h-[360px] sm:h-[460px] lg:h-[520px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f1420] flex items-center justify-center text-sm text-slate-500">
-          {loadingChart ? "Loading candlestick data..." : "No OHLCV data available."}
+          {loadingChart ? (
+            <LoadingSpinner size="md" label="Loading candlestick data..." />
+          ) : (
+            "No OHLCV data available."
+          )}
         </div>
       )}
 
@@ -288,7 +299,7 @@ export default function CandlestickIchimokuPanel({
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-3 text-xs">
+          <div className={`grid grid-cols-3 gap-2.5 sm:gap-3 text-xs transition-opacity ${loadingChart ? "opacity-60" : ""}`}>
             <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] p-2.5">
               <div className="text-slate-500">Cutoff Gain</div>
               <div className="font-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
@@ -312,7 +323,7 @@ export default function CandlestickIchimokuPanel({
           </div>
 
           {/* Clickable table of flagged biggest up-bars */}
-          <div className="max-h-44 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19]">
+          <div className={`max-h-44 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] transition-opacity ${loadingChart ? "opacity-60" : ""}`}>
             <table className="w-full text-left text-xs">
               <thead className="sticky top-0 bg-slate-100 dark:bg-[#0f1420] text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
                 <tr>
