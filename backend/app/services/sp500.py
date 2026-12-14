@@ -36,7 +36,11 @@ from app.services.http_cache import (
     CachedJsonPayload,
     encode_json_payload,
 )
-from app.services.indices import _build_history_response, _normalize_interval
+from app.services.indices import (
+    _build_history_response,
+    _ichimoku_warmup_days,
+    _normalize_interval,
+)
 from app.services.market_store import (
     _safe_float,
     compute_period_start_date,
@@ -1945,10 +1949,15 @@ async def get_sp500_stock_history(
     db_path = settings.resolved_db_path
     norm_period = normalize_period(period)
     norm_interval = _normalize_interval(interval)
-    display_start_iso, _ = compute_period_start_date(norm_period)
+    extra_warmup_days = _ichimoku_warmup_days(
+        tenkan, kijun, senkou_b, displacement, norm_interval
+    )
+    display_start_iso, needed_start_iso = compute_period_start_date(
+        norm_period, extra_warmup_days=extra_warmup_days
+    )
 
     meta, raw_bars = await asyncio.to_thread(
-        _load_sp500_stock_bars_sync, db_path, symbol, display_start_iso
+        _load_sp500_stock_bars_sync, db_path, symbol, needed_start_iso
     )
     if raw_bars and norm_interval == "1wk":
         raw_bars = _resample_daily_to_weekly(raw_bars)
@@ -1960,6 +1969,7 @@ async def get_sp500_stock_history(
             period=norm_period,
             interval=norm_interval,
             ttl_seconds=settings.index_cache_ttl_seconds,
+            extra_warmup_days=extra_warmup_days,
         )
 
     return _build_history_response(
@@ -1976,6 +1986,7 @@ async def get_sp500_stock_history(
         kijun=kijun,
         senkou_b=senkou_b,
         displacement=displacement,
+        display_start_iso=display_start_iso,
     )
 
 
@@ -2013,6 +2024,12 @@ async def get_sp500_sector_etf_history(
     canonical_sector, etf_symbol = resolve_sector_etf(sector, cfg.sector_etfs)
     norm_period = normalize_period(period)
     norm_interval = _normalize_interval(interval)
+    extra_warmup_days = _ichimoku_warmup_days(
+        tenkan, kijun, senkou_b, displacement, norm_interval
+    )
+    display_start_iso, _ = compute_period_start_date(
+        norm_period, extra_warmup_days=extra_warmup_days
+    )
 
     raw_bars = await get_incremental_bars(
         settings.resolved_db_path,
@@ -2020,6 +2037,7 @@ async def get_sp500_sector_etf_history(
         period=norm_period,
         interval=norm_interval,
         ttl_seconds=settings.index_cache_ttl_seconds,
+        extra_warmup_days=extra_warmup_days,
     )
 
     return _build_history_response(
@@ -2036,4 +2054,5 @@ async def get_sp500_sector_etf_history(
         kijun=kijun,
         senkou_b=senkou_b,
         displacement=displacement,
+        display_start_iso=display_start_iso,
     )

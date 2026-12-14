@@ -1,4 +1,5 @@
 import type {
+  AnalyticsConfigResponse,
   BriefingResponse,
   BriefingSummary,
   HealthResponse,
@@ -7,6 +8,7 @@ import type {
   HeatmapMatrixResponse,
   IndexHistoryResponse,
   IndexQuote,
+  LegalConfigResponse,
   NewsConfigResponse,
   OutletInfo,
   RatioQuote,
@@ -75,6 +77,9 @@ function buildHistoryQuery(params: HistoryQueryParams): string {
 
 export const api = {
   health: () => requestJson<HealthResponse>("/api/health"),
+  getAnalyticsConfig: () =>
+    requestJson<AnalyticsConfigResponse>("/api/analytics/config"),
+  getLegalConfig: () => requestJson<LegalConfigResponse>("/api/legal/config"),
 
   // Tab 1: News as List (read-only scheduled archive)
   getNewsConfig: () => requestJson<NewsConfigResponse>("/api/news/config"),

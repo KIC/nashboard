@@ -1,0 +1,14 @@
+# Brief Impressum & Privacy Notice configuration (Switzerland / EU hobby project).
+# Mounted read-only at /app/config/legal.yaml — edits apply immediately without rebuilding.
+
+# Show the "Impressum & Privacy" link in the footer and cookie banner.
+enabled: true
+
+# Optional operator / site owner name (leave empty to show only project & country).
+operator_name: "BAIT Consult AG"
+
+# Brief location / country shown in the Impressum.
+location: "Switzerland"
+
+# Optional contact email shown in the Impressum & Privacy modal.
+contact_email: "office.bait.consult@gmail.com"

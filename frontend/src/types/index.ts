@@ -4,6 +4,18 @@ export interface HealthResponse {
   default_model: string;
 }
 
+export interface AnalyticsConfigResponse {
+  enabled: boolean;
+  ga_measurement_id: string | null;
+}
+
+export interface LegalConfigResponse {
+  enabled: boolean;
+  operator_name: string;
+  location: string;
+  contact_email: string;
+}
+
 // --- News as List ---
 
 export interface Citation {

@@ -14,15 +14,17 @@ from app.db import get_conn
 logger = logging.getLogger("nashboard.market_store")
 
 PERIOD_DAYS: dict[str, int | None] = {
+    "1mo": 32,
     "3mo": 95,
     "6mo": 190,
     "1y": 375,
     "2y": 745,
+    "3y": 1110,
     "5y": 1840,
     "max": None,
 }
 VALID_PERIODS = set(PERIOD_DAYS.keys())
-PERIOD_ALIASES = {"3m": "3mo", "6m": "6mo"}
+PERIOD_ALIASES = {"1m": "1mo", "3m": "3mo", "6m": "6mo"}
 
 
 def normalize_period(period: str) -> str:

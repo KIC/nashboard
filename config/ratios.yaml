@@ -20,19 +20,24 @@ ratios:
   - name: Gold Miners / Gold
     numerator: GDX
     denominator: GLD
-    description: Miners vs Gold ETF
+    description: Prefered Miners (up) vs Gold (down)
 
   - name: S&P 500 / Gold
     numerator: SPY
     denominator: GLD
-    description: US Equities vs Gold
+    description: US Equities = Risk On (up) vs Gold (down) 
 
   - name: Lumber / Gold
     numerator: LBR=F
     denominator: GLD
-    description: Lumber Futures vs Gold
+    description: Construction = Risk On (up) vs Risk Off (down)
 
   - name: Gold / Silver
     numerator: GLD
     denominator: SLV
     description: Gold vs Silver ETF
+
+  - name: Growth / Value
+    numerator: "^RLG"
+    denominator: "^RLV"
+    description: Growth (up) vs Value (down)

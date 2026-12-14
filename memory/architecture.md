@@ -16,7 +16,9 @@ nashboard/
 │   ├── news.yaml                          # Scheduled briefing YAML config (mounted :ro)
 │   ├── heatmap.yaml                       # Scheduled heatmap + RSS outlets YAML config (mounted :ro)
 │   ├── ratios.yaml                        # Configurable Market Ratios YAML config (mounted :ro)
-│   └── sp500.yaml                         # S&P 500 relative $-volume flow YAML config (mounted :ro)
+│   ├── sp500.yaml                         # S&P 500 relative $-volume flow YAML config (mounted :ro)
+│   ├── analytics.yaml                     # Runtime GA4 & cookie consent YAML config (mounted :ro)
+│   └── legal.yaml                         # Runtime Impressum & Privacy notice YAML config (mounted :ro)
 ├── prompts/
 │   └── news.prompt                        # User-owned daily briefing template ([DATE], [TODAY])
 ├── data/                                  # Gitignored host SQLite storage (nashboard.db + WAL)
@@ -42,21 +44,24 @@ nashboard/
 │   │       ├── market_store.py            # Incremental SQLite OHLCV bar store + delta sync
 │   │       ├── indices.py                 # 18 world indices, Ichimoku, up-bar percentiles
 │   │       └── volatility.py              # SPY/ΔVIX rolling corr + CBOE VX futures contango
-│   └── tests/                             # pytest suite (test_news_prompt, test_heatmap_agg, test_sp500, test_indices_math, test_volatility)
+│   └── tests/                             # pytest suite (test_news_prompt, test_heatmap_agg, test_sp500, test_indices_math, test_volatility, test_analytics_config)
 └── frontend/
     ├── AGENTS.md
     ├── package.json, pnpm-lock.yaml, pnpm-workspace.yaml
     ├── public/                            # favicon.svg, favicon.ico, favicon-32x32.png, apple-touch-icon.png
     └── src/
-        ├── App.tsx                        # Responsive 5-tab navigation (mobile hamburger) + header health status
+        ├── App.tsx                        # Responsive 5-tab navigation (mobile hamburger), header health status, footer & GA4/cookie wiring
         ├── api/client.ts                  # Typed REST client
         ├── hooks/useTheme.ts              # OS/browser prefers-color-scheme listener hook
         ├── types/index.ts                 # Shared TS interfaces mirroring backend/app/models.py
         ├── utils/
+        │   ├── analytics.ts               # Strict opt-in GA4 gtag loader, SPA page_view helper & cookie cleanup
         │   ├── sentiment.ts             # diverging red-slate-green color math + streamgraph palettes
         │   ├── treemap.ts                 # reusable squarified treemap layout engine
         │   └── format.ts                # adaptive price/ratio & compact USD formatting
         └── components/
+            ├── CookieConsentBanner.tsx    # GDPR-compliant opt-in cookie banner with details & revocation
+            ├── LegalModal.tsx             # Brief Swiss hobby-project Impressum & Privacy Policy modal
             ├── NewsListTab.tsx            # Tab 1: Schedule sidebar, archive, spacious Markdown cards
             ├── HeatmapTab.tsx             # Tab 2: Controls, Treemap/Table switcher, Streamgraph, drawer
             ├── NewsTreemap.tsx            # News Heatmap adapter over SquarifiedTreemap
@@ -81,6 +86,8 @@ nashboard/
 | Method & Path | Auth | Purpose |
 | :--- | :--- | :--- |
 | `GET /api/health` | Public | Server readiness, `openrouter_configured`, `default_model` |
+| `GET /api/analytics/config` | Public | Resolved `config/analytics.yaml` (`enabled`, `ga_measurement_id` with `.env` fallback) |
+| `GET /api/legal/config` | Public | Resolved `config/legal.yaml` (`enabled`, `operator_name`, `location`, `contact_email`) |
 | `GET /api/news/config` | Public | Resolved `config/news.yaml`, computed `schedule_slots`, `next_run_at`, `lookback_days` |
 | `GET /api/news/briefings` | Public | Cached daily briefings metadata list |
 | `GET /api/news/briefings/{briefing_date}` | Public | Full Markdown briefing, rendered prompt, and citations (optional `model` & `id` filters) |

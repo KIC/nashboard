@@ -15,12 +15,14 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import (
     get_settings,
+    load_analytics_config,
     load_heatmap_config,
+    load_legal_config,
     load_news_config,
     load_sp500_config,
 )
 from app.db import init_db
-from app.models import HealthResponse
+from app.models import AnalyticsConfigResponse, HealthResponse, LegalConfigResponse
 from app.routers import heatmap, indices, news, sp500, volatility
 from app.services.heatmap import collect_snapshot, list_snapshots, warm_heatmap_caches
 from app.services.news_list import generate_briefing, latest_briefing_created_at
@@ -292,6 +294,26 @@ def api_health():
         status="ok",
         openrouter_configured=bool(settings.api_key),
         default_model=settings.or_model,
+    )
+
+
+@app.get("/api/analytics/config", response_model=AnalyticsConfigResponse)
+def api_analytics_config():
+    cfg = load_analytics_config(get_settings())
+    return AnalyticsConfigResponse(
+        enabled=cfg.enabled,
+        ga_measurement_id=cfg.ga_measurement_id or None,
+    )
+
+
+@app.get("/api/legal/config", response_model=LegalConfigResponse)
+def api_legal_config():
+    cfg = load_legal_config(get_settings())
+    return LegalConfigResponse(
+        enabled=cfg.enabled,
+        operator_name=cfg.operator_name,
+        location=cfg.location,
+        contact_email=cfg.contact_email,
     )
 
 

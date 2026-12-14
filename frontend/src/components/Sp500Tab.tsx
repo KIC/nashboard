@@ -30,7 +30,7 @@ import {
   STREAM_PALETTE_LIGHT,
 } from "../utils/sentiment";
 import { usePrefersDark } from "../hooks/useTheme";
-import CandlestickIchimokuPanel from "./CandlestickIchimokuPanel";
+import CandlestickIchimokuPanel, { type PeriodOption } from "./CandlestickIchimokuPanel";
 import ChartGuideCard from "./ChartGuideCard";
 import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
 import SegmentedControl from "./SegmentedControl";
@@ -49,6 +49,17 @@ const TIMEFRAME_OPTIONS = [
 ];
 
 type StreamTimeframeId = "1m" | "3m" | "6m" | "1y" | "max";
+
+const SP500_CHART_PERIODS: readonly PeriodOption[] = [
+  { id: "1mo", label: "1M" },
+  { id: "3mo", label: "3M" },
+  { id: "6mo", label: "6M" },
+  { id: "1y", label: "1Y" },
+  { id: "2y", label: "2Y" },
+  { id: "3y", label: "3Y" },
+  { id: "5y", label: "5Y" },
+  { id: "max", label: "MAX" },
+];
 
 type TableSortKey =
   | "rank"
@@ -923,6 +934,7 @@ export default function Sp500Tab() {
                 : `sp500:stock:${chartTarget.symbol}`
             }
             fetchHistory={fetchSelectedChartHistory}
+            periods={SP500_CHART_PERIODS}
             headerLeft={
               chartTarget.kind === "sector" ? (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">

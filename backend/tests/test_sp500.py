@@ -1,5 +1,7 @@
+from datetime import date, timedelta
 from pathlib import Path
 
+import pandas as pd
 from fastapi.testclient import TestClient
 
 from app.config import DEFAULT_SECTOR_ETFS, Settings, get_settings, load_sp500_config
@@ -566,3 +568,116 @@ def test_warm_caches_chunked_upsert_and_sync_state(tmp_path: Path):
     clear_sp500_caches()
     warm_sp500_caches(settings)
     assert len(_SP500_HTTP_CACHE._items) == 3
+
+
+def test_sp500_chart_1mo_and_3y_periods_with_ichimoku_warmup(tmp_path: Path):
+    import app.routers.sp500 as sp500_router
+    import app.services.sp500 as sp500_service
+    from app.services.market_store import PERIOD_DAYS, compute_period_start_date
+
+    settings = _make_settings(tmp_path)
+    db_path = settings.resolved_db_path
+    init_db(db_path)
+    upsert_constituents(
+        db_path,
+        [
+            {
+                "symbol": "POS",
+                "display_symbol": "POS",
+                "name": "Positive Corp",
+                "sector": "Information Technology",
+                "sub_industry": "Software",
+            }
+        ],
+    )
+
+    today = date.today()
+    bdays = pd.bdate_range(end=today, periods=1100)
+    raw_series: list[dict] = []
+    db_rows: list[tuple[str, str, float, float, float, float, float]] = []
+    price = 100.0
+    for i, dt in enumerate(bdays):
+        day_str = dt.strftime("%Y-%m-%d")
+        step = 0.5 if i % 2 == 0 else -0.2
+        o = round(price, 2)
+        c = round(price + step, 2)
+        h = round(max(o, c) + 0.5, 2)
+        low_p = round(min(o, c) - 0.5, 2)
+        vol = 1_000_000.0 + i * 100
+        db_rows.append(("POS", day_str, o, h, low_p, c, vol))
+        raw_series.append(
+            {"time": day_str, "open": o, "high": h, "low": low_p, "close": c, "volume": vol}
+        )
+        price = c
+
+    upsert_sp500_bars(db_path, db_rows)
+
+    async def _fake_get_incremental_bars(
+        _db_path,
+        symbol: str,
+        period: str = "1y",
+        interval: str = "1d",
+        ttl_seconds: int = 900,
+        extra_warmup_days: int = 0,
+    ):
+        assert symbol == "XLK"
+        _, needed_start = compute_period_start_date(
+            period, extra_warmup_days=extra_warmup_days, today=today
+        )
+        if needed_start is None:
+            return list(raw_series)
+        return [b for b in raw_series if b["time"] >= needed_start]
+
+    orig_get_settings = sp500_router.get_settings
+    orig_inc = sp500_service.get_incremental_bars
+    sp500_router.get_settings = lambda: settings
+    sp500_service.get_incremental_bars = _fake_get_incremental_bars
+    try:
+        client = TestClient(app)
+
+        for url in (
+            "/api/sp500/stock/POS/history?period=1mo&interval=1d",
+            "/api/sp500/sector/Information%20Technology/history?period=1mo&interval=1d",
+        ):
+            resp_1mo = client.get(url)
+            assert resp_1mo.status_code == 200
+            body_1mo = resp_1mo.json()
+            assert body_1mo["period"] == "1mo"
+            bars_1mo = body_1mo["bars"]
+            assert len(bars_1mo) >= 15
+            cutoff_1mo = (today - timedelta(days=PERIOD_DAYS["1mo"] or 32)).isoformat()
+            assert bars_1mo[0]["time"] >= cutoff_1mo
+            # First displayed bar retains true close-to-close return from warmup bar
+            assert bars_1mo[0]["close_to_close_pct"] is not None
+
+            ichi = body_1mo["ichimoku"]
+            assert len(ichi["tenkan_sen"]) > 0
+            assert len(ichi["kijun_sen"]) > 0
+            assert len(ichi["senkou_a"]) > 0
+            assert len(ichi["senkou_b_line"]) > 0
+            assert len(ichi["cloud"]) > 0
+            for series_name in ("tenkan_sen", "kijun_sen", "chikou_span", "senkou_a", "senkou_b_line", "cloud"):
+                assert all(pt["time"] >= bars_1mo[0]["time"] for pt in ichi[series_name])
+
+        # "1m" alias normalizes to "1mo"
+        resp_1m = client.get("/api/sp500/stock/POS/history?period=1m&interval=1d")
+        assert resp_1m.status_code == 200
+        assert resp_1m.json()["period"] == "1mo"
+
+        # "3y" period includes ~2.5y ago and excludes ~4y ago
+        mid_2_5y = (today - timedelta(days=900)).isoformat()
+        old_4y = (today - timedelta(days=1460)).isoformat()
+        for url in (
+            "/api/sp500/stock/POS/history?period=3y&interval=1d",
+            "/api/sp500/sector/Information%20Technology/history?period=3y&interval=1d",
+        ):
+            resp_3y = client.get(url)
+            assert resp_3y.status_code == 200
+            body_3y = resp_3y.json()
+            assert body_3y["period"] == "3y"
+            bars_3y = body_3y["bars"]
+            assert bars_3y[0]["time"] <= mid_2_5y
+            assert bars_3y[0]["time"] > old_4y
+    finally:
+        sp500_router.get_settings = orig_get_settings
+        sp500_service.get_incremental_bars = orig_inc

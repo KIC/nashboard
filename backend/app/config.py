@@ -100,6 +100,36 @@ class Sp500Config(BaseModel):
     sector_etfs: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_SECTOR_ETFS))
 
 
+GA_MEASUREMENT_ID_RE = re.compile(r"^(?:G|GT|GTM)-[A-Za-z0-9]{4,20}$")
+
+
+def sanitize_ga_measurement_id(raw: object) -> str:
+    """Validate and normalize a GA4 (G-), Google Tag (GT-), or GTM (GTM-) ID."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if not GA_MEASUREMENT_ID_RE.match(text):
+        logger.warning("Ignoring invalid Google Analytics / Tag ID %r", text)
+        return ""
+    return text
+
+
+class AnalyticsConfig(BaseModel):
+    """Website analytics and cookie consent config loaded fresh from bind-mounted YAML."""
+
+    enabled: bool = True
+    ga_measurement_id: str = ""
+
+
+class LegalConfig(BaseModel):
+    """Impressum & Privacy notice config loaded fresh from bind-mounted YAML."""
+
+    enabled: bool = True
+    operator_name: str = ""
+    location: str = "Switzerland"
+    contact_email: str = ""
+
+
 DEFAULT_RATIOS: list[RatioItem] = [
     RatioItem(
         id=make_ratio_id("GDX", "GLD"),
@@ -152,7 +182,10 @@ class Settings(BaseSettings):
     heatmap_config_path: str = "../config/heatmap.yaml"
     ratios_config_path: str = "../config/ratios.yaml"
     sp500_config_path: str = "../config/sp500.yaml"
+    analytics_config_path: str = "../config/analytics.yaml"
+    legal_config_path: str = "../config/legal.yaml"
     static_dir: str = "../frontend/dist"
+    ga_measurement_id: str = ""
     news_refresh_hours: int = 6
     news_lookback_days: int = 1
     heatmap_refresh_hours: int = 6
@@ -207,6 +240,14 @@ class Settings(BaseSettings):
     @property
     def resolved_sp500_config_path(self) -> Path:
         return self._resolve_config_path(self.sp500_config_path, "sp500.yaml")
+
+    @property
+    def resolved_analytics_config_path(self) -> Path:
+        return self._resolve_config_path(self.analytics_config_path, "analytics.yaml")
+
+    @property
+    def resolved_legal_config_path(self) -> Path:
+        return self._resolve_config_path(self.legal_config_path, "legal.yaml")
 
     @property
     def resolved_static_dir(self) -> Path:
@@ -565,6 +606,58 @@ def load_sp500_config(settings: Settings) -> Sp500Config:
             ),
             color_saturation_pct=color_saturation_pct,
             sector_etfs=_parse_sector_etfs(raw.get("sector_etfs"), cfg_path),
+        )
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
+        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
+        return fallback
+
+
+def load_analytics_config(settings: Settings) -> AnalyticsConfig:
+    """Read analytics & cookie consent config from disk on demand so host edits apply immediately."""
+    cfg_path = settings.resolved_analytics_config_path
+    fallback = AnalyticsConfig(
+        enabled=True,
+        ga_measurement_id=sanitize_ga_measurement_id(settings.ga_measurement_id),
+    )
+    if not cfg_path.is_file():
+        return fallback
+    try:
+        raw = _load_yaml_mapping(cfg_path)
+        if raw is None:
+            return fallback
+        enabled = raw.get("enabled") is not False
+        if not enabled:
+            return AnalyticsConfig(enabled=False, ga_measurement_id="")
+        raw_id = str(raw.get("ga_measurement_id") or "").strip()
+        measurement_id = (
+            sanitize_ga_measurement_id(raw_id) if raw_id else fallback.ga_measurement_id
+        )
+        return AnalyticsConfig(enabled=True, ga_measurement_id=measurement_id)
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
+        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
+        return fallback
+
+
+def load_legal_config(settings: Settings) -> LegalConfig:
+    """Read Impressum & Privacy config from disk on demand so host edits apply immediately."""
+    cfg_path = settings.resolved_legal_config_path
+    fallback = LegalConfig()
+    if not cfg_path.is_file():
+        return fallback
+    try:
+        raw = _load_yaml_mapping(cfg_path)
+        if raw is None:
+            return fallback
+        enabled = raw.get("enabled") is not False
+        operator_name = str(raw.get("operator_name") or "").strip()
+        raw_location = str(raw.get("location") or "").strip()
+        location = raw_location or fallback.location
+        contact_email = str(raw.get("contact_email") or "").strip()
+        return LegalConfig(
+            enabled=enabled,
+            operator_name=operator_name,
+            location=location,
+            contact_email=contact_email,
         )
     except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
         logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)

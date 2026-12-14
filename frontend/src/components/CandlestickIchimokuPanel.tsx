@@ -7,16 +7,21 @@ import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
 import SegmentedControl from "./SegmentedControl";
 import TradingChart from "./TradingChart";
 
-const PERIODS = [
+export type PeriodId = "1mo" | "3mo" | "6mo" | "1y" | "2y" | "3y" | "5y" | "max";
+
+export interface PeriodOption {
+  id: PeriodId;
+  label: string;
+}
+
+export const DEFAULT_PERIODS: readonly PeriodOption[] = [
   { id: "3mo", label: "3M" },
   { id: "6mo", label: "6M" },
   { id: "1y", label: "1Y" },
   { id: "2y", label: "2Y" },
   { id: "5y", label: "5Y" },
   { id: "max", label: "MAX" },
-] as const;
-
-type PeriodId = (typeof PERIODS)[number]["id"];
+];
 
 /** Exact linear-interpolation percentile matching numpy.percentile defaults. */
 function computePercentile(sortedAsc: number[], p: number): number | null {
@@ -78,6 +83,7 @@ function computeUpBarClient(
 interface CandlestickIchimokuPanelProps {
   selectionKey: string;
   fetchHistory: (params: HistoryQueryParams) => Promise<IndexHistoryResponse>;
+  periods?: readonly PeriodOption[];
   defaultPeriod?: PeriodId;
   headerLeft?: ReactNode;
   headerRight?: ReactNode;
@@ -86,6 +92,7 @@ interface CandlestickIchimokuPanelProps {
 export default function CandlestickIchimokuPanel({
   selectionKey,
   fetchHistory,
+  periods = DEFAULT_PERIODS,
   defaultPeriod = "1y",
   headerLeft,
   headerRight,
@@ -176,7 +183,7 @@ export default function CandlestickIchimokuPanel({
           <SegmentedControl
             value={period}
             onChange={setPeriod}
-            options={PERIODS}
+            options={periods}
           />
 
           <SegmentedControl
