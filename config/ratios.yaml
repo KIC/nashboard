@@ -37,7 +37,7 @@ ratios:
     denominator: SLV
     description: Gold vs Silver ETF
 
-  - name: Growth / Value
-    numerator: "^RLG"
-    denominator: "^RLV"
-    description: Growth (up) vs Value (down)
+#  - name: Growth / Value
+#    numerator: "^RLG"
+#    denominator: "^RLV"
+#    description: Growth (up) vs Value (down)
