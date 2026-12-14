@@ -17,8 +17,8 @@ nashboard/
 │   ├── heatmap.yaml                       # Scheduled heatmap + RSS outlets YAML config (mounted :ro)
 │   ├── ratios.yaml                        # Configurable Market Ratios YAML config (mounted :ro)
 │   ├── sp500.yaml                         # S&P 500 relative $-volume flow YAML config (mounted :ro)
-│   ├── analytics.yaml                     # Runtime GA4 & cookie consent YAML config (mounted :ro)
-│   └── legal.yaml                         # Runtime Impressum & Privacy notice YAML config (mounted :ro)
+│   ├── analytics.sample.yaml              # Sample GA4/GTM & cookie consent YAML (copy to gitignored analytics.yaml)
+│   └── legal.sample.yaml                  # Sample Impressum & Privacy YAML (copy to gitignored legal.yaml)
 ├── prompts/
 │   └── news.prompt                        # User-owned daily briefing template ([DATE], [TODAY])
 ├── data/                                  # Gitignored host SQLite storage (nashboard.db + WAL)

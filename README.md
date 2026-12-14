@@ -48,8 +48,8 @@ Open http://localhost:8000.
 > - `config/news.yaml` (`./config:/app/config:ro`) — YAML config pinning the daily briefing model, 6h refresh cadence, `lookback_days` (`1` for `>= t-1`), reference time (`schedule_reference_time` / `schedule_timezone`), and web-search budget.
 > - `config/heatmap.yaml` (`./config:/app/config:ro`) — YAML config pinning the Heatmap scoring model, refresh cadence, reference time (`schedule_reference_time` / `schedule_timezone`), and max RSS age so longitudinal sentiment history stays consistent.
 > - `config/ratios.yaml` (`./config:/app/config:ro`) — YAML config defining synthetic market ratios (`symbolA/symbolB`) displayed in the **Ratios** box on the **Indices** tab.
-> - `config/analytics.yaml` (`./config:/app/config:ro`) — YAML config enabling the cookie consent banner and Google Analytics 4 / Tag Manager ID (`G-`, `GT-`, or `GTM-`, falling back to `GA_MEASUREMENT_ID` in `.env`).
-> - `config/legal.yaml` (`./config:/app/config:ro`) — YAML config for the brief Impressum & Privacy Policy modal (`enabled`, `operator_name`, `location`, `contact_email`).
+> - `config/analytics.yaml` (`./config:/app/config:ro`, gitignored — copy from `config/analytics.sample.yaml`) — YAML config enabling the cookie consent banner and Google Analytics 4 / Tag Manager ID (`G-`, `GT-`, or `GTM-`, falling back to `GA_MEASUREMENT_ID` in `.env`).
+> - `config/legal.yaml` (`./config:/app/config:ro`, gitignored — copy from `config/legal.sample.yaml`) — YAML config for the brief Impressum & Privacy Policy modal (`enabled`, `operator_name`, `location`, `contact_email`).
 > - `./data/nashboard.db` (`./data:/app/data`) — SQLite database stored on your host for easy backups.
 >
 > **Public-safe scheduled mode:** Both **News as List** and **Heatmap** run exclusively on their server schedules. Manual generation endpoints (`POST /api/news/generate`, `POST /api/heatmap/collect`) return `403` publicly unless `ADMIN_API_TOKEN` is set in `.env` and passed in the `X-Admin-Token` header.

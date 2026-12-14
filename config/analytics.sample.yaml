@@ -1,5 +1,6 @@
-# Website Analytics (Google Analytics 4 / Google Tag Manager) & Cookie Consent configuration.
-# Mounted read-only at /app/config/analytics.yaml — edits apply immediately without rebuilding.
+# Sample Website Analytics (Google Analytics 4 / Google Tag Manager) & Cookie Consent configuration.
+# Copy to config/analytics.yaml (gitignored, mounted read-only at /app/config/analytics.yaml).
+# Edits apply immediately without rebuilding the container.
 
 # Master switch for analytics & cookie consent banner.
 # Set to false to hide the cookie banner and disable Google Analytics completely.
@@ -9,4 +10,4 @@ enabled: true
 # or Google Tag Manager container ID ("GTM-XXXXXXXX").
 # Leave empty to fall back to the GA_MEASUREMENT_ID environment variable in .env.
 # Analytics cookies and Google scripts are NEVER loaded until a visitor explicitly accepts cookies.
-ga_measurement_id: "GTM-5GQHQQVK"
+ga_measurement_id: ""

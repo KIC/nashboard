@@ -1,6 +1,8 @@
 .env
 .git
 .github
+config/analytics.yaml
+config/legal.yaml
 memory
 AGENTS.md
 backend/AGENTS.md

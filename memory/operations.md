@@ -43,13 +43,13 @@ Configurable watchlist ratios (`ratios:` list) for the **Ratios** box on the **I
 | `color_saturation_pct` | `3.0` | Daily return (%) at which green/red color intensity reaches 100% |
 | `sector_etfs` | 11 GICS → SPDR | Mapping from GICS sector name to Select Sector SPDR ETF (`XLC`, `XLY`, `XLP`, `XLE`, `XLF`, `XLV`, `XLI`, `XLK`, `XLB`, `XLRE`, `XLU`) |
 
-### `config/analytics.yaml`
+### `config/analytics.yaml` *(gitignored; copy from `config/analytics.sample.yaml`)*
 | Field | Default | Purpose |
 | :--- | :--- | :--- |
 | `enabled` | `true` | Master switch for the GDPR cookie consent banner and Google Analytics / Tag Manager |
-| `ga_measurement_id` | `GTM-5GQHQQVK` | GA4 (`G-...`), Google Tag (`GT-...`), or GTM (`GTM-...`) ID; falls back to `GA_MEASUREMENT_ID` in `.env` when empty |
+| `ga_measurement_id` | `""` | GA4 (`G-...`), Google Tag (`GT-...`), or GTM (`GTM-...`) ID; falls back to `GA_MEASUREMENT_ID` in `.env` when empty |
 
-### `config/legal.yaml`
+### `config/legal.yaml` *(gitignored; copy from `config/legal.sample.yaml`)*
 | Field | Default | Purpose |
 | :--- | :--- | :--- |
 | `enabled` | `true` | Show the `Impressum` & `Privacy` modal links in the footer and cookie banner |
