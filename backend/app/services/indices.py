@@ -59,6 +59,7 @@ def compute_up_bars(
     raw_bars: list[dict[str, Any]],
     percentile: float = 95.0,
     return_mode: Literal["close_to_close", "open_to_close"] = "close_to_close",
+    initial_prev_close: float | None = None,
 ) -> tuple[list[CandleBar], UpBarStats]:
     """Compute bar returns, up-bar percentile threshold, and flagged biggest up bars."""
     pct_clamped = max(0.0, min(100.0, float(percentile)))
@@ -66,7 +67,7 @@ def compute_up_bars(
     up_returns: list[float] = []
     candidate_bars: list[tuple[dict[str, Any], float]] = []
 
-    prev_close: float | None = None
+    prev_close: float | None = initial_prev_close
     for bar in raw_bars:
         o = float(bar["open"])
         c = float(bar["close"])
@@ -263,6 +264,20 @@ def _normalize_interval(interval: str) -> str:
     return norm if norm in VALID_INTERVALS else "1d"
 
 
+def _ichimoku_warmup_days(
+    tenkan: int,
+    kijun: int,
+    senkou_b: int,
+    displacement: int,
+    interval: str,
+) -> int:
+    """Estimate calendar days of prior history needed so Ichimoku spans are populated at display start."""
+    warmup_bars = max(max(2, tenkan), max(2, kijun), max(2, senkou_b)) + max(1, displacement)
+    if interval == "1wk":
+        return warmup_bars * 7 + 21
+    return int(warmup_bars * 1.6) + 14
+
+
 def _build_history_response(
     raw_bars: list[dict[str, Any]],
     *,
@@ -278,20 +293,58 @@ def _build_history_response(
     kijun: int,
     senkou_b: int,
     displacement: int,
+    display_start_iso: str | None = None,
 ) -> IndexHistoryResponse:
+    if display_start_iso is not None:
+        warmup_bars = [b for b in raw_bars if b["time"] < display_start_iso]
+        display_bars = [b for b in raw_bars if b["time"] >= display_start_iso]
+        initial_prev = float(warmup_bars[-1]["close"]) if warmup_bars else None
+    else:
+        display_bars = raw_bars
+        initial_prev = None
+
     candle_bars, up_bars = compute_up_bars(
-        raw_bars=raw_bars,
+        raw_bars=display_bars,
         percentile=percentile,
         return_mode=return_mode,
+        initial_prev_close=initial_prev,
     )
-    ichimoku = compute_ichimoku(
-        raw_bars=raw_bars,
-        tenkan=max(2, tenkan),
-        kijun=max(2, kijun),
-        senkou_b=max(2, senkou_b),
-        displacement=max(1, displacement),
-        interval=interval,
-    )
+    eff_tenkan = max(2, tenkan)
+    eff_kijun = max(2, kijun)
+    eff_senkou_b = max(2, senkou_b)
+    eff_displacement = max(1, displacement)
+    if display_start_iso is not None and not display_bars:
+        ichimoku = compute_ichimoku(
+            raw_bars=[],
+            tenkan=eff_tenkan,
+            kijun=eff_kijun,
+            senkou_b=eff_senkou_b,
+            displacement=eff_displacement,
+            interval=interval,
+        )
+    else:
+        ichimoku = compute_ichimoku(
+            raw_bars=raw_bars,
+            tenkan=eff_tenkan,
+            kijun=eff_kijun,
+            senkou_b=eff_senkou_b,
+            displacement=eff_displacement,
+            interval=interval,
+        )
+        if display_start_iso is not None and display_bars:
+            cutoff_time = display_bars[0]["time"]
+            ichimoku = IchimokuPayload(
+                tenkan=ichimoku.tenkan,
+                kijun=ichimoku.kijun,
+                senkou_b=ichimoku.senkou_b,
+                displacement=ichimoku.displacement,
+                tenkan_sen=[p for p in ichimoku.tenkan_sen if p.time >= cutoff_time],
+                kijun_sen=[p for p in ichimoku.kijun_sen if p.time >= cutoff_time],
+                chikou_span=[p for p in ichimoku.chikou_span if p.time >= cutoff_time],
+                senkou_a=[p for p in ichimoku.senkou_a if p.time >= cutoff_time],
+                senkou_b_line=[p for p in ichimoku.senkou_b_line if p.time >= cutoff_time],
+                cloud=[p for p in ichimoku.cloud if p.time >= cutoff_time],
+            )
     return IndexHistoryResponse(
         symbol=symbol,
         name=name,

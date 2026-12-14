@@ -1,7 +1,7 @@
 # Domain: World Indices & Volatility (Tabs 3 & 4)
 
 ## Shared Incremental Persistence (`backend/app/services/market_store.py`)
-- Both **Indices** and **Volatility** share `market_bars`, `market_sync_state` (guarded by loop-scoped per-`(symbol, interval)` `asyncio.Lock`), and unified period normalization (`3mo`, `6mo`, `1y`, `2y`, `5y`, `max` via `normalize_period`).
+- Both **Indices** and **Volatility** share `market_bars`, `market_sync_state` (guarded by loop-scoped per-`(symbol, interval)` `asyncio.Lock`), and unified period normalization (`1mo`, `3mo`, `6mo`, `1y`, `2y`, `3y`, `5y`, `max` via `normalize_period`).
 - `get_incremental_bars(db_path, symbol, period, interval, ttl_seconds, extra_warmup_days)`:
   - Initial seed pulls `5y` (plus `extra_warmup_days` when requested, e.g. `380d` for Volatility) or `max`, and sets `covered_since`.
   - Subsequent restarts / TTL expirations use `needs_recent_delta_sync` (trading-day & weekend freshness gate) and pull **only** `latest_date - 4d` (daily) or `-14d` (weekly) deltas — healing multi-day/week downtime gaps in one contiguous delta without re-fetching full history or unchanged weekend closes.

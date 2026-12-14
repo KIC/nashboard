@@ -43,11 +43,25 @@ Configurable watchlist ratios (`ratios:` list) for the **Ratios** box on the **I
 | `color_saturation_pct` | `3.0` | Daily return (%) at which green/red color intensity reaches 100% |
 | `sector_etfs` | 11 GICS → SPDR | Mapping from GICS sector name to Select Sector SPDR ETF (`XLC`, `XLY`, `XLP`, `XLE`, `XLF`, `XLV`, `XLI`, `XLK`, `XLB`, `XLRE`, `XLU`) |
 
+### `config/analytics.yaml` *(gitignored; copy from `config/analytics.sample.yaml`)*
+| Field | Default | Purpose |
+| :--- | :--- | :--- |
+| `enabled` | `true` | Master switch for the GDPR cookie consent banner and Google Analytics / Tag Manager |
+| `ga_measurement_id` | `""` | GA4 (`G-...`), Google Tag (`GT-...`), or GTM (`GTM-...`) ID; falls back to `GA_MEASUREMENT_ID` in `.env` when empty |
+
+### `config/legal.yaml` *(gitignored; copy from `config/legal.sample.yaml`)*
+| Field | Default | Purpose |
+| :--- | :--- | :--- |
+| `enabled` | `true` | Show the `Impressum` & `Privacy` modal links in the footer and cookie banner |
+| `operator_name` | `""` | Optional operator name shown in the Impressum |
+| `location` | `Switzerland` | Brief location shown in the Impressum & Privacy notice |
+| `contact_email` | `""` | Optional contact email shown in the Impressum & Privacy notice |
+
 ## Environment Variables (`.env`)
 See `.env.example` for template keys (never commit or inspect `.env` in logs):
 - `OR_API_KEY` — OpenRouter API key (enables schedulers & `web_search`).
 - `ADMIN_API_TOKEN` — Optional secret enabling `X-Admin-Token` access to `POST /api/news/generate`, `POST /api/heatmap/collect`, and `POST /api/sp500/sync` (when empty, all three endpoints return `403`).
-- `DB_PATH`, `NEWS_PROMPT_PATH`, `NEWS_CONFIG_PATH`, `HEATMAP_CONFIG_PATH`, `RATIOS_CONFIG_PATH`, `SP500_CONFIG_PATH`, `STATIC_DIR`, `INDEX_CACHE_TTL_SECONDS`.
+- `DB_PATH`, `NEWS_PROMPT_PATH`, `NEWS_CONFIG_PATH`, `HEATMAP_CONFIG_PATH`, `RATIOS_CONFIG_PATH`, `SP500_CONFIG_PATH`, `ANALYTICS_CONFIG_PATH`, `LEGAL_CONFIG_PATH`, `GA_MEASUREMENT_ID`, `STATIC_DIR`, `INDEX_CACHE_TTL_SECONDS`.
 
 ## Persistence & Backups (`./data:/app/data`)
 - `./data/nashboard.db` (+ `-wal` / `-shm`) is bind-mounted on the host. Back up safely using SQLite's online backup (`sqlite3 data/nashboard.db ".backup 'backup.db'"`).

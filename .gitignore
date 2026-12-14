@@ -3,6 +3,10 @@
 .env.*
 !.env.example
 
+# Local deployment-specific config overrides
+config/analytics.yaml
+config/legal.yaml
+
 # Persistent runtime data & SQLite
 data/
 *.db

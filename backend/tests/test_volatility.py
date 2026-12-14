@@ -185,12 +185,15 @@ def test_volatility_supports_all_world_index_periods(tmp_path: Path, monkeypatch
     init_db(settings.resolved_db_path)
 
     expected = {
+        "1m": "1mo",
+        "1mo": "1mo",
         "3m": "3mo",
         "3mo": "3mo",
         "6m": "6mo",
         "6mo": "6mo",
         "1y": "1y",
         "2y": "2y",
+        "3y": "3y",
         "5y": "5y",
         "max": "max",
     }

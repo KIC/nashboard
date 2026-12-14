@@ -9,6 +9,18 @@ class HealthResponse(BaseModel):
     default_model: str
 
 
+class AnalyticsConfigResponse(BaseModel):
+    enabled: bool = True
+    ga_measurement_id: str | None = None
+
+
+class LegalConfigResponse(BaseModel):
+    enabled: bool = True
+    operator_name: str = ""
+    location: str = "Switzerland"
+    contact_email: str = ""
+
+
 # --- News as List ---
 
 class Citation(BaseModel):
