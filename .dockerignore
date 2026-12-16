@@ -4,6 +4,7 @@
 config/analytics.yaml
 config/legal.yaml
 memory
+research
 AGENTS.md
 backend/AGENTS.md
 frontend/AGENTS.md

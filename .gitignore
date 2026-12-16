@@ -29,3 +29,21 @@ frontend/dist/
 .DS_Store
 *.log
 .pnpm-store/
+*scratch*
+
+# Research environments, caches, regenerable outputs & binary ML artifacts
+research/**/.venv/
+research/**/cache/
+research/**/results/
+research/**/catboost_info/
+research/**/*.parquet
+research/**/*.feather
+research/**/*.pkl
+research/**/*.pickle
+research/**/*.joblib
+research/**/*.pt
+research/**/*.pth
+research/**/*.h5
+research/**/*.npy
+research/**/*.npz
+
