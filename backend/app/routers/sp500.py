@@ -8,6 +8,7 @@ from app.models import (
     Sp500ConfigResponse,
     Sp500HeatmapResponse,
     Sp500HistoryResponse,
+    Sp500SectorRotationResponse,
     Sp500StockDetailResponse,
     Sp500SyncStatus,
 )
@@ -15,6 +16,7 @@ from app.routers.indices import HistoryQueryParams
 from app.security import require_admin_token
 from app.services.http_cache import build_cached_json_response
 from app.services.scheduler import compute_schedule_slots
+from app.services.sector_rotation import get_sp500_sector_rotation_payload
 from app.services.sp500 import (
     get_sp500_heatmap_payload,
     get_sp500_history_payload,
@@ -94,6 +96,18 @@ def api_sp500_history(
         history_timeframe=history_timeframe,
         include_sectors=include_sectors,
         include_tickers=include_tickers,
+    )
+    return build_cached_json_response(payload, request.headers.get("accept-encoding"))
+
+
+@router.get("/sector-rotation", response_model=Sp500SectorRotationResponse)
+def api_sp500_sector_rotation(
+    request: Request,
+    horizon: str = Query(default="3m"),
+):
+    payload = get_sp500_sector_rotation_payload(
+        settings=get_settings(),
+        horizon=horizon,
     )
     return build_cached_json_response(payload, request.headers.get("accept-encoding"))
 

@@ -467,3 +467,71 @@ export interface Sp500StockDetailResponse {
   timeframe: string;
   bars: Sp500StockDailyBar[];
 }
+
+export interface SectorRotationDriver {
+  name: string;
+  label: string;
+  category: "flow" | "price";
+  z_score: number;
+  contribution: number;
+}
+
+export interface SectorRotationItem {
+  rank: number;
+  sector: string;
+  etf_symbol?: string | null;
+  stock_count: number;
+  signal: "overweight" | "neutral" | "underweight";
+  composite_score: number;
+  expected_excess_pct: number;
+  flow_score: number;
+  price_score: number;
+  dollar_flow_share_pct: number;
+  dollar_flow_share_delta_pct: number;
+  net_to_gross_flow_pct: number;
+  flow_breadth_pct: number;
+  cmf_63: number;
+  trailing_return_pct: number;
+  trailing_vol_pct: number;
+  rank_change_1m?: number | null;
+  top_drivers: SectorRotationDriver[];
+}
+
+export interface SectorRotationBacktestPoint {
+  day: string;
+  ls_equity: number;
+  lo_top3_equity: number;
+  ew_bench_equity: number;
+}
+
+export interface SectorRotationValidationStats {
+  oos_start_date: string | null;
+  oos_end_date: string | null;
+  oos_years: number;
+  mean_rank_ic: number;
+  ic_t_stat: number;
+  ls_top3_net_sharpe: number;
+  ls_top3_ann_ret_pct: number;
+  ls_top3_max_dd_pct: number;
+  ls_sharpe_recent?: number | null;
+  lo_top3_info_ratio: number;
+  lo_top3_ann_ret_pct: number;
+  ew_bench_ann_ret_pct: number;
+  price_only_ls_sharpe: number;
+  flow_only_ls_sharpe: number;
+}
+
+export interface Sp500SectorRotationResponse {
+  horizon: string;
+  horizon_days: number;
+  model_name: string;
+  as_of_date: string | null;
+  excluded_partial_date: string | null;
+  train_start_date: string | null;
+  train_end_date: string | null;
+  train_samples: number;
+  sectors: SectorRotationItem[];
+  validation: SectorRotationValidationStats | null;
+  backtest_curve: SectorRotationBacktestPoint[];
+  sync_status: Sp500SyncStatus;
+}

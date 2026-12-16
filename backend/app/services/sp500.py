@@ -112,11 +112,14 @@ _SP500_HTTP_CACHE = BoundedPayloadCache(max_size=64)
 
 def clear_sp500_caches() -> None:
     """Clear in-memory S&P 500 ranked, history, sector, and HTTP payload caches."""
+    from app.services.sector_rotation import clear_sector_rotation_caches
+
     with _CACHE_LOCK:
         _RANKED_CACHE.clear()
         _HISTORY_CACHE.clear()
         _SECTOR_DAILY_CACHE.clear()
     _SP500_HTTP_CACHE.clear()
+    clear_sector_rotation_caches()
 
 
 def _sync_data_version(sync_status: Sp500SyncStatus) -> tuple[Any, ...]:
@@ -770,7 +773,9 @@ def _mark_bars_covered(db_path: Path, symbols: list[str], covered_since: str) ->
 
 
 def warm_sp500_caches(settings: Settings) -> None:
-    """Pre-warm default 3D S&P 500 heatmap and 3M streamgraph caches."""
+    """Pre-warm default 3D S&P 500 heatmap, 3M streamgraph, and Track B sector rotation caches."""
+    from app.services.sector_rotation import get_sp500_sector_rotation_payload
+
     get_sp500_heatmap_payload(settings, timeframe="3d")
     get_sp500_history_payload(
         settings,
@@ -788,6 +793,8 @@ def warm_sp500_caches(settings: Settings) -> None:
         include_sectors=True,
         include_tickers=False,
     )
+    get_sp500_sector_rotation_payload(settings, horizon="3m")
+    get_sp500_sector_rotation_payload(settings, horizon="6m")
 
 
 async def sync_sp500_data(settings: Settings, force: bool = False) -> Sp500SyncStatus:
