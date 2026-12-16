@@ -925,12 +925,6 @@ export default function Sp500Tab() {
         )}
       </section>
 
-      {/* GICS Sector Rotation Predictor */}
-      <SectorRotationPredictor
-        selectedSector={chartTarget?.kind === "sector" ? chartTarget.sector : null}
-        onSelectSector={handleSelectSectorForChart}
-      />
-
       {/* Selected Symbol or Sector ETF Candlestick + Ichimoku Chart */}
       {chartTarget && (
         <section ref={chartSectionRef} className="space-y-4">
@@ -1081,6 +1075,12 @@ export default function Sp500Tab() {
         </section>
       )}
 
+      {/* GICS Sector Rotation Predictor */}
+      <SectorRotationPredictor
+        selectedSector={chartTarget?.kind === "sector" ? chartTarget.sector : null}
+        onSelectSector={handleSelectSectorForChart}
+      />
+
       <ChartGuideCard
         sections={[
           {
@@ -1111,6 +1111,19 @@ export default function Sp500Tab() {
             body: (
               <>
                 Combines <strong className="text-slate-800 dark:text-slate-200">PLS(2) + Ridge(α=50)</strong> over share-drift-free sector $ flow share, Chaikin Money Flow, flow breadth, and sector momentum across <code className="font-mono text-[11px]">1M–1Y</code> horizons. All out-of-sample metrics use purged expanding-window walk-forward folds with a 1-day execution lag and 5 bps ETF transaction costs. Click any sector row or Overweight/Underweight card to load its Sector SPDR ETF Candlestick &amp; Ichimoku chart.
+              </>
+            ),
+          },
+          {
+            title: "Disclaimer — Not Financial or Trading Advice",
+            body: (
+              <>
+                All S&amp;P 500 flow metrics and the sector rotation model are automated statistical
+                outputs based solely on historical market data, provided strictly for informational
+                and research purposes. Nothing here constitutes investment advice, a recommendation,
+                or a solicitation to buy, sell, or hold any security or ETF. Historical and
+                walk-forward backtested results do not guarantee future performance; you are solely
+                responsible for your own investment decisions.
               </>
             ),
           },

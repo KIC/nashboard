@@ -3,7 +3,6 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Compass,
-  Info,
   LineChart,
   Minus,
   ShieldCheck,
@@ -330,7 +329,10 @@ export default function SectorRotationPredictor({
           <p className="text-xs text-slate-600 dark:text-slate-400">
             Strictly share-drift-free sector $ flow share, CMF, breadth, &amp; momentum forecasts
             with purged walk-forward out-of-sample validation. Click any sector or ETF to inspect
-            its chart below.
+            its chart above.{" "}
+            <span className="text-slate-500 dark:text-slate-500">
+              Statistical research model only — not financial advice; see disclaimer below.
+            </span>
           </p>
         </div>
 
@@ -734,19 +736,6 @@ export default function SectorRotationPredictor({
         </LoadingOverlay>
       )}
 
-      <div className="flex items-start gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0b0f19]/80 px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-        <Info className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-400 dark:text-slate-500" />
-        <p>
-          <strong className="font-semibold text-slate-700 dark:text-slate-300">
-            Disclaimer — Not Financial or Trading Advice:
-          </strong>{" "}
-          This is an automated statistical model based solely on historical S&amp;P 500 money-flow
-          and price data, provided strictly for informational and research purposes. Nothing here
-          constitutes investment advice, a recommendation, or a solicitation to buy, sell, or hold
-          any security or ETF. Historical and walk-forward backtested results do not guarantee
-          future performance; you are solely responsible for your own investment decisions.
-        </p>
-      </div>
     </section>
   );
 }
