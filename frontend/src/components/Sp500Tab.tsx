@@ -33,6 +33,7 @@ import { usePrefersDark } from "../hooks/useTheme";
 import CandlestickIchimokuPanel, { type PeriodOption } from "./CandlestickIchimokuPanel";
 import ChartGuideCard from "./ChartGuideCard";
 import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
+import SectorRotationPredictor from "./SectorRotationPredictor";
 import SegmentedControl from "./SegmentedControl";
 import Sp500Treemap from "./Sp500Treemap";
 import Streamgraph, { type StreamgraphSeries } from "./Streamgraph";
@@ -924,6 +925,12 @@ export default function Sp500Tab() {
         )}
       </section>
 
+      {/* GICS Sector Rotation Predictor */}
+      <SectorRotationPredictor
+        selectedSector={chartTarget?.kind === "sector" ? chartTarget.sector : null}
+        onSelectSector={handleSelectSectorForChart}
+      />
+
       {/* Selected Symbol or Sector ETF Candlestick + Ichimoku Chart */}
       {chartTarget && (
         <section ref={chartSectionRef} className="space-y-4">
@@ -1096,6 +1103,14 @@ export default function Sp500Tab() {
                 Plots the top-ranked (or pinned) tickers or GICS sectors over the chosen chart timeframe and moving-average window.{" "}
                 <strong className="text-slate-800 dark:text-slate-200">Ribbon thickness</strong> = rolling MA of daily $ volume as % of market cap;{" "}
                 <strong className="text-slate-800 dark:text-slate-200">color</strong> = volume-weighted daily return. Steady green indicates persistent supportive inflows, steady red indicates sustained distribution, and wide mixed red/slate/green bands highlight heavy two-way churn (&ldquo;disbelief&rdquo;). Click any ribbon or legend pill (including in <strong className="text-slate-800 dark:text-slate-200">By Sectors</strong> mode) to load that stock or Select Sector SPDR ETF&apos;s Candlestick &amp; Ichimoku chart below.
+              </>
+            ),
+          },
+          {
+            title: "GICS Sector Rotation Predictor",
+            body: (
+              <>
+                Combines <strong className="text-slate-800 dark:text-slate-200">PLS(2) + Ridge(α=50)</strong> over share-drift-free sector $ flow share, Chaikin Money Flow, flow breadth, and sector momentum across <code className="font-mono text-[11px]">1M–1Y</code> horizons. All out-of-sample metrics use purged expanding-window walk-forward folds with a 1-day execution lag and 5 bps ETF transaction costs. Click any sector row or Overweight/Underweight card to load its Sector SPDR ETF Candlestick &amp; Ichimoku chart.
               </>
             ),
           },

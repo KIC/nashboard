@@ -1,0 +1,752 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Compass,
+  Info,
+  LineChart,
+  Minus,
+  ShieldCheck,
+} from "lucide-react";
+import { api } from "../api/client";
+import type {
+  SectorRotationBacktestPoint,
+  SectorRotationItem,
+  Sp500SectorRotationResponse,
+} from "../types";
+import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
+import SegmentedControl from "./SegmentedControl";
+
+type RotationHorizon = "1m" | "3m" | "6m" | "1y";
+
+const HORIZON_OPTIONS: Array<{ id: RotationHorizon; label: string }> = [
+  { id: "1m", label: "1M" },
+  { id: "3m", label: "3M" },
+  { id: "6m", label: "6M" },
+  { id: "1y", label: "1Y" },
+];
+
+interface SectorRotationPredictorProps {
+  selectedSector: string | null;
+  onSelectSector: (sector: string, scrollIntoView?: boolean) => void;
+}
+
+function fmtSigned(val: number, digits = 2, suffix = ""): string {
+  return `${val >= 0 ? "+" : ""}${val.toFixed(digits)}${suffix}`;
+}
+
+function signalBadgeClass(sig: SectorRotationItem["signal"]): string {
+  if (sig === "overweight") {
+    return "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+  }
+  if (sig === "underweight") {
+    return "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300";
+  }
+  return "border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300";
+}
+
+function signalLabel(sig: SectorRotationItem["signal"]): string {
+  if (sig === "overweight") return "Overweight";
+  if (sig === "underweight") return "Underweight";
+  return "Neutral";
+}
+
+function RankDeltaBadge({ delta }: { delta?: number | null }) {
+  if (delta === undefined || delta === null) {
+    return <span className="text-[10px] text-slate-400">—</span>;
+  }
+  if (delta > 0) {
+    return (
+      <span
+        title={`Up ${delta} rank(s) vs 1M ago`}
+        className="inline-flex items-center gap-0.5 text-[10px] font-mono font-semibold text-emerald-600 dark:text-emerald-400"
+      >
+        <ArrowUpRight className="h-3 w-3" />
+        {delta}
+      </span>
+    );
+  }
+  if (delta < 0) {
+    return (
+      <span
+        title={`Down ${Math.abs(delta)} rank(s) vs 1M ago`}
+        className="inline-flex items-center gap-0.5 text-[10px] font-mono font-semibold text-rose-600 dark:text-rose-400"
+      >
+        <ArrowDownRight className="h-3 w-3" />
+        {Math.abs(delta)}
+      </span>
+    );
+  }
+  return (
+    <span
+      title="Unchanged vs 1M ago"
+      className="inline-flex items-center text-[10px] text-slate-400"
+    >
+      <Minus className="h-2.5 w-2.5" />
+    </span>
+  );
+}
+
+function OosBacktestChart({ points }: { points: SectorRotationBacktestPoint[] }) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+
+  const width = 920;
+  const height = 220;
+  const padL = 46;
+  const padR = 16;
+  const padT = 16;
+  const padB = 26;
+  const innerW = width - padL - padR;
+  const innerH = height - padT - padB;
+
+  const { minVal, maxVal, lsPath, loPath, bmPath, yTicks, xTicks } = useMemo(() => {
+    if (points.length < 2) {
+      return {
+        minVal: 0.8,
+        maxVal: 1.5,
+        lsPath: "",
+        loPath: "",
+        bmPath: "",
+        yTicks: [] as number[],
+        xTicks: [] as Array<{ idx: number; label: string }>,
+      };
+    }
+    let mn = Infinity;
+    let mx = -Infinity;
+    for (const pt of points) {
+      mn = Math.min(mn, pt.ls_equity, pt.lo_top3_equity, pt.ew_bench_equity);
+      mx = Math.max(mx, pt.ls_equity, pt.lo_top3_equity, pt.ew_bench_equity);
+    }
+    const padSpan = Math.max(0.1, (mx - mn) * 0.08);
+    const y0 = Math.max(0.1, mn - padSpan);
+    const y1 = mx + padSpan;
+
+    const toX = (i: number) => padL + (i / (points.length - 1)) * innerW;
+    const toY = (v: number) => padT + innerH - ((v - y0) / (y1 - y0)) * innerH;
+
+    const buildPath = (getter: (p: SectorRotationBacktestPoint) => number) =>
+      points
+        .map((p, i) => `${i === 0 ? "M" : "L"}${toX(i).toFixed(1)},${toY(getter(p)).toFixed(1)}`)
+        .join(" ");
+
+    const yt = [y0, (y0 + y1) / 2, y1];
+    const xtCount = 5;
+    const xt = Array.from({ length: xtCount }, (_, k) => {
+      const idx = Math.round((k / (xtCount - 1)) * (points.length - 1));
+      return { idx, label: points[idx].day.slice(0, 7) };
+    });
+
+    return {
+      minVal: y0,
+      maxVal: y1,
+      lsPath: buildPath((p) => p.ls_equity),
+      loPath: buildPath((p) => p.lo_top3_equity),
+      bmPath: buildPath((p) => p.ew_bench_equity),
+      yTicks: yt,
+      xTicks: xt,
+    };
+  }, [points, innerW, innerH]);
+
+  if (points.length < 2) return null;
+
+  const toX = (i: number) => padL + (i / (points.length - 1)) * innerW;
+  const toY = (v: number) => padT + innerH - ((v - minVal) / (maxVal - minVal)) * innerH;
+  const activePt = hoverIdx !== null ? points[hoverIdx] : points[points.length - 1];
+
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b0f19] p-3 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+            <span className="inline-block h-2 w-4 rounded-sm bg-sky-500" />
+            <span>Top-3 vs Bot-3 L/S Net (5 bps)</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+            <span className="inline-block h-2 w-4 rounded-sm bg-emerald-500" />
+            <span>Top-3 Long-Only</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
+            <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-slate-400" />
+            <span>Equal-Weight 11 Sectors</span>
+          </span>
+        </div>
+        <div className="font-mono text-slate-700 dark:text-slate-300 flex flex-wrap items-center gap-3">
+          <span>{activePt.day}</span>
+          <span className="text-sky-600 dark:text-sky-400">
+            L/S: {activePt.ls_equity.toFixed(2)}x
+          </span>
+          <span className="text-emerald-600 dark:text-emerald-400">
+            Top-3: {activePt.lo_top3_equity.toFixed(2)}x
+          </span>
+          <span className="text-slate-500 dark:text-slate-400">
+            EW: {activePt.ew_bench_equity.toFixed(2)}x
+          </span>
+        </div>
+      </div>
+
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-44 select-none overflow-visible"
+        onMouseMove={(e) => {
+          const rect = svgRef.current?.getBoundingClientRect();
+          if (!rect) return;
+          const relX = ((e.clientX - rect.left) / rect.width) * width;
+          const frac = Math.max(0, Math.min(1, (relX - padL) / innerW));
+          setHoverIdx(Math.round(frac * (points.length - 1)));
+        }}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        {yTicks.map((val, i) => {
+          const y = toY(val);
+          return (
+            <g key={i}>
+              <line
+                x1={padL}
+                x2={width - padR}
+                y1={y}
+                y2={y}
+                stroke="currentColor"
+                className="text-slate-200 dark:text-slate-800"
+                strokeDasharray="3 3"
+              />
+              <text
+                x={padL - 6}
+                y={y + 3}
+                textAnchor="end"
+                className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono"
+              >
+                {val.toFixed(1)}x
+              </text>
+            </g>
+          );
+        })}
+
+        {xTicks.map((xt) => (
+          <text
+            key={xt.idx}
+            x={toX(xt.idx)}
+            y={height - 6}
+            textAnchor="middle"
+            className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono"
+          >
+            {xt.label}
+          </text>
+        ))}
+
+        <path
+          d={bmPath}
+          fill="none"
+          stroke="currentColor"
+          className="text-slate-400 dark:text-slate-500"
+          strokeWidth={1.4}
+          strokeDasharray="4 3"
+        />
+        <path d={loPath} fill="none" stroke="#10b981" strokeWidth={1.7} />
+        <path d={lsPath} fill="none" stroke="#0ea5e9" strokeWidth={2.0} />
+
+        {hoverIdx !== null && (
+          <line
+            x1={toX(hoverIdx)}
+            x2={toX(hoverIdx)}
+            y1={padT}
+            y2={padT + innerH}
+            stroke="currentColor"
+            className="text-slate-400 dark:text-slate-600"
+            strokeWidth={1}
+            strokeDasharray="3 3"
+          />
+        )}
+      </svg>
+    </div>
+  );
+}
+
+export default function SectorRotationPredictor({
+  selectedSector,
+  onSelectSector,
+}: SectorRotationPredictorProps) {
+  const [horizon, setHorizon] = useState<RotationHorizon>("3m");
+  const [data, setData] = useState<Sp500SectorRotationResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [showCurve, setShowCurve] = useState<boolean>(false);
+  const reqIdRef = useRef(0);
+
+  useEffect(() => {
+    const reqId = ++reqIdRef.current;
+    setError(null);
+    setLoading(true);
+    api
+      .getSp500SectorRotation(horizon)
+      .then((res) => {
+        if (reqId === reqIdRef.current) setData(res);
+      })
+      .catch((err) => {
+        if (reqId === reqIdRef.current) {
+          setError(
+            err instanceof Error ? err.message : "Failed to compute sector rotation predictions"
+          );
+        }
+      })
+      .finally(() => {
+        if (reqId === reqIdRef.current) setLoading(false);
+      });
+    return () => {
+      reqIdRef.current++;
+    };
+  }, [horizon]);
+
+  const overweight = useMemo(
+    () => (data?.sectors ?? []).filter((s) => s.signal === "overweight"),
+    [data]
+  );
+  const underweight = useMemo(
+    () => (data?.sectors ?? []).filter((s) => s.signal === "underweight"),
+    [data]
+  );
+
+  const val = data?.validation ?? null;
+  const maxAbsScore = useMemo(() => {
+    const vals = (data?.sectors ?? []).map((s) => Math.abs(s.composite_score));
+    return Math.max(1.5, ...vals);
+  }, [data]);
+
+  return (
+    <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-3.5 sm:p-5 space-y-4">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Compass className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              GICS Sector Rotation Predictor
+            </h3>
+            <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+              {data?.model_name ?? "PLS(2) + Ridge(α=50) · Price+Flow"}
+            </span>
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Strictly share-drift-free sector $ flow share, CMF, breadth, &amp; momentum forecasts
+            with purged walk-forward out-of-sample validation. Click any sector or ETF to inspect
+            its chart below.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          {data?.as_of_date && (
+            <span
+              title={
+                data.excluded_partial_date
+                  ? `Excluded partial intraday bar ${data.excluded_partial_date}`
+                  : `Trained causally on ${data.train_start_date} → ${data.train_end_date} (${data.train_samples.toLocaleString()} sector-dates)`
+              }
+              className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] px-2.5 py-1 text-[11px] font-mono text-slate-600 dark:text-slate-400"
+            >
+              As of {data.as_of_date}
+              {data.excluded_partial_date ? " · EOD clean" : ""}
+            </span>
+          )}
+
+          <SegmentedControl
+            value={horizon}
+            onChange={setHorizon}
+            options={HORIZON_OPTIONS}
+          />
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-700 dark:text-rose-200">
+          {error}
+        </div>
+      )}
+
+      {loading && !data ? (
+        <LoadingSpinner
+          size="md"
+          label="Training causal sector rotation model..."
+          className="h-[220px]"
+        />
+      ) : (
+        <LoadingOverlay
+          loading={loading}
+          label="Updating sector rotation forecast..."
+          className="space-y-4"
+        >
+          {!data || data.sectors.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+              Insufficient S&amp;P 500 historical bar depth yet to train the{" "}
+              {horizon.toUpperCase()} sector rotation model (requires ≥ 1 year of multi-sector daily
+              bars).
+            </div>
+          ) : (
+            <>
+              {/* Walk-forward OOS Validation Strip */}
+              {val && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] p-3">
+                    <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-500">
+                      <span>OOS Top-3 vs Bot-3 Net Sharpe</span>
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
+                        {val.ls_top3_net_sharpe.toFixed(2)}
+                      </span>
+                      <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+                        {fmtSigned(val.ls_top3_ann_ret_pct, 1, "%/yr")}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono">
+                      vs Price {val.price_only_ls_sharpe.toFixed(2)} · Flow{" "}
+                      {val.flow_only_ls_sharpe.toFixed(2)} (5 bps)
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                      Long-Only Top-3 Info Ratio
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
+                        {val.lo_top3_info_ratio.toFixed(2)}
+                      </span>
+                      <span className="text-[11px] font-mono text-sky-600 dark:text-sky-400">
+                        {val.lo_top3_ann_ret_pct.toFixed(1)}% vs {val.ew_bench_ann_ret_pct.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                      Top-3 ETFs vs Equal-Weight 11 Sectors
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                      Purged OOS Rank IC
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
+                        {fmtSigned(val.mean_rank_ic, 3)}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                        HAC t = {val.ic_t_stat.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                      {val.oos_years}y purged OOS ({val.oos_start_date?.slice(0, 4)}–
+                      {val.oos_end_date?.slice(0, 4)})
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500">
+                      2020+ Sharpe &amp; Max DD
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
+                        {val.ls_sharpe_recent !== null && val.ls_sharpe_recent !== undefined
+                          ? val.ls_sharpe_recent.toFixed(2)
+                          : "—"}
+                      </span>
+                      <span className="text-[11px] font-mono text-rose-600 dark:text-rose-400">
+                        DD {val.ls_top3_max_dd_pct.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                      1d execution lag · 20d overlapping tranches
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Top 3 Overweight vs Bottom 3 Underweight Basket Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                      Top 3 Overweight ({data.horizon.toUpperCase()} / {data.horizon_days}d)
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Click to inspect ETF chart
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {overweight.map((item) => (
+                      <button
+                        key={item.sector}
+                        type="button"
+                        onClick={() => onSelectSector(item.sector, true)}
+                        className={`text-left rounded-lg border p-2.5 transition ${
+                          selectedSector === item.sector
+                            ? "border-sky-500 bg-sky-500/10"
+                            : "border-emerald-500/25 bg-white/80 dark:bg-[#0b0f19]/90 hover:border-emerald-500/60"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100">
+                            #{item.rank} {item.etf_symbol ?? ""}
+                          </span>
+                          <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                            {fmtSigned(item.expected_excess_pct, 2, "%")}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">
+                          {item.sector}
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono text-slate-500">
+                          <span>Flow {fmtSigned(item.flow_score, 1)}</span>
+                          <span>Px {fmtSigned(item.price_score, 1)}</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-3 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-rose-700 dark:text-rose-300">
+                      Bottom 3 Underweight ({data.horizon.toUpperCase()} / {data.horizon_days}d)
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Short leg / underweight candidates
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {underweight.map((item) => (
+                      <button
+                        key={item.sector}
+                        type="button"
+                        onClick={() => onSelectSector(item.sector, true)}
+                        className={`text-left rounded-lg border p-2.5 transition ${
+                          selectedSector === item.sector
+                            ? "border-sky-500 bg-sky-500/10"
+                            : "border-rose-500/25 bg-white/80 dark:bg-[#0b0f19]/90 hover:border-rose-500/60"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100">
+                            #{item.rank} {item.etf_symbol ?? ""}
+                          </span>
+                          <span className="font-mono text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                            {fmtSigned(item.expected_excess_pct, 2, "%")}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">
+                          {item.sector}
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono text-slate-500">
+                          <span>Flow {fmtSigned(item.flow_score, 1)}</span>
+                          <span>Px {fmtSigned(item.price_score, 1)}</span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Full 11-Sector Ranking Table */}
+              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 dark:bg-[#0b0f19] border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
+                      <th className="px-3 py-2 font-semibold w-16">Rank</th>
+                      <th className="px-3 py-2 font-semibold min-w-[180px]">GICS Sector / ETF</th>
+                      <th className="px-3 py-2 font-semibold">Signal</th>
+                      <th className="px-3 py-2 font-semibold min-w-[140px]">Score (z)</th>
+                      <th className="px-3 py-2 font-semibold text-right">Est. Excess</th>
+                      <th className="px-3 py-2 font-semibold text-right">Flow / Px</th>
+                      <th className="px-3 py-2 font-semibold text-right">63d $ Share</th>
+                      <th className="px-3 py-2 font-semibold text-right">Net Flow</th>
+                      <th className="px-3 py-2 font-semibold text-right">CMF 63d</th>
+                      <th className="px-3 py-2 font-semibold min-w-[200px]">Top Drivers</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/70">
+                    {data.sectors.map((item) => {
+                      const barPct = Math.min(100, (Math.abs(item.composite_score) / maxAbsScore) * 100);
+                      const isSelected = selectedSector === item.sector;
+                      return (
+                        <tr
+                          key={item.sector}
+                          onClick={() => onSelectSector(item.sector, true)}
+                          className={`cursor-pointer transition ${
+                            isSelected
+                              ? "bg-sky-500/10"
+                              : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                          }`}
+                        >
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-1.5 font-mono">
+                              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                                #{item.rank}
+                              </span>
+                              <RankDeltaBadge delta={item.rank_change_1m} />
+                            </div>
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-2">
+                              {item.etf_symbol && (
+                                <span className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-sky-700 dark:text-sky-300">
+                                  {item.etf_symbol}
+                                </span>
+                              )}
+                              <span className="font-medium text-slate-900 dark:text-slate-100">
+                                {item.sector}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2">
+                            <span
+                              className={`inline-block rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium ${signalBadgeClass(
+                                item.signal
+                              )}`}
+                            >
+                              {signalLabel(item.signal)}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-2">
+                              <div className="relative h-2 w-20 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                                <div className="absolute left-1/2 top-0 bottom-0 w-px bg-slate-400/60" />
+                                <div
+                                  className={`absolute top-0 bottom-0 rounded-full ${
+                                    item.composite_score >= 0 ? "bg-emerald-500" : "bg-rose-500"
+                                  }`}
+                                  style={
+                                    item.composite_score >= 0
+                                      ? { left: "50%", width: `${barPct / 2}%` }
+                                      : { right: "50%", width: `${barPct / 2}%` }
+                                  }
+                                />
+                              </div>
+                              <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 w-10 text-right">
+                                {fmtSigned(item.composite_score, 2)}
+                              </span>
+                            </div>
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right font-mono font-semibold ${
+                              item.expected_excess_pct >= 0
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            {fmtSigned(item.expected_excess_pct, 2, "%")}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                            <span
+                              className={
+                                item.flow_score >= 0
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-rose-600 dark:text-rose-400"
+                              }
+                            >
+                              {fmtSigned(item.flow_score, 1)}
+                            </span>
+                            {" / "}
+                            <span
+                              className={
+                                item.price_score >= 0
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-rose-600 dark:text-rose-400"
+                              }
+                            >
+                              {fmtSigned(item.price_score, 1)}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-[11px]">
+                            <span className="text-slate-800 dark:text-slate-200">
+                              {item.dollar_flow_share_pct.toFixed(1)}%
+                            </span>{" "}
+                            <span
+                              className={
+                                item.dollar_flow_share_delta_pct >= 0
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-rose-600 dark:text-rose-400"
+                              }
+                            >
+                              ({fmtSigned(item.dollar_flow_share_delta_pct, 2)})
+                            </span>
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right font-mono text-[11px] ${
+                              item.net_to_gross_flow_pct >= 0
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            {fmtSigned(item.net_to_gross_flow_pct, 1, "%")}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                            {fmtSigned(item.cmf_63, 2)}
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex flex-wrap gap-1">
+                              {item.top_drivers.slice(0, 2).map((d) => (
+                                <span
+                                  key={d.name}
+                                  title={`${d.label} (z=${fmtSigned(d.z_score, 2)}, contrib=${fmtSigned(
+                                    d.contribution,
+                                    2,
+                                    "%"
+                                  )})`}
+                                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                                    d.contribution >= 0
+                                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                      : "bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                                  }`}
+                                >
+                                  <span>{d.label}</span>
+                                  <span>{fmtSigned(d.contribution, 1, "%")}</span>
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Optional Purged OOS Backtest Curve Toggle */}
+              {data.backtest_curve.length > 1 && (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowCurve((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f19] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-600 transition"
+                  >
+                    <LineChart className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                    <span>
+                      {showCurve
+                        ? "Hide Walk-Forward OOS Equity Curve"
+                        : "Show Walk-Forward OOS Equity Curve"}
+                    </span>
+                  </button>
+                  {showCurve && <OosBacktestChart points={data.backtest_curve} />}
+                </div>
+              )}
+            </>
+          )}
+        </LoadingOverlay>
+      )}
+
+      <div className="flex items-start gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0b0f19]/80 px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+        <Info className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-400 dark:text-slate-500" />
+        <p>
+          <strong className="font-semibold text-slate-700 dark:text-slate-300">
+            Disclaimer — Not Financial or Trading Advice:
+          </strong>{" "}
+          This is an automated statistical model based solely on historical S&amp;P 500 money-flow
+          and price data, provided strictly for informational and research purposes. Nothing here
+          constitutes investment advice, a recommendation, or a solicitation to buy, sell, or hold
+          any security or ETF. Historical and walk-forward backtested results do not guarantee
+          future performance; you are solely responsible for your own investment decisions.
+        </p>
+      </div>
+    </section>
+  );
+}

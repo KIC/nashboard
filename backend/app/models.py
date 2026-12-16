@@ -481,3 +481,71 @@ class Sp500StockDetailResponse(BaseModel):
     timeframe: str
     bars: list[Sp500StockDailyBar]
 
+
+class SectorRotationDriver(BaseModel):
+    name: str
+    label: str
+    category: Literal["flow", "price"]
+    z_score: float
+    contribution: float
+
+
+class SectorRotationItem(BaseModel):
+    rank: int
+    sector: str
+    etf_symbol: str | None = None
+    stock_count: int
+    signal: Literal["overweight", "neutral", "underweight"]
+    composite_score: float
+    expected_excess_pct: float
+    flow_score: float
+    price_score: float
+    dollar_flow_share_pct: float
+    dollar_flow_share_delta_pct: float
+    net_to_gross_flow_pct: float
+    flow_breadth_pct: float
+    cmf_63: float
+    trailing_return_pct: float
+    trailing_vol_pct: float
+    rank_change_1m: int | None = None
+    top_drivers: list[SectorRotationDriver] = []
+
+
+class SectorRotationBacktestPoint(BaseModel):
+    day: str
+    ls_equity: float
+    lo_top3_equity: float
+    ew_bench_equity: float
+
+
+class SectorRotationValidationStats(BaseModel):
+    oos_start_date: str | None = None
+    oos_end_date: str | None = None
+    oos_years: float
+    mean_rank_ic: float
+    ic_t_stat: float
+    ls_top3_net_sharpe: float
+    ls_top3_ann_ret_pct: float
+    ls_top3_max_dd_pct: float
+    ls_sharpe_recent: float | None = None
+    lo_top3_info_ratio: float
+    lo_top3_ann_ret_pct: float
+    ew_bench_ann_ret_pct: float
+    price_only_ls_sharpe: float
+    flow_only_ls_sharpe: float
+
+
+class Sp500SectorRotationResponse(BaseModel):
+    horizon: str
+    horizon_days: int
+    model_name: str
+    as_of_date: str | None = None
+    excluded_partial_date: str | None = None
+    train_start_date: str | None = None
+    train_end_date: str | None = None
+    train_samples: int = 0
+    sectors: list[SectorRotationItem] = []
+    validation: SectorRotationValidationStats | None = None
+    backtest_curve: list[SectorRotationBacktestPoint] = []
+    sync_status: Sp500SyncStatus
+

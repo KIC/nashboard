@@ -16,6 +16,7 @@ import type {
   Sp500ConfigResponse,
   Sp500HeatmapResponse,
   Sp500HistoryResponse,
+  Sp500SectorRotationResponse,
   Sp500StockDetailResponse,
   VolatilityOverviewResponse,
 } from "../types";
@@ -219,5 +220,9 @@ export const api = {
   getSp500SectorHistory: (params: HistoryQueryParams & { sector: string }) =>
     requestJson<IndexHistoryResponse>(
       `/api/sp500/sector/${encodeURIComponent(params.sector)}/history?${buildHistoryQuery(params)}`
+    ),
+  getSp500SectorRotation: (horizon: string) =>
+    requestJson<Sp500SectorRotationResponse>(
+      `/api/sp500/sector-rotation?horizon=${encodeURIComponent(horizon)}`
     ),
 };

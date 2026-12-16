@@ -23,6 +23,8 @@ nashboard/
 │   └── news.prompt                        # User-owned daily briefing template ([DATE], [TODAY])
 ├── data/                                  # Gitignored host SQLite storage (nashboard.db + WAL)
 ├── memory/                                # Git-tracked hierarchical Markdown knowledge base
+├── research/
+│   └── sp500_flow/                        # Self-contained S&P 500 dollar-volume flow forecasting study (REPORT.md, src/, results/, figures/)
 ├── backend/
 │   ├── AGENTS.md
 │   ├── pyproject.toml & uv.lock
@@ -40,11 +42,12 @@ nashboard/
 │   │       ├── heatmap.py                 # RSS collection, 36h freshness gate, matrix & history agg
 │   │       ├── http_cache.py              # Pre-serialized + pre-gzipped JSON payload cache & response builder
 │   │       ├── sp500.py                   # S&P 500 constituent/bar sync & relative $-volume flow math
+│   │       ├── sector_rotation.py         # Track B PLS(2)+Ridge(alpha=50) GICS sector rotation predictor & OOS eval
 │   │       ├── scheduler.py               # Wall-clock reference-time slot & trigger math
 │   │       ├── market_store.py            # Incremental SQLite OHLCV bar store + delta sync
 │   │       ├── indices.py                 # 18 world indices, Ichimoku, up-bar percentiles
 │   │       └── volatility.py              # SPY/ΔVIX rolling corr + CBOE VX futures contango
-│   └── tests/                             # pytest suite (test_news_prompt, test_heatmap_agg, test_sp500, test_indices_math, test_volatility, test_analytics_config)
+│   └── tests/                             # pytest suite (test_news_prompt, test_heatmap_agg, test_sp500, test_sector_rotation, test_indices_math, test_volatility, test_analytics_config)
 └── frontend/
     ├── AGENTS.md
     ├── package.json, pnpm-lock.yaml, pnpm-workspace.yaml
@@ -68,6 +71,7 @@ nashboard/
             ├── TopicStreamgraph.tsx       # News Streamgraph adapter over Streamgraph
             ├── Sp500Tab.tsx               # Tab 3: S&P 500 Flow Treemap/Table, Streamgraph, Stock drawer
             ├── Sp500Treemap.tsx           # S&P 500 Flow adapter over SquarifiedTreemap
+            ├── SectorRotationPredictor.tsx # Tab 3 Track B GICS sector rotation rankings & OOS equity curve
             ├── SquarifiedTreemap.tsx      # Shared Finviz-style grouped/flat Treemap container
             ├── Streamgraph.tsx            # Shared moving-average SVG Streamgraph
             ├── SegmentedControl.tsx       # Shared segmented button bar
@@ -101,6 +105,7 @@ nashboard/
 | `GET /api/sp500/config` | Public | Resolved `config/sp500.yaml`, `schedule_slots`, `next_run_at`, sync thresholds, `sector_etfs` |
 | `GET /api/sp500/heatmap` | Public | S&P 500 relative $-volume flow ranking, sector summary (`etf_symbol`), & sync status |
 | `GET /api/sp500/history` | Public | Rolling MA relative $-volume & weighted-return Streamgraph series |
+| `GET /api/sp500/sector-rotation` | Public | Track B `PLS(2) + Ridge(α=50)` 11-sector rotation ranking, OOS stats & SVG equity curve (`1m`/`3m`/`6m`/`1y`) |
 | `GET /api/sp500/stock/{symbol}` | Public (`404` if not in `sp500_constituents`) | Stock period flow summary & daily OHLCV/flow breakdown |
 | `GET /api/sp500/stock/{symbol}/history` | Public (`404` if not in `sp500_constituents`) | OHLCV candlesticks, Ichimoku lines/cloud, up-bar percentiles |
 | `GET /api/sp500/sector/{sector}/history` | Public (`404` if not in `sector_etfs`) | Select Sector SPDR ETF candlesticks, Ichimoku lines/cloud, up-bar percentiles (`market_bars`) |
