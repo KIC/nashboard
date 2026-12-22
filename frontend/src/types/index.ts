@@ -527,6 +527,8 @@ export interface SectorRotationKalmanRisk {
   as_of_date: string;
   pred_dispersion_ann_pct: number;
   dispersion_percentile_3y: number;
+  dispersion_min_3y_pct: number;
+  dispersion_max_3y_pct: number;
   dispersion_regime: "compressed" | "normal" | "wide";
   avg_pairwise_corr: number;
   lo_top3_pred_vol_ann_pct: number;

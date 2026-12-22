@@ -541,6 +541,8 @@ class SectorRotationKalmanRisk(BaseModel):
     as_of_date: str
     pred_dispersion_ann_pct: float
     dispersion_percentile_3y: float
+    dispersion_min_3y_pct: float
+    dispersion_max_3y_pct: float
     dispersion_regime: Literal["compressed", "normal", "wide"]
     avg_pairwise_corr: float
     lo_top3_pred_vol_ann_pct: float

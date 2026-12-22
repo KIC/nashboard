@@ -55,6 +55,7 @@ def test_kalman_sector_risk_valid_output_and_cache():
     assert res.horizon_days == 21
     assert res.pred_dispersion_ann_pct > 0.0
     assert 0.0 <= res.dispersion_percentile_3y <= 100.0
+    assert 0.0 < res.dispersion_min_3y_pct <= res.pred_dispersion_ann_pct <= res.dispersion_max_3y_pct
     assert res.dispersion_regime in ("compressed", "normal", "wide")
     assert -1.0 <= res.avg_pairwise_corr <= 1.0
     assert res.lo_top3_pred_vol_ann_pct > 0.0

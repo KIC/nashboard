@@ -486,9 +486,42 @@ export default function SectorRotationPredictor({
               )}
 
               {/* Kalman-Net Multi DCC 21d Risk & Dispersion Regime Strip (Path A) */}
-              {showKalmanRisk && kRisk && (
+              {showKalmanRisk && kRisk && (() => {
+                const dispSpan = Math.max(
+                  kRisk.dispersion_max_3y_pct - kRisk.dispersion_min_3y_pct,
+                  1e-6
+                );
+                const dispPosPct = Math.min(
+                  100,
+                  Math.max(
+                    0,
+                    ((kRisk.pred_dispersion_ann_pct - kRisk.dispersion_min_3y_pct) / dispSpan) * 100
+                  )
+                );
+                const dispFillClass =
+                  kRisk.dispersion_regime === "wide"
+                    ? "bg-emerald-500/70"
+                    : kRisk.dispersion_regime === "compressed"
+                      ? "bg-amber-500/70"
+                      : "bg-sky-500/70";
+                const dispDotClass =
+                  kRisk.dispersion_regime === "wide"
+                    ? "bg-emerald-500 dark:bg-emerald-400"
+                    : kRisk.dispersion_regime === "compressed"
+                      ? "bg-amber-500 dark:bg-amber-400"
+                      : "bg-sky-500 dark:bg-sky-400";
+                const dispTooltip =
+                  kRisk.dispersion_regime === "wide"
+                    ? "Wide regime: cross-sector spread is elevated vs trailing 3Y range, favoring sector selection."
+                    : kRisk.dispersion_regime === "compressed"
+                      ? "Compressed regime: tight cross-sector spread vs trailing 3Y range; sectors move closely together."
+                      : "Normal regime: cross-sector spread is near the middle of its trailing 3Y range.";
+                return (
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-                  <div className="rounded-lg border border-violet-500/25 bg-violet-500/5 dark:bg-violet-950/15 p-3">
+                  <div
+                    title={dispTooltip}
+                    className="rounded-lg border border-violet-500/25 bg-violet-500/5 dark:bg-violet-950/15 p-3"
+                  >
                     <div className="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       <span>21d Dispersion Regime</span>
                       <span
@@ -508,15 +541,24 @@ export default function SectorRotationPredictor({
                         {kRisk.pred_dispersion_ann_pct.toFixed(1)}%
                       </span>
                       <span className="text-[11px] font-mono text-violet-700 dark:text-violet-300">
-                        P{kRisk.dispersion_percentile_3y.toFixed(0)} (3Y)
+                        P{kRisk.dispersion_percentile_3y.toFixed(0)}
                       </span>
                     </div>
-                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                      {kRisk.dispersion_regime === "wide"
-                        ? "Wider spread favors sector selection"
-                        : kRisk.dispersion_regime === "compressed"
-                          ? "Tight spread — sectors move as one block"
-                          : "Typical cross-sector return dispersion"}
+                    <div className="mt-2 space-y-1">
+                      <div className="relative h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800">
+                        <div
+                          className={`absolute left-0 top-0 bottom-0 rounded-full ${dispFillClass}`}
+                          style={{ width: `${dispPosPct}%` }}
+                        />
+                        <div
+                          className={`absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-white dark:ring-[#131722] ${dispDotClass}`}
+                          style={{ left: `${dispPosPct}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                        <span>3Y Low {kRisk.dispersion_min_3y_pct.toFixed(1)}%</span>
+                        <span>3Y High {kRisk.dispersion_max_3y_pct.toFixed(1)}%</span>
+                      </div>
                     </div>
                   </div>
 
@@ -577,7 +619,8 @@ export default function SectorRotationPredictor({
                     </div>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* Top 3 Overweight vs Bottom 3 Underweight Basket Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">

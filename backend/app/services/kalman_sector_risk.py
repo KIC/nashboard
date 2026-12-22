@@ -631,6 +631,12 @@ def compute_sector_kalman_risk(
         pct = float(np.mean(valid_hist <= disp_cur)) * 100.0
     else:
         pct = 50.0
+    if len(valid_hist) > 0:
+        disp_min = min(float(np.min(valid_hist)), disp_cur)
+        disp_max = max(float(np.max(valid_hist)), disp_cur)
+    else:
+        disp_min = disp_cur
+        disp_max = disp_cur
     regime: Literal["compressed", "normal", "wide"]
     if pct < 33.3:
         regime = "compressed"
@@ -677,6 +683,8 @@ def compute_sector_kalman_risk(
         as_of_date=as_of_date,
         pred_dispersion_ann_pct=round(disp_cur * ann_scale, 2),
         dispersion_percentile_3y=round(pct, 1),
+        dispersion_min_3y_pct=round(disp_min * ann_scale, 2),
+        dispersion_max_3y_pct=round(disp_max * ann_scale, 2),
         dispersion_regime=regime,
         avg_pairwise_corr=round(avg_corr, 3),
         lo_top3_pred_vol_ann_pct=round(lo_vol_ann, 2),
