@@ -271,6 +271,7 @@ export default function SectorRotationPredictor({
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [showCurve, setShowCurve] = useState<boolean>(false);
+  const [showKalmanRisk, setShowKalmanRisk] = useState<boolean>(true);
   const reqIdRef = useRef(0);
 
   useEffect(() => {
@@ -307,6 +308,7 @@ export default function SectorRotationPredictor({
   );
 
   const val = data?.validation ?? null;
+  const kRisk = data?.kalman_risk ?? null;
   const maxAbsScore = useMemo(() => {
     const vals = (data?.sectors ?? []).map((s) => Math.abs(s.composite_score));
     return Math.max(1.5, ...vals);
@@ -350,6 +352,26 @@ export default function SectorRotationPredictor({
               {data.excluded_partial_date ? " · EOD clean" : ""}
             </span>
           )}
+
+          <button
+            type="button"
+            onClick={() => setShowKalmanRisk((v) => !v)}
+            title="Toggle Kalman-Net Multi DCC 21d volatility, implied beta & dispersion regime overlay (pure NumPy)"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+              showKalmanRisk
+                ? "border-violet-500/50 bg-violet-500/15 text-violet-700 dark:text-violet-300"
+                : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f19] text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600"
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                showKalmanRisk
+                  ? "bg-violet-500 dark:bg-violet-400"
+                  : "bg-slate-400 dark:bg-slate-600"
+              }`}
+            />
+            Kalman Risk
+          </button>
 
           <SegmentedControl
             value={horizon}
@@ -463,6 +485,100 @@ export default function SectorRotationPredictor({
                 </div>
               )}
 
+              {/* Kalman-Net Multi DCC 21d Risk & Dispersion Regime Strip (Path A) */}
+              {showKalmanRisk && kRisk && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div className="rounded-lg border border-violet-500/25 bg-violet-500/5 dark:bg-violet-950/15 p-3">
+                    <div className="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <span>21d Dispersion Regime</span>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide ${
+                          kRisk.dispersion_regime === "wide"
+                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : kRisk.dispersion_regime === "compressed"
+                              ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                              : "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                        }`}
+                      >
+                        {kRisk.dispersion_regime}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
+                        {kRisk.pred_dispersion_ann_pct.toFixed(1)}%
+                      </span>
+                      <span className="text-[11px] font-mono text-violet-700 dark:text-violet-300">
+                        P{kRisk.dispersion_percentile_3y.toFixed(0)} (3Y)
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                      {kRisk.dispersion_regime === "wide"
+                        ? "Wider spread favors sector selection"
+                        : kRisk.dispersion_regime === "compressed"
+                          ? "Tight spread — sectors move as one block"
+                          : "Typical cross-sector return dispersion"}
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-violet-500/25 bg-violet-500/5 dark:bg-violet-950/15 p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Top-3 Long-Only 21d Vol
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
+                        {kRisk.lo_top3_pred_vol_ann_pct.toFixed(1)}%
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                        β {kRisk.lo_top3_implied_beta.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono">
+                      vs EW Mkt {kRisk.ew_market_pred_vol_ann_pct.toFixed(1)}% ann.
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-violet-500/25 bg-violet-500/5 dark:bg-violet-950/15 p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Top-3 vs Bot-3 L/S 21d Vol
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
+                        {kRisk.ls_top3_pred_vol_ann_pct.toFixed(1)}%
+                      </span>
+                      <span
+                        className={`text-[11px] font-mono font-semibold ${
+                          Math.abs(kRisk.ls_top3_implied_beta) >= 0.25
+                            ? "text-amber-600 dark:text-amber-400"
+                            : "text-slate-600 dark:text-slate-300"
+                        }`}
+                      >
+                        β {fmtSigned(kRisk.ls_top3_implied_beta, 2)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                      Implied net market beta (unhedged book)
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-violet-500/25 bg-violet-500/5 dark:bg-violet-950/15 p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Implied Avg Sector Corr
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
+                        {kRisk.avg_pairwise_corr.toFixed(2)}
+                      </span>
+                      <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                        {kRisk.horizon_days}d DCC
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                      {kRisk.model_name}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Top 3 Overweight vs Bottom 3 Underweight Basket Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2">
@@ -501,6 +617,14 @@ export default function SectorRotationPredictor({
                           <span>Flow {fmtSigned(item.flow_score, 1)}</span>
                           <span>Px {fmtSigned(item.price_score, 1)}</span>
                         </div>
+                        {showKalmanRisk && item.pred_vol_21d_pct !== null && item.pred_vol_21d_pct !== undefined && (
+                          <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-violet-700/80 dark:text-violet-300/80 border-t border-emerald-500/15 pt-1">
+                            <span>Vol 21d {item.pred_vol_21d_pct.toFixed(1)}%</span>
+                            {item.implied_beta !== null && item.implied_beta !== undefined && (
+                              <span>β {item.implied_beta.toFixed(2)}</span>
+                            )}
+                          </div>
+                        )}
                       </button>
                     ))}
                   </div>
@@ -542,6 +666,14 @@ export default function SectorRotationPredictor({
                           <span>Flow {fmtSigned(item.flow_score, 1)}</span>
                           <span>Px {fmtSigned(item.price_score, 1)}</span>
                         </div>
+                        {showKalmanRisk && item.pred_vol_21d_pct !== null && item.pred_vol_21d_pct !== undefined && (
+                          <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-violet-700/80 dark:text-violet-300/80 border-t border-rose-500/15 pt-1">
+                            <span>Vol 21d {item.pred_vol_21d_pct.toFixed(1)}%</span>
+                            {item.implied_beta !== null && item.implied_beta !== undefined && (
+                              <span>β {item.implied_beta.toFixed(2)}</span>
+                            )}
+                          </div>
+                        )}
                       </button>
                     ))}
                   </div>
@@ -562,6 +694,11 @@ export default function SectorRotationPredictor({
                       <th className="px-3 py-2 font-semibold text-right">63d $ Share</th>
                       <th className="px-3 py-2 font-semibold text-right">Net Flow</th>
                       <th className="px-3 py-2 font-semibold text-right">CMF 63d</th>
+                      {showKalmanRisk && kRisk && (
+                        <th className="px-3 py-2 font-semibold text-right whitespace-nowrap text-violet-700 dark:text-violet-300">
+                          Pred 21d Vol / β
+                        </th>
+                      )}
                       <th className="px-3 py-2 font-semibold min-w-[200px]">Top Drivers</th>
                     </tr>
                   </thead>
@@ -684,6 +821,22 @@ export default function SectorRotationPredictor({
                           <td className="px-3 py-2 text-right font-mono text-[11px] text-slate-600 dark:text-slate-400">
                             {fmtSigned(item.cmf_63, 2)}
                           </td>
+                          {showKalmanRisk && kRisk && (
+                            <td className="px-3 py-2 text-right font-mono text-[11px] whitespace-nowrap">
+                              {item.pred_vol_21d_pct !== null && item.pred_vol_21d_pct !== undefined ? (
+                                <span className="text-violet-700 dark:text-violet-300">
+                                  {item.pred_vol_21d_pct.toFixed(1)}%
+                                  {item.implied_beta !== null && item.implied_beta !== undefined && (
+                                    <span className="text-slate-500 dark:text-slate-400">
+                                      {" "}· β {item.implied_beta.toFixed(2)}
+                                    </span>
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                          )}
                           <td className="px-3 py-2">
                             <div className="flex flex-wrap gap-1">
                               {item.top_drivers.slice(0, 2).map((d) => (

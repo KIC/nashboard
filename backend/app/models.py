@@ -530,7 +530,26 @@ class SectorRotationItem(BaseModel):
     trailing_return_pct: float
     trailing_vol_pct: float
     rank_change_1m: int | None = None
+    pred_vol_21d_pct: float | None = None
+    implied_beta: float | None = None
     top_drivers: list[SectorRotationDriver] = []
+
+
+class SectorRotationKalmanRisk(BaseModel):
+    model_name: str
+    horizon_days: int = 21
+    as_of_date: str
+    pred_dispersion_ann_pct: float
+    dispersion_percentile_3y: float
+    dispersion_regime: Literal["compressed", "normal", "wide"]
+    avg_pairwise_corr: float
+    lo_top3_pred_vol_ann_pct: float
+    ls_top3_pred_vol_ann_pct: float
+    ew_market_pred_vol_ann_pct: float
+    lo_top3_implied_beta: float
+    ls_top3_implied_beta: float
+    sector_pred_vol_ann_pct: dict[str, float] = {}
+    sector_implied_beta: dict[str, float] = {}
 
 
 class SectorRotationBacktestPoint(BaseModel):
@@ -569,5 +588,6 @@ class Sp500SectorRotationResponse(BaseModel):
     sectors: list[SectorRotationItem] = []
     validation: SectorRotationValidationStats | None = None
     backtest_curve: list[SectorRotationBacktestPoint] = []
+    kalman_risk: SectorRotationKalmanRisk | None = None
     sync_status: Sp500SyncStatus
 

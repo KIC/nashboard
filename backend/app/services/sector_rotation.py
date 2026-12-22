@@ -27,6 +27,10 @@ from app.services.http_cache import (
     CachedJsonPayload,
     encode_json_payload,
 )
+from app.services.kalman_sector_risk import (
+    clear_kalman_sector_risk_cache,
+    compute_sector_kalman_risk,
+)
 from app.services.sp500 import _sync_data_version, get_sp500_sync_status
 
 logger = logging.getLogger("nashboard.sector_rotation")
@@ -87,6 +91,7 @@ def clear_sector_rotation_caches() -> None:
     with _PANEL_CACHE_LOCK:
         _SECTOR_PANEL_CACHE.clear()
     _SECTOR_ROTATION_HTTP_CACHE.clear()
+    clear_kalman_sector_risk_cache()
 
 
 def normalize_rotation_horizon(horizon: str | None) -> tuple[str, int]:
@@ -865,6 +870,17 @@ def compute_sp500_sector_rotation(
 
     validation, backtest_curve = _run_purged_oos_validation(bundle, horizon_days=h_days)
 
+    kalman_risk = compute_sector_kalman_risk(
+        sec_close=bundle.sec_close,
+        overweight_sectors=[it.sector for it in items if it.signal == "overweight"],
+        underweight_sectors=[it.sector for it in items if it.signal == "underweight"],
+        as_of_date=as_of_dt.strftime("%Y-%m-%d"),
+    )
+    if kalman_risk is not None:
+        for it in items:
+            it.pred_vol_21d_pct = kalman_risk.sector_pred_vol_ann_pct.get(it.sector)
+            it.implied_beta = kalman_risk.sector_implied_beta.get(it.sector)
+
     return Sp500SectorRotationResponse(
         horizon=norm_h,
         horizon_days=h_days,
@@ -877,6 +893,7 @@ def compute_sp500_sector_rotation(
         sectors=items,
         validation=validation,
         backtest_curve=backtest_curve,
+        kalman_risk=kalman_risk,
         sync_status=sync_status,
     )
 

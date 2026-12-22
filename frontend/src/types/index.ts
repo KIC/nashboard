@@ -516,7 +516,26 @@ export interface SectorRotationItem {
   trailing_return_pct: number;
   trailing_vol_pct: number;
   rank_change_1m?: number | null;
+  pred_vol_21d_pct?: number | null;
+  implied_beta?: number | null;
   top_drivers: SectorRotationDriver[];
+}
+
+export interface SectorRotationKalmanRisk {
+  model_name: string;
+  horizon_days: number;
+  as_of_date: string;
+  pred_dispersion_ann_pct: number;
+  dispersion_percentile_3y: number;
+  dispersion_regime: "compressed" | "normal" | "wide";
+  avg_pairwise_corr: number;
+  lo_top3_pred_vol_ann_pct: number;
+  ls_top3_pred_vol_ann_pct: number;
+  ew_market_pred_vol_ann_pct: number;
+  lo_top3_implied_beta: number;
+  ls_top3_implied_beta: number;
+  sector_pred_vol_ann_pct: Record<string, number>;
+  sector_implied_beta: Record<string, number>;
 }
 
 export interface SectorRotationBacktestPoint {
@@ -555,5 +574,6 @@ export interface Sp500SectorRotationResponse {
   sectors: SectorRotationItem[];
   validation: SectorRotationValidationStats | null;
   backtest_curve: SectorRotationBacktestPoint[];
+  kalman_risk?: SectorRotationKalmanRisk | null;
   sync_status: Sp500SyncStatus;
 }
