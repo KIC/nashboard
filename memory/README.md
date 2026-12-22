@@ -16,3 +16,4 @@ This directory is the git-tracked architectural and operational memory for **The
 | [domains/heatmap.md](domains/heatmap.md) | Tab 2 (**News Heatmap**) RSS, clustering, Treemap & Streamgraph | `outlets.py`, 36h freshness filter, clustering prompts, UI viz |
 | [domains/sp500-flow.md](domains/sp500-flow.md) | Tab 3 (**S&P 500 Flow**) constituent sync, flow math, Treemap & Streamgraph | `sp500.py`, `config/sp500.yaml`, `Sp500Tab.tsx`, shared Treemap/Streamgraph |
 | [domains/markets-volatility.md](domains/markets-volatility.md) | Tabs 4 & 5 (**Indices** & **Volatility**) math & data sync | `market_store.py`, indices list, Ichimoku/up-bars, CBOE VX sync |
+| [domains/conspiracy.md](domains/conspiracy.md) | Tab 6 (**Conspiratorial**) weekly OSINT synthesis & competing theories tracker | `conspiracy.py`, `config/conspiracy.yaml`, `prompts/conspiracy.prompt`, `ConspiracyTab.tsx` |

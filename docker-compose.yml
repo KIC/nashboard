@@ -10,6 +10,8 @@ services:
       - DB_PATH=/app/data/nashboard.db
       - NEWS_PROMPT_PATH=/app/prompts/news.prompt
       - NEWS_CONFIG_PATH=/app/config/news.yaml
+      - CONSPIRACY_PROMPT_PATH=/app/prompts/conspiracy.prompt
+      - CONSPIRACY_CONFIG_PATH=/app/config/conspiracy.yaml
       - HEATMAP_CONFIG_PATH=/app/config/heatmap.yaml
       - RATIOS_CONFIG_PATH=/app/config/ratios.yaml
       - SP500_CONFIG_PATH=/app/config/sp500.yaml

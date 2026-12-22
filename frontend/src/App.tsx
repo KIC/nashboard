@@ -4,12 +4,14 @@ import {
   BarChart3,
   CandlestickChart,
   Cookie,
+  Eye,
   Flame,
   Menu,
   Newspaper,
   X,
 } from "lucide-react";
 import { api } from "./api/client";
+import ConspiracyTab from "./components/ConspiracyTab";
 import CookieConsentBanner from "./components/CookieConsentBanner";
 import HeatmapTab from "./components/HeatmapTab";
 import IndicesTab from "./components/IndicesTab";
@@ -34,7 +36,13 @@ import {
   writeCookieConsent,
 } from "./utils/analytics";
 
-type TabId = "news" | "heatmap" | "sp500" | "indices" | "volatility";
+type TabId =
+  | "news"
+  | "heatmap"
+  | "sp500"
+  | "indices"
+  | "volatility"
+  | "conspiracy";
 
 const TABS: Array<{ id: TabId; label: string; icon: typeof Newspaper }> = [
   { id: "news", label: "News as List", icon: Newspaper },
@@ -42,6 +50,7 @@ const TABS: Array<{ id: TabId; label: string; icon: typeof Newspaper }> = [
   { id: "sp500", label: "S&P 500 Flow", icon: BarChart3 },
   { id: "indices", label: "Indices", icon: CandlestickChart },
   { id: "volatility", label: "Volatility", icon: Activity },
+  { id: "conspiracy", label: "Conspiratorial", icon: Eye },
 ];
 
 export default function App() {
@@ -159,7 +168,7 @@ export default function App() {
   }, [mobileMenuOpen]);
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia("(min-width: 768px)");
+    const mediaQuery = window.matchMedia("(min-width: 1024px)");
     const handleChange = (event: MediaQueryListEvent) => {
       if (event.matches) {
         setMobileMenuOpen(false);
@@ -222,7 +231,7 @@ export default function App() {
 
             <nav
               aria-label="Primary"
-              className="hidden md:flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#131722] p-1"
+              className="hidden lg:flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#131722] p-1"
             >
               {TABS.map((tab) => {
                 const Icon = tab.icon;
@@ -233,7 +242,7 @@ export default function App() {
                     type="button"
                     aria-current={active ? "page" : undefined}
                     onClick={() => handleSelectTab(tab.id)}
-                    className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 lg:px-3.5 py-1.5 text-xs lg:text-sm font-medium transition ${
+                    className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs xl:text-sm font-medium transition ${
                       active
                         ? "bg-sky-600 text-white shadow-sm"
                         : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/70 dark:hover:bg-slate-800/60"
@@ -247,7 +256,7 @@ export default function App() {
             </nav>
           </div>
 
-          <div className="hidden lg:flex items-center gap-2 text-xs shrink-0">
+          <div className="hidden xl:flex items-center gap-2 text-xs shrink-0">
             {statusBadge}
           </div>
 
@@ -259,7 +268,7 @@ export default function App() {
             aria-label={
               mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"
             }
-            className="md:hidden inline-flex items-center justify-center h-10 w-10 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#131722] text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition shrink-0"
+            className="lg:hidden inline-flex items-center justify-center h-10 w-10 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#131722] text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition shrink-0"
           >
             {mobileMenuOpen ? (
               <X className="h-5 w-5" />
@@ -272,7 +281,7 @@ export default function App() {
         {mobileMenuOpen && (
           <div
             id="mobile-nav-menu"
-            className="md:hidden absolute inset-x-0 top-full border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b0f19] shadow-lg"
+            className="lg:hidden absolute inset-x-0 top-full border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b0f19] shadow-lg"
           >
             <nav aria-label="Mobile navigation" className="px-4 py-3 space-y-1">
               {TABS.map((tab) => {
@@ -308,7 +317,7 @@ export default function App() {
         <div
           aria-hidden="true"
           onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 z-30 bg-slate-950/30 md:hidden"
+          className="fixed inset-0 z-30 bg-slate-950/30 lg:hidden"
         />
       )}
 
@@ -323,6 +332,7 @@ export default function App() {
         {activeTab === "sp500" && <Sp500Tab />}
         {activeTab === "indices" && <IndicesTab />}
         {activeTab === "volatility" && <VolatilityTab />}
+        {activeTab === "conspiracy" && <ConspiracyTab />}
       </div>
 
       {/* Footer */}

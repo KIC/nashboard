@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import (
     get_settings,
     load_analytics_config,
+    load_conspiracy_config,
     load_heatmap_config,
     load_legal_config,
     load_news_config,
@@ -23,7 +24,11 @@ from app.config import (
 )
 from app.db import init_db
 from app.models import AnalyticsConfigResponse, HealthResponse, LegalConfigResponse
-from app.routers import heatmap, indices, news, sp500, volatility
+from app.routers import conspiracy, heatmap, indices, news, sp500, volatility
+from app.services.conspiracy import (
+    generate_conspiracy_edition,
+    latest_conspiracy_created_at,
+)
 from app.services.heatmap import collect_snapshot, list_snapshots, warm_heatmap_caches
 from app.services.news_list import generate_briefing, latest_briefing_created_at
 from app.services.scheduler import (
@@ -75,6 +80,26 @@ def is_briefing_stale(
     )
 
 
+def is_conspiracy_stale(
+    db_path: Path,
+    refresh_hours: int,
+    now: datetime | None = None,
+    reference_time: str | None = None,
+    timezone_name: str = "UTC",
+    day_of_week: str | None = None,
+) -> bool:
+    """Return True when no conspiracy dossier exists or the latest missed the weekly slot."""
+    created_at = latest_conspiracy_created_at(db_path)
+    return is_run_stale_for_schedule(
+        created_at,
+        refresh_hours=refresh_hours,
+        reference_time=reference_time,
+        timezone_name=timezone_name,
+        now=now,
+        day_of_week=day_of_week,
+    )
+
+
 def _register_scheduled_job(
     scheduler: AsyncIOScheduler,
     *,
@@ -88,16 +113,19 @@ def _register_scheduled_job(
     is_stale: bool,
     catchup_delay_seconds: int,
     base_job_kwargs: dict[str, Any],
+    day_of_week: str | None = None,
 ) -> None:
     trigger = build_schedule_trigger(
         refresh_hours,
         reference_time=reference_time,
         timezone_name=timezone_name,
+        day_of_week=day_of_week,
     )
     _, next_slot, slots = compute_schedule_slots(
         refresh_hours,
         reference_time=reference_time,
         timezone_name=timezone_name,
+        day_of_week=day_of_week,
     )
     scheduler.add_job(func, trigger=trigger, id=job_id, **base_job_kwargs)
 
@@ -131,6 +159,7 @@ async def lifespan(_app: FastAPI):
 
     hm_cfg = load_heatmap_config(settings)
     news_cfg = load_news_config(settings)
+    conspiracy_cfg = load_conspiracy_config(settings)
     sp500_cfg = load_sp500_config(settings)
     scheduler = AsyncIOScheduler()
     base_job_kwargs: dict[str, Any] = {
@@ -249,6 +278,43 @@ async def lifespan(_app: FastAPI):
                 base_job_kwargs=base_job_kwargs,
             )
 
+        if conspiracy_cfg.refresh_hours > 0:
+            async def _scheduled_conspiracy():
+                try:
+                    live_cfg = load_conspiracy_config(settings)
+                    today_iso = (
+                        datetime.now(resolve_timezone(live_cfg.schedule_timezone))
+                        .date()
+                        .isoformat()
+                    )
+                    await generate_conspiracy_edition(
+                        settings, edition_date=today_iso, force=True
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Scheduled conspiracy macro-synthesis failed: %s", exc)
+
+            conspiracy_stale = is_conspiracy_stale(
+                settings.resolved_db_path,
+                conspiracy_cfg.refresh_hours,
+                reference_time=conspiracy_cfg.schedule_reference_time,
+                timezone_name=conspiracy_cfg.schedule_timezone,
+                day_of_week=conspiracy_cfg.schedule_day_of_week,
+            )
+            _register_scheduled_job(
+                scheduler,
+                job_id="conspiracy_periodic_generate",
+                label="Conspiratorial synthesis",
+                func=_scheduled_conspiracy,
+                refresh_hours=conspiracy_cfg.refresh_hours,
+                reference_time=conspiracy_cfg.schedule_reference_time,
+                timezone_name=conspiracy_cfg.schedule_timezone,
+                model=conspiracy_cfg.model,
+                is_stale=conspiracy_stale and not os.environ.get("PYTEST_CURRENT_TEST"),
+                catchup_delay_seconds=35,
+                base_job_kwargs=base_job_kwargs,
+                day_of_week=conspiracy_cfg.schedule_day_of_week,
+            )
+
     if not os.environ.get("PYTEST_CURRENT_TEST"):
         async def _startup_cache_warmup():
             try:
@@ -318,6 +384,7 @@ def api_legal_config():
 
 
 app.include_router(news.router)
+app.include_router(conspiracy.router)
 app.include_router(heatmap.router)
 app.include_router(sp500.router)
 app.include_router(indices.router)

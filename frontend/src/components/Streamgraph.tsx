@@ -12,6 +12,7 @@ export interface StreamgraphPoint<TMeta = unknown> {
 export interface StreamgraphSeries<TMeta = unknown> {
   key: string;
   label: string;
+  color?: string;
   points: StreamgraphPoint<TMeta>[];
 }
 
@@ -345,7 +346,7 @@ export default function Streamgraph<TMeta>({
       return {
         key: s.key,
         label: s.label,
-        color: palette[idx % palette.length],
+        color: s.color ?? palette[idx % palette.length],
         gradId: `sg-grad-${s.key.replace(/[^a-zA-Z0-9_-]/g, "_")}-${idx}`,
         path: buildSmoothRibbonPath(xCoords, yTops, yBots),
         stops,

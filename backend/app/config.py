@@ -45,6 +45,20 @@ class NewsConfig(BaseModel):
     web_search_max_total_results: int = 100
 
 
+class ConspiracyConfig(BaseModel):
+    """Weekly macro-synthesis configuration loaded fresh from the bind-mounted YAML file."""
+
+    model: str = "nvidia/nemotron-3.5-super-vl:free"
+    refresh_hours: int = 168
+    lookback_days: int = 3
+    schedule_day_of_week: str = "sun"
+    schedule_reference_time: str = "08:00"
+    schedule_timezone: str = "UTC"
+    max_tracked_theories: int = 5
+    web_search_max_results: int = 10
+    web_search_max_total_results: int = 60
+
+
 def make_ratio_id(numerator: str, denominator: str) -> str:
     """Build a URL-safe deterministic identifier from a numerator/denominator pair."""
     clean_num = re.sub(r"[^a-z0-9]+", "-", numerator.strip().lower()).strip("-") or "sym"
@@ -179,6 +193,8 @@ class Settings(BaseSettings):
     db_path: str = "../data/nashboard.db"
     news_prompt_path: str = "../prompts/news.prompt"
     news_config_path: str = "../config/news.yaml"
+    conspiracy_prompt_path: str = "../prompts/conspiracy.prompt"
+    conspiracy_config_path: str = "../config/conspiracy.yaml"
     heatmap_config_path: str = "../config/heatmap.yaml"
     ratios_config_path: str = "../config/ratios.yaml"
     sp500_config_path: str = "../config/sp500.yaml"
@@ -188,6 +204,9 @@ class Settings(BaseSettings):
     ga_measurement_id: str = ""
     news_refresh_hours: int = 6
     news_lookback_days: int = 1
+    conspiracy_refresh_hours: int = 168
+    conspiracy_lookback_days: int = 3
+    conspiracy_max_tracked_theories: int = 5
     heatmap_refresh_hours: int = 6
     heatmap_max_article_age_hours: int = 36
     heatmap_history_max_topics: int = 8
@@ -228,6 +247,21 @@ class Settings(BaseSettings):
     @property
     def resolved_news_config_path(self) -> Path:
         return self._resolve_config_path(self.news_config_path, "news.yaml")
+
+    @property
+    def resolved_conspiracy_prompt_path(self) -> Path:
+        p = Path(self.conspiracy_prompt_path)
+        if p.exists():
+            return p.resolve()
+        root = Path(__file__).resolve().parents[2]
+        prompts_candidate = root / "prompts" / "conspiracy.prompt"
+        if prompts_candidate.exists():
+            return prompts_candidate
+        return root / "conspiracy.prompt"
+
+    @property
+    def resolved_conspiracy_config_path(self) -> Path:
+        return self._resolve_config_path(self.conspiracy_config_path, "conspiracy.yaml")
 
     @property
     def resolved_heatmap_config_path(self) -> Path:
@@ -434,6 +468,54 @@ def load_news_config(settings: Settings) -> NewsConfig:
             schedule_timezone=str(
                 raw.get("schedule_timezone") or fallback.schedule_timezone
             ).strip(),
+            web_search_max_results=int(
+                raw.get("web_search_max_results", fallback.web_search_max_results)
+            ),
+            web_search_max_total_results=int(
+                raw.get("web_search_max_total_results", fallback.web_search_max_total_results)
+            ),
+        )
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
+        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
+        return fallback
+
+
+def load_conspiracy_config(settings: Settings) -> ConspiracyConfig:
+    """Read weekly macro-synthesis config from disk on demand so host edits apply immediately."""
+    cfg_path = settings.resolved_conspiracy_config_path
+    fallback = ConspiracyConfig(
+        model=settings.or_model,
+        refresh_hours=max(0, int(settings.conspiracy_refresh_hours)),
+        lookback_days=max(0, int(settings.conspiracy_lookback_days)),
+        max_tracked_theories=max(1, min(10, int(settings.conspiracy_max_tracked_theories))),
+        web_search_max_results=settings.or_web_search_max_results,
+        web_search_max_total_results=60,
+    )
+    if not cfg_path.is_file():
+        return fallback
+    try:
+        raw = _load_yaml_mapping(cfg_path)
+        if raw is None:
+            return fallback
+        raw_max_theories = raw.get("max_tracked_theories")
+        max_tracked_theories = (
+            fallback.max_tracked_theories
+            if raw_max_theories is None
+            else max(1, min(10, int(raw_max_theories)))
+        )
+        raw_dow = str(raw.get("schedule_day_of_week") or fallback.schedule_day_of_week).strip().lower()
+        return ConspiracyConfig(
+            model=str(raw.get("model") or fallback.model).strip(),
+            refresh_hours=max(0, int(raw.get("refresh_hours", fallback.refresh_hours))),
+            lookback_days=max(0, int(raw.get("lookback_days", fallback.lookback_days))),
+            schedule_day_of_week=raw_dow or fallback.schedule_day_of_week,
+            schedule_reference_time=_normalize_reference_time(
+                raw.get("schedule_reference_time"), fallback.schedule_reference_time
+            ),
+            schedule_timezone=str(
+                raw.get("schedule_timezone") or fallback.schedule_timezone
+            ).strip(),
+            max_tracked_theories=max_tracked_theories,
             web_search_max_results=int(
                 raw.get("web_search_max_results", fallback.web_search_max_results)
             ),

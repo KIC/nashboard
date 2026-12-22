@@ -535,3 +535,111 @@ export interface Sp500SectorRotationResponse {
   backtest_curve: SectorRotationBacktestPoint[];
   sync_status: Sp500SyncStatus;
 }
+
+// --- Conspiratorial ---
+
+export type ConspiracyVerdict =
+  | "strengthened"
+  | "weakened"
+  | "unchanged"
+  | "emerging";
+
+export interface ConspiracyConfigResponse {
+  model: string;
+  refresh_hours: number;
+  lookback_days: number;
+  schedule_day_of_week: string;
+  schedule_reference_time: string;
+  schedule_timezone: string;
+  schedule_slots: string[];
+  next_run_at: string | null;
+  max_tracked_theories: number;
+  web_search_max_results: number;
+  web_search_max_total_results: number;
+  config_path: string;
+}
+
+export interface ConspiracyTheoryScore {
+  theory_slug: string;
+  title: string;
+  likelihood_pct: number;
+  prev_likelihood_pct: number | null;
+  delta_pct: number;
+  verdict: ConspiracyVerdict;
+  evidence_note: string;
+  endgame_summary: string;
+  early_warnings: string[];
+  is_primary: boolean;
+  rank: number;
+}
+
+export interface ConspiracyEditionSummary {
+  id: number;
+  edition_date: string;
+  model: string;
+  created_at: string;
+  citation_count: number;
+  primary_theory_slug: string;
+  primary_theory_title: string;
+  theory_count: number;
+}
+
+export interface ConspiracyEditionResponse {
+  id: number | null;
+  edition_date: string;
+  model: string;
+  prompt_rendered: string;
+  content_markdown: string;
+  citations: Citation[];
+  cross_check_summary: string;
+  primary_theory_slug: string;
+  theories: ConspiracyTheoryScore[];
+  created_at: string;
+  cached: boolean;
+}
+
+export interface ConspiracyTheoryCard {
+  theory_slug: string;
+  title: string;
+  endgame_summary: string;
+  early_warnings: string[];
+  latest_likelihood_pct: number;
+  prev_likelihood_pct: number | null;
+  delta_pct: number;
+  verdict: ConspiracyVerdict;
+  evidence_note: string;
+  status: "active" | "superseded";
+  first_seen_date: string;
+  last_seen_date: string;
+  editions_tracked: number;
+  is_primary: boolean;
+  rank: number | null;
+}
+
+export interface ConspiracyStreamPoint {
+  edition_id: number;
+  day: string;
+  likelihood_pct: number;
+  delta_pct: number;
+  verdict: string;
+  evidence_note: string;
+  is_primary: boolean;
+}
+
+export interface ConspiracyStreamSeries {
+  key: string;
+  label: string;
+  status: "active" | "superseded";
+  latest_likelihood_pct: number;
+  points: ConspiracyStreamPoint[];
+}
+
+export interface ConspiracyHistoryResponse {
+  days: string[];
+  edition_ids: number[];
+  max_tracked_theories: number;
+  total_editions: number;
+  active_theories: ConspiracyTheoryCard[];
+  superseded_theories: ConspiracyTheoryCard[];
+  series: ConspiracyStreamSeries[];
+}
