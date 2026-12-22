@@ -36,7 +36,8 @@ nashboard/
 │   │   ├── security.py                    # require_admin_token (X-Admin-Token / 403)
 │   │   ├── assets/
 │   │   │   ├── kalman_single_weights.npz  # Exported float64 single-asset GRU Kalman-Net weights (~241 KB, no PyTorch)
-│   │   │   └── kalman_multi_dcc_weights.npz # Exported float64 multivariate DCC Kalman-Net weights (~443 KB, no PyTorch/SciPy)
+│   │   │   ├── kalman_multi_dcc_weights.npz # Exported float64 multivariate DCC Kalman-Net weights (~443 KB, no PyTorch/SciPy)
+│   │   │   └── kalman_multi_dcc_oos_diag.npz # Strictly purged expanding-window OOS (2008-2026) daily vols & disp scales (~193 KB)
 │   │   ├── routers/                       # news.py, heatmap.py, sp500.py, indices.py, volatility.py
 │   │   └── services/
 │   │       ├── openrouter.py              # Web-search briefing + two-pass LLM clustering

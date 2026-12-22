@@ -30,6 +30,7 @@ from app.services.http_cache import (
 from app.services.kalman_sector_risk import (
     clear_kalman_sector_risk_cache,
     compute_sector_kalman_risk,
+    load_multi_dcc_oos_diag,
 )
 from app.services.sp500 import _sync_data_version, get_sp500_sync_status
 
@@ -416,6 +417,10 @@ def _simulate_sector_tranches(
     long_only: bool = False,
     cost_bps: float = 5.0,
     lag_days: int = 1,
+    vol_by_date: dict[pd.Timestamp, np.ndarray] | None = None,
+    vol_sectors: list[str] | None = None,
+    disp_scale_by_date: dict[pd.Timestamp, float] | None = None,
+    eval_start: pd.Timestamp | None = None,
 ) -> tuple[pd.Series, pd.Series]:
     """Simulate overlapping-tranche Top-K vs Bottom-K (or Long-Only) sector ETF returns."""
     secs = list(scores_df.columns)
@@ -428,8 +433,16 @@ def _simulate_sector_tranches(
 
     date_to_pos = {d: i for i, d in enumerate(all_dates)}
     sig_dates = scores_df.index.intersection(all_dates)
+    if eval_start is not None:
+        sig_dates = sig_dates[sig_dates >= eval_start]
     if len(sig_dates) < 2:
         return pd.Series(dtype=float), pd.Series(dtype=float)
+
+    vol_col_idx: list[int] | None = None
+    if vol_by_date is not None and vol_sectors is not None:
+        vmap = {s: i for i, s in enumerate(vol_sectors)}
+        if all(s in vmap for s in secs):
+            vol_col_idx = [vmap[s] for s in secs]
 
     start_pos = date_to_pos[sig_dates[0]] + lag_days
     end_pos = min(len(all_dates) - 1, date_to_pos[sig_dates[-1]] + lag_days + horizon_days)
@@ -445,10 +458,22 @@ def _simulate_sector_tranches(
         if valid.sum() < 2 * k_eff:
             continue
         valid_order = [idx for idx in np.argsort(np.where(valid, row, np.nan)) if valid[idx]]
+        long_idx = valid_order[-k_eff:]
+        short_idx = valid_order[:k_eff]
         w = np.zeros(len(secs), dtype=np.float64)
-        w[valid_order[-k_eff:]] = 1.0 / k_eff
-        if not long_only:
-            w[valid_order[:k_eff]] = -1.0 / k_eff
+        if vol_col_idx is not None and dt in vol_by_date:
+            v_raw = vol_by_date[dt][vol_col_idx]
+            inv_l = 1.0 / np.maximum(v_raw[long_idx], 1e-8)
+            w[long_idx] = inv_l / float(np.sum(inv_l))
+            if not long_only:
+                inv_s = 1.0 / np.maximum(v_raw[short_idx], 1e-8)
+                w[short_idx] = -(inv_s / float(np.sum(inv_s)))
+        else:
+            w[long_idx] = 1.0 / k_eff
+            if not long_only:
+                w[short_idx] = -1.0 / k_eff
+        if disp_scale_by_date is not None:
+            w *= disp_scale_by_date.get(dt, 1.0)
         exec_weights[t_exec] = w
 
     n_tranches = max(1, round(horizon_days / max(1, rebalance_step)))
@@ -505,15 +530,30 @@ def _compute_sharpe_ann_maxdd(r: pd.Series) -> tuple[float, float, float]:
     return sharpe, ann_ret, max_dd
 
 
+def _compute_sortino(r: pd.Series) -> float:
+    """Annualized Sortino ratio using MAR=0 semi-deviation."""
+    if len(r) < 20:
+        return 0.0
+    arr = r.to_numpy(dtype=np.float64)
+    downside = np.minimum(arr, 0.0)
+    down_dev = math.sqrt(float(np.mean(downside * downside)))
+    return float((np.mean(arr) / down_dev) * math.sqrt(252.0)) if down_dev > 1e-12 else 0.0
+
+
 def _run_purged_oos_validation(
     bundle: _SectorFeatureBundle,
     horizon_days: int,
-) -> tuple[SectorRotationValidationStats | None, list[SectorRotationBacktestPoint]]:
-    """Run purged expanding-window walk-forward OOS validation and backtest."""
+) -> tuple[
+    SectorRotationValidationStats | None,
+    list[SectorRotationBacktestPoint],
+    SectorRotationValidationStats | None,
+    list[SectorRotationBacktestPoint],
+]:
+    """Run purged expanding-window walk-forward OOS validation (EW + optional InvVol+DispScale)."""
     sample_dates = bundle.dates[::5]
     n_s = len(sample_dates)
     if n_s < 80 or len(bundle.sectors) < 6:
-        return None, []
+        return None, [], None, []
 
     fwd = (bundle.sec_close.shift(-(1 + horizon_days)) / bundle.sec_close.shift(-1) - 1.0).reindex(sample_dates)
     fwd_ex = fwd.sub(fwd.mean(axis=1), axis=0)
@@ -567,7 +607,7 @@ def _run_purged_oos_validation(
 
     valid_oos_mask = np.isfinite(pred_comb).all(axis=1)
     if valid_oos_mask.sum() < 20:
-        return None, []
+        return None, [], None, []
 
     oos_dates = sample_dates[valid_oos_mask]
     pdf_comb = pd.DataFrame(pred_comb[valid_oos_mask], index=oos_dates, columns=bundle.sectors)
@@ -604,10 +644,12 @@ def _run_purged_oos_validation(
     )
 
     if len(r_ls) < 20:
-        return None, []
+        return None, [], None, []
 
     ls_sh, ls_ret, ls_dd = _compute_sharpe_ann_maxdd(r_ls)
+    ls_so = _compute_sortino(r_ls)
     _, lo_ret, _ = _compute_sharpe_ann_maxdd(r_lo)
+    lo_so = _compute_sortino(r_lo)
     _, bench_ret, _ = _compute_sharpe_ann_maxdd(r_bench)
     flow_sh, _, _ = _compute_sharpe_ann_maxdd(r_flow)
     price_sh, _, _ = _compute_sharpe_ann_maxdd(r_price)
@@ -618,6 +660,7 @@ def _run_purged_oos_validation(
 
     r_recent = r_ls[r_ls.index.year >= 2020]
     recent_sh = _compute_sharpe_ann_maxdd(r_recent)[0] if len(r_recent) >= 60 else None
+    recent_so = _compute_sortino(r_recent) if len(r_recent) >= 60 else None
 
     stats = SectorRotationValidationStats(
         oos_start_date=r_ls.index[0].strftime("%Y-%m-%d"),
@@ -626,10 +669,13 @@ def _run_purged_oos_validation(
         mean_rank_ic=round(mean_ic, 4),
         ic_t_stat=round(ic_t, 2),
         ls_top3_net_sharpe=round(ls_sh, 2),
+        ls_top3_net_sortino=round(ls_so, 2),
         ls_top3_ann_ret_pct=round(ls_ret, 2),
         ls_top3_max_dd_pct=round(ls_dd, 1),
         ls_sharpe_recent=round(recent_sh, 2) if recent_sh is not None else None,
+        ls_sortino_recent=round(recent_so, 2) if recent_so is not None else None,
         lo_top3_info_ratio=round(lo_ir, 2),
+        lo_top3_sortino=round(lo_so, 2),
         lo_top3_ann_ret_pct=round(lo_ret, 2),
         ew_bench_ann_ret_pct=round(bench_ret, 2),
         price_only_ls_sharpe=round(price_sh, 2),
@@ -653,7 +699,112 @@ def _run_purged_oos_validation(
         )
         for i in sample_idx
     ]
-    return stats, curve
+
+    # Strictly purged expanding-window OOS InvVol + DispScale validation (2008-2026)
+    validation_sized: SectorRotationValidationStats | None = None
+    curve_sized: list[SectorRotationBacktestPoint] = []
+    oos_diag = load_multi_dcc_oos_diag()
+    if oos_diag is not None and all(s in oos_diag["sectors"] for s in bundle.sectors):
+        eval_start_dt = min(oos_diag["vol_by_date"].keys())
+        overlap_oos = oos_dates[oos_dates >= eval_start_dt]
+        if len(overlap_oos) >= 60:
+            v_map = oos_diag["vol_by_date"]
+            v_secs = oos_diag["sectors"]
+            d_map = oos_diag["scale_by_date"]
+            r_ls_sz, r_bm_sz = _simulate_sector_tranches(
+                pdf_comb.iloc[::stride], bundle.sec_close, horizon_days, reb_step, top_k,
+                long_only=False, cost_bps=5.0,
+                vol_by_date=v_map, vol_sectors=v_secs, disp_scale_by_date=d_map, eval_start=eval_start_dt,
+            )
+            r_lo_sz, _ = _simulate_sector_tranches(
+                pdf_comb.iloc[::stride], bundle.sec_close, horizon_days, reb_step, top_k,
+                long_only=True, cost_bps=5.0,
+                vol_by_date=v_map, vol_sectors=v_secs, disp_scale_by_date=d_map, eval_start=eval_start_dt,
+            )
+            r_fl_sz, _ = _simulate_sector_tranches(
+                pdf_flow.iloc[::stride], bundle.sec_close, horizon_days, reb_step, top_k,
+                long_only=False, cost_bps=5.0,
+                vol_by_date=v_map, vol_sectors=v_secs, disp_scale_by_date=d_map, eval_start=eval_start_dt,
+            )
+            r_px_sz, _ = _simulate_sector_tranches(
+                pdf_price.iloc[::stride], bundle.sec_close, horizon_days, reb_step, top_k,
+                long_only=False, cost_bps=5.0,
+                vol_by_date=v_map, vol_sectors=v_secs, disp_scale_by_date=d_map, eval_start=eval_start_dt,
+            )
+            # Same-window EW reference for honest apples-to-apples comparison
+            r_ls_ew_ref, _ = _simulate_sector_tranches(
+                pdf_comb.iloc[::stride], bundle.sec_close, horizon_days, reb_step, top_k,
+                long_only=False, cost_bps=5.0, eval_start=eval_start_dt,
+            )
+            r_lo_ew_ref, _ = _simulate_sector_tranches(
+                pdf_comb.iloc[::stride], bundle.sec_close, horizon_days, reb_step, top_k,
+                long_only=True, cost_bps=5.0, eval_start=eval_start_dt,
+            )
+            if len(r_ls_sz) >= 60 and len(r_ls_ew_ref) >= 60:
+                sz_sh, sz_ret, sz_dd = _compute_sharpe_ann_maxdd(r_ls_sz)
+                sz_so = _compute_sortino(r_ls_sz)
+                _, sz_lo_ret, _ = _compute_sharpe_ann_maxdd(r_lo_sz)
+                sz_lo_so = _compute_sortino(r_lo_sz)
+                _, sz_bm_ret, _ = _compute_sharpe_ann_maxdd(r_bm_sz)
+                sz_fl_sh, _, _ = _compute_sharpe_ann_maxdd(r_fl_sz)
+                sz_px_sh, _, _ = _compute_sharpe_ann_maxdd(r_px_sz)
+                ex_sz = r_lo_sz - r_bm_sz.reindex(r_lo_sz.index).fillna(0.0)
+                ex_sz_sd = float(ex_sz.std(ddof=1))
+                sz_lo_ir = float((ex_sz.mean() / ex_sz_sd) * math.sqrt(252.0)) if ex_sz_sd > 1e-12 else 0.0
+                r_sz_rec = r_ls_sz[r_ls_sz.index.year >= 2020]
+                sz_rec_sh = _compute_sharpe_ann_maxdd(r_sz_rec)[0] if len(r_sz_rec) >= 60 else None
+                sz_rec_so = _compute_sortino(r_sz_rec) if len(r_sz_rec) >= 60 else None
+
+                ref_sh, _, ref_dd = _compute_sharpe_ann_maxdd(r_ls_ew_ref)
+                ref_so = _compute_sortino(r_ls_ew_ref)
+                ref_lo_so = _compute_sortino(r_lo_ew_ref)
+                r_ref_rec = r_ls_ew_ref[r_ls_ew_ref.index.year >= 2020]
+                ref_rec_sh = _compute_sharpe_ann_maxdd(r_ref_rec)[0] if len(r_ref_rec) >= 60 else None
+                ref_rec_so = _compute_sortino(r_ref_rec) if len(r_ref_rec) >= 60 else None
+
+                validation_sized = SectorRotationValidationStats(
+                    oos_start_date=r_ls_sz.index[0].strftime("%Y-%m-%d"),
+                    oos_end_date=r_ls_sz.index[-1].strftime("%Y-%m-%d"),
+                    oos_years=round(len(r_ls_sz) / 252.0, 1),
+                    mean_rank_ic=round(mean_ic, 4),
+                    ic_t_stat=round(ic_t, 2),
+                    ls_top3_net_sharpe=round(sz_sh, 2),
+                    ls_top3_net_sortino=round(sz_so, 2),
+                    ls_top3_ann_ret_pct=round(sz_ret, 2),
+                    ls_top3_max_dd_pct=round(sz_dd, 1),
+                    ls_sharpe_recent=round(sz_rec_sh, 2) if sz_rec_sh is not None else None,
+                    ls_sortino_recent=round(sz_rec_so, 2) if sz_rec_so is not None else None,
+                    lo_top3_info_ratio=round(sz_lo_ir, 2),
+                    lo_top3_sortino=round(sz_lo_so, 2),
+                    lo_top3_ann_ret_pct=round(sz_lo_ret, 2),
+                    ew_bench_ann_ret_pct=round(sz_bm_ret, 2),
+                    price_only_ls_sharpe=round(sz_px_sh, 2),
+                    flow_only_ls_sharpe=round(sz_fl_sh, 2),
+                    compare_ls_sharpe=round(ref_sh, 2),
+                    compare_ls_sortino=round(ref_so, 2),
+                    compare_lo_sortino=round(ref_lo_so, 2),
+                    compare_max_dd_pct=round(ref_dd, 1),
+                    compare_ls_sharpe_recent=round(ref_rec_sh, 2) if ref_rec_sh is not None else None,
+                    compare_ls_sortino_recent=round(ref_rec_so, 2) if ref_rec_so is not None else None,
+                )
+
+                eq_ls_s = (1.0 + r_ls_sz).cumprod()
+                eq_lo_s = (1.0 + r_lo_sz).cumprod().reindex(eq_ls_s.index).ffill().fillna(1.0)
+                eq_bm_s = (1.0 + r_bm_sz).cumprod().reindex(eq_ls_s.index).ffill().fillna(1.0)
+                s_idx = list(range(0, len(eq_ls_s), 5))
+                if s_idx and s_idx[-1] != len(eq_ls_s) - 1:
+                    s_idx.append(len(eq_ls_s) - 1)
+                curve_sized = [
+                    SectorRotationBacktestPoint(
+                        day=eq_ls_s.index[i].strftime("%Y-%m-%d"),
+                        ls_equity=round(float(eq_ls_s.iloc[i]), 4),
+                        lo_top3_equity=round(float(eq_lo_s.iloc[i]), 4),
+                        ew_bench_equity=round(float(eq_bm_s.iloc[i]), 4),
+                    )
+                    for i in s_idx
+                ]
+
+    return stats, curve, validation_sized, curve_sized
 
 
 def _get_sector_panel_cached(db_path: Path, sync_status: Sp500SyncStatus) -> dict[str, Any]:
@@ -868,7 +1019,9 @@ def compute_sp500_sector_rotation(
             )
         )
 
-    validation, backtest_curve = _run_purged_oos_validation(bundle, horizon_days=h_days)
+    validation, backtest_curve, validation_sized, backtest_curve_sized = _run_purged_oos_validation(
+        bundle, horizon_days=h_days
+    )
 
     kalman_risk = compute_sector_kalman_risk(
         sec_close=bundle.sec_close,
@@ -895,6 +1048,8 @@ def compute_sp500_sector_rotation(
         sectors=items,
         validation=validation,
         backtest_curve=backtest_curve,
+        validation_sized=validation_sized,
+        backtest_curve_sized=backtest_curve_sized,
         kalman_risk=kalman_risk,
         sync_status=sync_status,
     )

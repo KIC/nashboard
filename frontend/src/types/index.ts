@@ -567,14 +567,23 @@ export interface SectorRotationValidationStats {
   mean_rank_ic: number;
   ic_t_stat: number;
   ls_top3_net_sharpe: number;
+  ls_top3_net_sortino?: number | null;
   ls_top3_ann_ret_pct: number;
   ls_top3_max_dd_pct: number;
   ls_sharpe_recent?: number | null;
+  ls_sortino_recent?: number | null;
   lo_top3_info_ratio: number;
+  lo_top3_sortino?: number | null;
   lo_top3_ann_ret_pct: number;
   ew_bench_ann_ret_pct: number;
   price_only_ls_sharpe: number;
   flow_only_ls_sharpe: number;
+  compare_ls_sharpe?: number | null;
+  compare_ls_sortino?: number | null;
+  compare_lo_sortino?: number | null;
+  compare_max_dd_pct?: number | null;
+  compare_ls_sharpe_recent?: number | null;
+  compare_ls_sortino_recent?: number | null;
 }
 
 export interface Sp500SectorRotationResponse {
@@ -589,6 +598,8 @@ export interface Sp500SectorRotationResponse {
   sectors: SectorRotationItem[];
   validation: SectorRotationValidationStats | null;
   backtest_curve: SectorRotationBacktestPoint[];
+  validation_sized?: SectorRotationValidationStats | null;
+  backtest_curve_sized?: SectorRotationBacktestPoint[];
   kalman_risk?: SectorRotationKalmanRisk | null;
   sync_status: Sp500SyncStatus;
 }

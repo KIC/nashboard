@@ -18,6 +18,7 @@ import pandas as pd
 from app.models import SectorRotationKalmanRisk
 
 _WEIGHTS_PATH = Path(__file__).resolve().parents[1] / "assets" / "kalman_multi_dcc_weights.npz"
+_OOS_DIAG_PATH = Path(__file__).resolve().parents[1] / "assets" / "kalman_multi_dcc_oos_diag.npz"
 _MIN_BARS = 160
 _MAX_LOOKBACK = 1008  # 126 PCA warm-up + ~126 burn-in + 756 (3Y) causal dispersion window
 _DISP_WINDOW = 756
@@ -90,6 +91,28 @@ def _load_multi_bundle() -> dict[str, Any] | None:
         "hid_dim": hid_dim,
         "em_params": em_params,
         "models": models,
+    }
+
+
+@lru_cache(maxsize=1)
+def load_multi_dcc_oos_diag() -> dict[str, Any] | None:
+    """Load strictly purged expanding-window OOS (2008-2026) daily sector vols & causal disp scales."""
+    if not _OOS_DIAG_PATH.exists():
+        return None
+    raw = np.load(_OOS_DIAG_PATH, allow_pickle=False)
+    sectors = [str(s) for s in raw["sectors"].tolist()]
+    dates_idx = pd.to_datetime([str(d) for d in raw["dates"].tolist()])
+    diag_vol = raw["diag_vol"].astype(np.float64)
+    disp_scale = raw["disp_scale"].astype(np.float64)
+    vol_by_date: dict[pd.Timestamp, np.ndarray] = {}
+    scale_by_date: dict[pd.Timestamp, float] = {}
+    for i, dt in enumerate(dates_idx):
+        vol_by_date[dt] = diag_vol[i]
+        scale_by_date[dt] = float(disp_scale[i])
+    return {
+        "sectors": sectors,
+        "vol_by_date": vol_by_date,
+        "scale_by_date": scale_by_date,
     }
 
 

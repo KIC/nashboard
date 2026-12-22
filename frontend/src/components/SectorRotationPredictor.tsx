@@ -308,7 +308,12 @@ export default function SectorRotationPredictor({
     [data]
   );
 
-  const val = data?.validation ?? null;
+  const val = useDispSizing && data?.validation_sized ? data.validation_sized : (data?.validation ?? null);
+  const isSizedVal = Boolean(useDispSizing && data?.validation_sized);
+  const activeCurve =
+    useDispSizing && data?.backtest_curve_sized && data.backtest_curve_sized.length > 1
+      ? data.backtest_curve_sized
+      : (data?.backtest_curve ?? []);
   const kRisk = data?.kalman_risk ?? null;
   const maxAbsScore = useMemo(() => {
     const vals = (data?.sectors ?? []).map((s) => Math.abs(s.composite_score));
@@ -433,28 +438,48 @@ export default function SectorRotationPredictor({
               {/* Walk-forward OOS Validation Strip */}
               {val && (
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] p-3">
-                    <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-500">
-                      <span>OOS Top-3 vs Bot-3 Net Sharpe</span>
-                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                  <div className={`rounded-lg border p-3 ${isSizedVal ? "border-emerald-500/35 bg-emerald-500/5 dark:bg-emerald-950/15" : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19]"}`}>
+                    <div className="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-slate-500">
+                      <span>OOS Top-3 vs Bot-3 Sharpe / Sortino</span>
+                      {isSizedVal ? (
+                        <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1 py-0.5 text-[9px] font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                          InvVol+Disp
+                        </span>
+                      ) : (
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                      )}
                     </div>
                     <div className="mt-1 flex items-baseline gap-2">
                       <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
                         {val.ls_top3_net_sharpe.toFixed(2)}
                       </span>
+                      {val.ls_top3_net_sortino !== null && val.ls_top3_net_sortino !== undefined && (
+                        <span
+                          title="Annualized Sortino ratio (MAR=0 downside deviation)"
+                          className="text-xs font-mono font-semibold text-slate-600 dark:text-slate-300"
+                        >
+                          / {val.ls_top3_net_sortino.toFixed(2)}
+                        </span>
+                      )}
                       <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
                         {fmtSigned(val.ls_top3_ann_ret_pct, 1, "%/yr")}
                       </span>
                     </div>
                     <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono">
-                      vs Price {val.price_only_ls_sharpe.toFixed(2)} · Flow{" "}
-                      {val.flow_only_ls_sharpe.toFixed(2)} (5 bps)
+                      {isSizedVal && val.compare_ls_sharpe !== null && val.compare_ls_sharpe !== undefined
+                        ? `vs EW ${val.compare_ls_sharpe.toFixed(2)} / ${val.compare_ls_sortino?.toFixed(2) ?? "—"} (same OOS)`
+                        : `vs Price ${val.price_only_ls_sharpe.toFixed(2)} · Flow ${val.flow_only_ls_sharpe.toFixed(2)} (5 bps)`}
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] p-3">
-                    <div className="text-[10px] uppercase tracking-wider text-slate-500">
-                      Long-Only Top-3 Info Ratio
+                  <div className={`rounded-lg border p-3 ${isSizedVal ? "border-emerald-500/35 bg-emerald-500/5 dark:bg-emerald-950/15" : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19]"}`}>
+                    <div className="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-slate-500">
+                      <span>Long-Only Top-3 Info Ratio</span>
+                      {isSizedVal && (
+                        <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1 py-0.5 text-[9px] font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                          InvVol+Disp
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 flex items-baseline gap-2">
                       <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
@@ -464,8 +489,12 @@ export default function SectorRotationPredictor({
                         {val.lo_top3_ann_ret_pct.toFixed(1)}% vs {val.ew_bench_ann_ret_pct.toFixed(1)}%
                       </span>
                     </div>
-                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                      Top-3 ETFs vs Equal-Weight 11 Sectors
+                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono">
+                      {val.lo_top3_sortino !== null && val.lo_top3_sortino !== undefined
+                        ? isSizedVal && val.compare_lo_sortino !== null && val.compare_lo_sortino !== undefined
+                          ? `Sortino ${val.lo_top3_sortino.toFixed(2)} vs EW ${val.compare_lo_sortino.toFixed(2)}`
+                          : `Sortino ${val.lo_top3_sortino.toFixed(2)} · Top-3 vs EW 11`
+                        : "Top-3 ETFs vs Equal-Weight 11 Sectors"}
                     </div>
                   </div>
 
@@ -487,9 +516,14 @@ export default function SectorRotationPredictor({
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] p-3">
-                    <div className="text-[10px] uppercase tracking-wider text-slate-500">
-                      2020+ Sharpe &amp; Max DD
+                  <div className={`rounded-lg border p-3 ${isSizedVal ? "border-emerald-500/35 bg-emerald-500/5 dark:bg-emerald-950/15" : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19]"}`}>
+                    <div className="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-slate-500">
+                      <span>2020+ Sharpe / Sortino &amp; DD</span>
+                      {isSizedVal && (
+                        <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1 py-0.5 text-[9px] font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                          InvVol+Disp
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 flex items-baseline gap-2">
                       <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
@@ -497,12 +531,22 @@ export default function SectorRotationPredictor({
                           ? val.ls_sharpe_recent.toFixed(2)
                           : "—"}
                       </span>
+                      {val.ls_sortino_recent !== null && val.ls_sortino_recent !== undefined && (
+                        <span
+                          title="2020+ annualized Sortino ratio (MAR=0)"
+                          className="text-xs font-mono font-semibold text-slate-600 dark:text-slate-300"
+                        >
+                          / {val.ls_sortino_recent.toFixed(2)}
+                        </span>
+                      )}
                       <span className="text-[11px] font-mono text-rose-600 dark:text-rose-400">
                         DD {val.ls_top3_max_dd_pct.toFixed(1)}%
                       </span>
                     </div>
-                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                      1d execution lag · 20d overlapping tranches
+                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono">
+                      {isSizedVal && val.compare_ls_sharpe_recent !== null && val.compare_ls_sharpe_recent !== undefined
+                        ? `vs EW ${val.compare_ls_sharpe_recent.toFixed(2)} / ${val.compare_ls_sortino_recent?.toFixed(2) ?? "—"} · DD ${val.compare_max_dd_pct?.toFixed(1) ?? "—"}%`
+                        : "1d execution lag · 20d overlapping tranches"}
                     </div>
                   </div>
                 </div>
@@ -702,7 +746,7 @@ export default function SectorRotationPredictor({
                     </span>
                   ) : (
                     <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                      Step 0 LO 3M InvVol+Disp: SR 0.805, MaxDD −43.9% (vs −59.9% EW) · Backtest curve stays unscaled EW
+                      OOS cards &amp; equity curve above/below reflect InvVol + Disp. Sizing (2008–2026 purged)
                     </span>
                   )}
                 </div>
@@ -1049,7 +1093,7 @@ export default function SectorRotationPredictor({
               </div>
 
               {/* Optional Purged OOS Backtest Curve Toggle */}
-              {data.backtest_curve.length > 1 && (
+              {activeCurve.length > 1 && (
                 <div className="space-y-2.5">
                   <button
                     type="button"
@@ -1061,9 +1105,10 @@ export default function SectorRotationPredictor({
                       {showCurve
                         ? "Hide Walk-Forward OOS Equity Curve"
                         : "Show Walk-Forward OOS Equity Curve"}
+                      {isSizedVal ? " (InvVol + Disp.)" : ""}
                     </span>
                   </button>
-                  {showCurve && <OosBacktestChart points={data.backtest_curve} />}
+                  {showCurve && <OosBacktestChart points={activeCurve} />}
                 </div>
               )}
             </>

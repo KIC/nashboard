@@ -581,14 +581,23 @@ class SectorRotationValidationStats(BaseModel):
     mean_rank_ic: float
     ic_t_stat: float
     ls_top3_net_sharpe: float
+    ls_top3_net_sortino: float | None = None
     ls_top3_ann_ret_pct: float
     ls_top3_max_dd_pct: float
     ls_sharpe_recent: float | None = None
+    ls_sortino_recent: float | None = None
     lo_top3_info_ratio: float
+    lo_top3_sortino: float | None = None
     lo_top3_ann_ret_pct: float
     ew_bench_ann_ret_pct: float
     price_only_ls_sharpe: float
     flow_only_ls_sharpe: float
+    compare_ls_sharpe: float | None = None
+    compare_ls_sortino: float | None = None
+    compare_lo_sortino: float | None = None
+    compare_max_dd_pct: float | None = None
+    compare_ls_sharpe_recent: float | None = None
+    compare_ls_sortino_recent: float | None = None
 
 
 class Sp500SectorRotationResponse(BaseModel):
@@ -603,6 +612,8 @@ class Sp500SectorRotationResponse(BaseModel):
     sectors: list[SectorRotationItem] = []
     validation: SectorRotationValidationStats | None = None
     backtest_curve: list[SectorRotationBacktestPoint] = []
+    validation_sized: SectorRotationValidationStats | None = None
+    backtest_curve_sized: list[SectorRotationBacktestPoint] = []
     kalman_risk: SectorRotationKalmanRisk | None = None
     sync_status: Sp500SyncStatus
 
