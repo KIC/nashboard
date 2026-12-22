@@ -80,8 +80,10 @@ def extract_citations(message: dict[str, Any], markdown_text: str = "") -> list[
 BRIEFING_SYSTEM_PROMPT = (
     "You are running inside an automated, non-interactive scheduled news pipeline. "
     "No human can reply to follow-up questions. "
-    "Immediately invoke web search to gather current news for the requested date window "
-    "and output the complete, formatted Markdown briefing with source links in a single response. "
+    "Before writing, run 8–10 distinct, targeted orthogonal web searches across different "
+    "beats, primary sources, and world regions rather than relying on 1–2 generic headline-roundup "
+    "queries. Synthesize a strictly neutral, zero-redundancy Markdown briefing using `## ` section "
+    "headings, flat `- ` bullets, and inline source links in a single response. "
     "Never ask for permission, confirmation, or clarification."
 )
 
@@ -135,8 +137,8 @@ def validate_briefing_output(content: str, citations: list[Citation]) -> str | N
 def build_web_search_payload(
     prompt: str,
     model: str,
-    max_results: int = 5,
-    max_total_results: int = 40,
+    max_results: int = 10,
+    max_total_results: int = 100,
 ) -> dict[str, Any]:
     """Build Chat Completions payload using OpenRouter's openrouter:web_search server tool."""
     return {
@@ -247,8 +249,8 @@ async def generate_web_search_briefing(
     api_key: str,
     prompt: str,
     model: str,
-    max_results: int = 5,
-    max_total_results: int = 40,
+    max_results: int = 10,
+    max_total_results: int = 100,
 ) -> tuple[str, list[Citation]]:
     """Run the daily news prompt through OpenRouter with openrouter:web_search enabled."""
     last_exc: OpenRouterError | None = None
@@ -271,7 +273,7 @@ async def generate_web_search_briefing(
                 ]
 
             try:
-                data = await call_openrouter(api_key=api_key, payload=payload, timeout_seconds=150.0)
+                data = await call_openrouter(api_key=api_key, payload=payload, timeout_seconds=240.0)
             except OpenRouterError as exc:
                 last_exc = exc
                 if _is_retryable_openrouter_error(exc):

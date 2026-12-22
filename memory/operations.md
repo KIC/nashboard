@@ -12,8 +12,8 @@ YAML configs are read fresh from disk by `app/config.py` — host edits take eff
 | `lookback_days` | `1` | Prompt `[DATE] = t - lookback_days`, `[TODAY] = t` |
 | `schedule_reference_time` | `"06:00"` | Wall-clock anchor `"HH:MM"` |
 | `schedule_timezone` | `UTC` | IANA timezone for slots & edition date rollover |
-| `web_search_max_results` | `5` | OpenRouter `web_search` results per search query |
-| `web_search_max_total_results` | `40` | Max total search results per briefing run |
+| `web_search_max_results` | `10` | OpenRouter `web_search` results per search query |
+| `web_search_max_total_results` | `100` | Max total search results per briefing run |
 
 ### `config/heatmap.yaml`
 | Field | Default | Purpose |

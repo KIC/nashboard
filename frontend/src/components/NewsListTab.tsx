@@ -296,13 +296,21 @@ export default function NewsListTab() {
                       {children}
                     </ul>
                   ),
-                  ol: ({ children }) => (
-                    <ol className="my-4 space-y-3.5 list-decimal pl-5 marker:text-sky-600 dark:marker:text-sky-400 marker:font-semibold [&_ul]:mt-3 [&_ul]:mb-1 [&_ul]:pl-5 [&_ul]:list-disc [&_ul]:space-y-2">
+                  ol: ({ children, start, reversed, type }) => (
+                    <ol
+                      start={start}
+                      reversed={reversed}
+                      type={type}
+                      className="my-4 space-y-3.5 list-decimal pl-6 marker:text-sky-600 dark:marker:text-sky-400 marker:font-semibold [&_ul]:mt-3 [&_ul]:mb-1 [&_ul]:pl-5 [&_ul]:list-disc [&_ul]:space-y-2 [&_ol]:mt-3 [&_ol]:mb-1 [&_ol]:pl-6 [&_ol]:list-decimal [&_ol]:space-y-2"
+                    >
                       {children}
                     </ol>
                   ),
-                  li: ({ children }) => (
-                    <li className="rounded-lg border border-slate-200 dark:border-slate-800/80 bg-slate-50 dark:bg-[#0b0f19]/60 px-5 py-4 text-base leading-7 text-slate-800 dark:text-slate-200 [&_li]:border-0 [&_li]:bg-transparent [&_li]:p-0 [&_li]:rounded-none">
+                  li: ({ children, value }) => (
+                    <li
+                      value={value}
+                      className="rounded-lg border border-slate-200 dark:border-slate-800/80 bg-slate-50 dark:bg-[#0b0f19]/60 px-5 py-4 text-base leading-7 text-slate-800 dark:text-slate-200 [&_li]:border-0 [&_li]:bg-transparent [&_li]:p-0 [&_li]:rounded-none"
+                    >
                       {children}
                     </li>
                   ),
