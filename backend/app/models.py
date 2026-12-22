@@ -532,6 +532,8 @@ class SectorRotationItem(BaseModel):
     rank_change_1m: int | None = None
     pred_vol_21d_pct: float | None = None
     implied_beta: float | None = None
+    target_weight_pct: float | None = None
+    cash_weight_pct: float | None = None
     top_drivers: list[SectorRotationDriver] = []
 
 
@@ -550,8 +552,19 @@ class SectorRotationKalmanRisk(BaseModel):
     ew_market_pred_vol_ann_pct: float
     lo_top3_implied_beta: float
     ls_top3_implied_beta: float
+    disp_scale_multiplier: float
+    disp_cash_multiplier: float
+    scaled_lo_top3_pred_vol_ann_pct: float
+    scaled_ls_top3_pred_vol_ann_pct: float
+    scaled_lo_top3_implied_beta: float
+    scaled_ls_top3_implied_beta: float
+    base_leg_weight_pct: float
+    scaled_leg_weight_pct: float
+    cash_leg_weight_pct: float
     sector_pred_vol_ann_pct: dict[str, float] = {}
     sector_implied_beta: dict[str, float] = {}
+    sector_target_weight_pct: dict[str, float] = {}
+    sector_cash_weight_pct: dict[str, float] = {}
 
 
 class SectorRotationBacktestPoint(BaseModel):

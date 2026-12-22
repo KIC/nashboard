@@ -518,6 +518,8 @@ export interface SectorRotationItem {
   rank_change_1m?: number | null;
   pred_vol_21d_pct?: number | null;
   implied_beta?: number | null;
+  target_weight_pct?: number | null;
+  cash_weight_pct?: number | null;
   top_drivers: SectorRotationDriver[];
 }
 
@@ -536,8 +538,19 @@ export interface SectorRotationKalmanRisk {
   ew_market_pred_vol_ann_pct: number;
   lo_top3_implied_beta: number;
   ls_top3_implied_beta: number;
+  disp_scale_multiplier: number;
+  disp_cash_multiplier: number;
+  scaled_lo_top3_pred_vol_ann_pct: number;
+  scaled_ls_top3_pred_vol_ann_pct: number;
+  scaled_lo_top3_implied_beta: number;
+  scaled_ls_top3_implied_beta: number;
+  base_leg_weight_pct: number;
+  scaled_leg_weight_pct: number;
+  cash_leg_weight_pct: number;
   sector_pred_vol_ann_pct: Record<string, number>;
   sector_implied_beta: Record<string, number>;
+  sector_target_weight_pct: Record<string, number>;
+  sector_cash_weight_pct: Record<string, number>;
 }
 
 export interface SectorRotationBacktestPoint {

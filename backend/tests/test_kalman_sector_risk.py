@@ -65,6 +65,32 @@ def test_kalman_sector_risk_valid_output_and_cache():
     assert set(res.sector_implied_beta.keys()) == set(GICS_11)
     assert all(v > 0.0 for v in res.sector_pred_vol_ann_pct.values())
 
+    expected_scale = {"compressed": 0.5, "normal": 1.0, "wide": 1.35}[res.dispersion_regime]
+    expected_cash = {"compressed": 0.5, "normal": 0.85, "wide": 1.0}[res.dispersion_regime]
+    assert res.disp_scale_multiplier == expected_scale
+    assert res.disp_cash_multiplier == expected_cash
+    assert res.scaled_lo_top3_pred_vol_ann_pct > 0.0
+    assert res.scaled_ls_top3_pred_vol_ann_pct > 0.0
+    assert abs(res.scaled_leg_weight_pct - res.base_leg_weight_pct * expected_scale) <= 0.15
+    assert abs(res.cash_leg_weight_pct - res.base_leg_weight_pct * expected_cash) <= 0.15
+
+    # Individual InvVol weights must cover all 11 sectors and sum to +/- disp_scale per leg
+    assert set(res.sector_target_weight_pct.keys()) == set(GICS_11)
+    assert set(res.sector_cash_weight_pct.keys()) == set(GICS_11)
+    ow_sum = sum(res.sector_target_weight_pct[s] for s in ow)
+    uw_sum = sum(res.sector_target_weight_pct[s] for s in uw)
+    cash_sum = sum(res.sector_cash_weight_pct[s] for s in ow)
+    assert abs(ow_sum - expected_scale * 100.0) <= 0.3
+    assert abs(uw_sum + expected_scale * 100.0) <= 0.3
+    assert abs(cash_sum - expected_cash * 100.0) <= 0.3
+    # Neutral sectors stay at 0.0%
+    neutral_secs = set(GICS_11) - set(ow) - set(uw)
+    assert all(res.sector_target_weight_pct[s] == 0.0 for s in neutral_secs)
+    assert all(res.sector_cash_weight_pct[s] == 0.0 for s in uw)
+    # Weights reflect distinct sector volatilities (not equal-weight)
+    assert len({res.sector_target_weight_pct[s] for s in ow}) > 1
+    assert len({res.sector_target_weight_pct[s] for s in uw}) > 1
+
     # Second call with same panel hits cache cleanly and returns identical numbers
     res2 = compute_sector_kalman_risk(sec_close, ow, uw, as_of_date=as_of)
     assert res2 == res

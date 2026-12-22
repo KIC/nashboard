@@ -677,6 +677,31 @@ def compute_sector_kalman_risk(
     lo_beta = float(np.dot(w_lo, betas))
     ls_beta = float(np.dot(w_ls, betas))
 
+    disp_scale = 0.50 if regime == "compressed" else (1.00 if regime == "normal" else 1.35)
+    disp_cash = 0.50 if regime == "compressed" else (0.85 if regime == "normal" else 1.00)
+    base_leg_pct = 100.0 / float(max(len(ow_idx), 1))
+
+    # Individual inverse-volatility weights (1 / sigma_21d) scaled by dispersion regime
+    sec_vols = np.sqrt(diag_var)
+    w_lo_scaled = np.zeros(n_sec, dtype=np.float64)
+    w_lo_cash = np.zeros(n_sec, dtype=np.float64)
+    w_ls_scaled = np.zeros(n_sec, dtype=np.float64)
+    if ow_idx:
+        inv_l = 1.0 / np.maximum(sec_vols[ow_idx], 1e-8)
+        wl = inv_l / float(np.sum(inv_l))
+        w_lo_scaled[ow_idx] = wl * disp_scale
+        w_lo_cash[ow_idx] = wl * disp_cash
+        w_ls_scaled[ow_idx] = wl * disp_scale
+    if uw_idx:
+        inv_s = 1.0 / np.maximum(sec_vols[uw_idx], 1e-8)
+        ws = inv_s / float(np.sum(inv_s))
+        w_ls_scaled[uw_idx] = -ws * disp_scale
+
+    scaled_lo_vol_ann = math.sqrt(max(float(w_lo_scaled @ sig @ w_lo_scaled), 0.0)) * ann_scale
+    scaled_ls_vol_ann = math.sqrt(max(float(w_ls_scaled @ sig @ w_ls_scaled), 0.0)) * ann_scale
+    scaled_lo_beta = float(np.dot(w_lo_scaled, betas))
+    scaled_ls_beta = float(np.dot(w_ls_scaled, betas))
+
     return SectorRotationKalmanRisk(
         model_name="Kalman-Net Multi DCC (K=3, 3-seed) · NumPy",
         horizon_days=int(bundle["h"]),
@@ -692,6 +717,17 @@ def compute_sector_kalman_risk(
         ew_market_pred_vol_ann_pct=round(ew_vol_ann, 2),
         lo_top3_implied_beta=round(lo_beta, 2),
         ls_top3_implied_beta=round(ls_beta, 2),
+        disp_scale_multiplier=disp_scale,
+        disp_cash_multiplier=disp_cash,
+        scaled_lo_top3_pred_vol_ann_pct=round(scaled_lo_vol_ann, 2),
+        scaled_ls_top3_pred_vol_ann_pct=round(scaled_ls_vol_ann, 2),
+        scaled_lo_top3_implied_beta=round(scaled_lo_beta, 2),
+        scaled_ls_top3_implied_beta=round(scaled_ls_beta, 2),
+        base_leg_weight_pct=round(base_leg_pct, 1),
+        scaled_leg_weight_pct=round(base_leg_pct * disp_scale, 1),
+        cash_leg_weight_pct=round(base_leg_pct * disp_cash, 1),
         sector_pred_vol_ann_pct={s: round(float(sec_vol_ann[i]), 1) for i, s in enumerate(sectors)},
         sector_implied_beta={s: round(float(betas[i]), 2) for i, s in enumerate(sectors)},
+        sector_target_weight_pct={s: round(float(w_ls_scaled[i]) * 100.0, 1) for i, s in enumerate(sectors)},
+        sector_cash_weight_pct={s: round(float(w_lo_cash[i]) * 100.0, 1) for i, s in enumerate(sectors)},
     )

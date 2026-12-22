@@ -880,6 +880,8 @@ def compute_sp500_sector_rotation(
         for it in items:
             it.pred_vol_21d_pct = kalman_risk.sector_pred_vol_ann_pct.get(it.sector)
             it.implied_beta = kalman_risk.sector_implied_beta.get(it.sector)
+            it.target_weight_pct = kalman_risk.sector_target_weight_pct.get(it.sector)
+            it.cash_weight_pct = kalman_risk.sector_cash_weight_pct.get(it.sector)
 
     return Sp500SectorRotationResponse(
         horizon=norm_h,

@@ -272,6 +272,7 @@ export default function SectorRotationPredictor({
   const [error, setError] = useState<string | null>(null);
   const [showCurve, setShowCurve] = useState<boolean>(false);
   const [showKalmanRisk, setShowKalmanRisk] = useState<boolean>(true);
+  const [useDispSizing, setUseDispSizing] = useState<boolean>(false);
   const reqIdRef = useRef(0);
 
   useEffect(() => {
@@ -372,6 +373,28 @@ export default function SectorRotationPredictor({
             />
             Kalman Risk
           </button>
+
+          {kRisk && (
+            <button
+              type="button"
+              onClick={() => setUseDispSizing((v) => !v)}
+              title="Toggle individual inverse-vol (1/σ_21d) × dispersion-scaled target sizing (0.50× compressed / 1.00× normal / 1.35× wide)"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+                useDispSizing
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                  : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f19] text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600"
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  useDispSizing
+                    ? "bg-emerald-500 dark:bg-emerald-400"
+                    : "bg-slate-400 dark:bg-slate-600"
+                }`}
+              />
+              Disp. Sizing
+            </button>
+          )}
 
           <SegmentedControl
             value={horizon}
@@ -563,42 +586,70 @@ export default function SectorRotationPredictor({
                   </div>
 
                   <div className="rounded-lg border border-violet-500/25 bg-violet-500/5 dark:bg-violet-950/15 p-3">
-                    <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Top-3 Long-Only 21d Vol
+                    <div className="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <span>Top-3 Long-Only 21d Vol</span>
+                      {useDispSizing && (
+                        <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1 py-0.5 text-[9.5px] font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                          {kRisk.disp_scale_multiplier.toFixed(2)}×
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 flex items-baseline gap-2">
                       <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
-                        {kRisk.lo_top3_pred_vol_ann_pct.toFixed(1)}%
+                        {(useDispSizing
+                          ? kRisk.scaled_lo_top3_pred_vol_ann_pct
+                          : kRisk.lo_top3_pred_vol_ann_pct
+                        ).toFixed(1)}%
                       </span>
                       <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
-                        β {kRisk.lo_top3_implied_beta.toFixed(2)}
+                        β {(useDispSizing
+                          ? kRisk.scaled_lo_top3_implied_beta
+                          : kRisk.lo_top3_implied_beta
+                        ).toFixed(2)}
                       </span>
                     </div>
                     <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono">
-                      vs EW Mkt {kRisk.ew_market_pred_vol_ann_pct.toFixed(1)}% ann.
+                      {useDispSizing
+                        ? `EW 1.00×: ${kRisk.lo_top3_pred_vol_ann_pct.toFixed(1)}% (β ${kRisk.lo_top3_implied_beta.toFixed(2)})`
+                        : `vs EW Mkt ${kRisk.ew_market_pred_vol_ann_pct.toFixed(1)}% ann.`}
                     </div>
                   </div>
 
                   <div className="rounded-lg border border-violet-500/25 bg-violet-500/5 dark:bg-violet-950/15 p-3">
-                    <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Top-3 vs Bot-3 L/S 21d Vol
+                    <div className="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <span>Top-3 vs Bot-3 L/S 21d Vol</span>
+                      {useDispSizing && (
+                        <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1 py-0.5 text-[9.5px] font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                          {kRisk.disp_scale_multiplier.toFixed(2)}×
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 flex items-baseline gap-2">
                       <span className="text-lg font-bold font-mono text-slate-900 dark:text-slate-100">
-                        {kRisk.ls_top3_pred_vol_ann_pct.toFixed(1)}%
+                        {(useDispSizing
+                          ? kRisk.scaled_ls_top3_pred_vol_ann_pct
+                          : kRisk.ls_top3_pred_vol_ann_pct
+                        ).toFixed(1)}%
                       </span>
                       <span
                         className={`text-[11px] font-mono font-semibold ${
-                          Math.abs(kRisk.ls_top3_implied_beta) >= 0.25
+                          Math.abs(
+                            useDispSizing ? kRisk.scaled_ls_top3_implied_beta : kRisk.ls_top3_implied_beta
+                          ) >= 0.25
                             ? "text-amber-600 dark:text-amber-400"
                             : "text-slate-600 dark:text-slate-300"
                         }`}
                       >
-                        β {fmtSigned(kRisk.ls_top3_implied_beta, 2)}
+                        β {fmtSigned(
+                          useDispSizing ? kRisk.scaled_ls_top3_implied_beta : kRisk.ls_top3_implied_beta,
+                          2
+                        )}
                       </span>
                     </div>
-                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                      Implied net market beta (unhedged book)
+                    <div className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400 font-mono">
+                      {useDispSizing
+                        ? `EW 1.00×: ${kRisk.ls_top3_pred_vol_ann_pct.toFixed(1)}% (β ${fmtSigned(kRisk.ls_top3_implied_beta, 2)})`
+                        : "Implied net market beta (unhedged book)"}
                     </div>
                   </div>
 
@@ -621,6 +672,41 @@ export default function SectorRotationPredictor({
                 </div>
                 );
               })()}
+
+              {/* Optional Path B Dispersion-Scaled Sizing Banner */}
+              {useDispSizing && kRisk && (
+                <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/5 dark:bg-emerald-950/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-700 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                      <span>InvVol + Disp. Sizing {kRisk.disp_scale_multiplier.toFixed(2)}×</span>
+                      <span className="uppercase text-[10px] rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5">
+                        {kRisk.dispersion_regime}
+                      </span>
+                    </span>
+                    <span className="font-mono">
+                      1/σ₂₁d within leg
+                    </span>
+                    <span className="font-mono">
+                      L/S: +{(kRisk.disp_scale_multiplier * 100).toFixed(0)}% / -{(kRisk.disp_scale_multiplier * 100).toFixed(0)}%
+                    </span>
+                    <span className="font-mono">
+                      LO Levered: {(kRisk.disp_scale_multiplier * 100).toFixed(0)}%
+                    </span>
+                    <span className="font-mono text-slate-600 dark:text-slate-400">
+                      LO Cash Mode: {(kRisk.disp_cash_multiplier * 100).toFixed(0)}% eq / {((1 - kRisk.disp_cash_multiplier) * 100).toFixed(0)}% cash
+                    </span>
+                  </div>
+                  {horizon === "6m" || horizon === "1y" ? (
+                    <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                      21d signal calibrated for 1M–3M
+                    </span>
+                  ) : (
+                    <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                      Step 0 LO 3M InvVol+Disp: SR 0.805, MaxDD −43.9% (vs −59.9% EW) · Backtest curve stays unscaled EW
+                    </span>
+                  )}
+                </div>
+              )}
 
               {/* Top 3 Overweight vs Bottom 3 Underweight Basket Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -649,9 +735,23 @@ export default function SectorRotationPredictor({
                           <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100">
                             #{item.rank} {item.etf_symbol ?? ""}
                           </span>
-                          <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                            {fmtSigned(item.expected_excess_pct, 2, "%")}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {useDispSizing && kRisk && (
+                              <span
+                                title={
+                                  item.cash_weight_pct !== null && item.cash_weight_pct !== undefined
+                                    ? `InvVol × disp_scale (LO cash mode: +${item.cash_weight_pct.toFixed(1)}%)`
+                                    : "InvVol × disp_scale"
+                                }
+                                className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-300"
+                              >
+                                {fmtSigned(item.target_weight_pct ?? kRisk.scaled_leg_weight_pct, 1, "%")}
+                              </span>
+                            )}
+                            <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              {fmtSigned(item.expected_excess_pct, 2, "%")}
+                            </span>
+                          </div>
                         </div>
                         <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">
                           {item.sector}
@@ -698,9 +798,19 @@ export default function SectorRotationPredictor({
                           <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100">
                             #{item.rank} {item.etf_symbol ?? ""}
                           </span>
-                          <span className="font-mono text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-                            {fmtSigned(item.expected_excess_pct, 2, "%")}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {useDispSizing && kRisk && (
+                              <span
+                                title="InvVol × disp_scale (short leg)"
+                                className="rounded bg-rose-500/15 border border-rose-500/30 px-1 py-0.5 font-mono text-[9.5px] font-semibold text-rose-700 dark:text-rose-300"
+                              >
+                                {fmtSigned(item.target_weight_pct ?? -kRisk.scaled_leg_weight_pct, 1, "%")}
+                              </span>
+                            )}
+                            <span className="font-mono text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                              {fmtSigned(item.expected_excess_pct, 2, "%")}
+                            </span>
+                          </div>
                         </div>
                         <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">
                           {item.sector}
@@ -727,10 +837,15 @@ export default function SectorRotationPredictor({
               <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
-                    <tr className="bg-slate-100 dark:bg-[#0b0f19] border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
+                    <tr className="bg-slate-100 dark:bg-[#0b0f19] border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 whitespace-nowrap">
                       <th className="px-3 py-2 font-semibold w-16">Rank</th>
                       <th className="px-3 py-2 font-semibold min-w-[180px]">GICS Sector / ETF</th>
                       <th className="px-3 py-2 font-semibold">Signal</th>
+                      {useDispSizing && kRisk && (
+                        <th className="px-3 py-2 font-semibold text-right whitespace-nowrap text-emerald-700 dark:text-emerald-300">
+                          Target Wt
+                        </th>
+                      )}
                       <th className="px-3 py-2 font-semibold min-w-[140px]">Score (z)</th>
                       <th className="px-3 py-2 font-semibold text-right">Est. Excess</th>
                       <th className="px-3 py-2 font-semibold text-right">Flow / Px</th>
@@ -753,7 +868,7 @@ export default function SectorRotationPredictor({
                         <tr
                           key={item.sector}
                           onClick={() => onSelectSector(item.sector, true)}
-                          className={`cursor-pointer transition ${
+                          className={`cursor-pointer transition whitespace-nowrap ${
                             isSelected
                               ? "bg-sky-500/10"
                               : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
@@ -788,6 +903,30 @@ export default function SectorRotationPredictor({
                               {signalLabel(item.signal)}
                             </span>
                           </td>
+                          {useDispSizing && kRisk && (
+                            <td
+                              title={
+                                item.signal === "overweight" && item.cash_weight_pct !== null && item.cash_weight_pct !== undefined
+                                  ? `1/σ_21d × ${kRisk.disp_scale_multiplier.toFixed(2)} (LO cash mode: +${item.cash_weight_pct.toFixed(1)}%)`
+                                  : item.signal === "underweight"
+                                    ? `1/σ_21d × ${kRisk.disp_scale_multiplier.toFixed(2)} (short leg)`
+                                    : undefined
+                              }
+                              className="px-3 py-2 text-right font-mono text-[11px] font-semibold whitespace-nowrap"
+                            >
+                              {item.signal === "overweight" ? (
+                                <span className="text-emerald-600 dark:text-emerald-400">
+                                  {fmtSigned(item.target_weight_pct ?? kRisk.scaled_leg_weight_pct, 1, "%")}
+                                </span>
+                              ) : item.signal === "underweight" ? (
+                                <span className="text-rose-600 dark:text-rose-400">
+                                  {fmtSigned(item.target_weight_pct ?? -kRisk.scaled_leg_weight_pct, 1, "%")}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">0.0%</span>
+                              )}
+                            </td>
+                          )}
                           <td className="px-3 py-2">
                             <div className="flex items-center gap-2">
                               <div className="relative h-2 w-20 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
@@ -881,7 +1020,7 @@ export default function SectorRotationPredictor({
                             </td>
                           )}
                           <td className="px-3 py-2">
-                            <div className="flex flex-wrap gap-1">
+                            <div className="flex flex-nowrap items-center gap-1 whitespace-nowrap">
                               {item.top_drivers.slice(0, 2).map((d) => (
                                 <span
                                   key={d.name}
@@ -890,7 +1029,7 @@ export default function SectorRotationPredictor({
                                     2,
                                     "%"
                                   )})`}
-                                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono whitespace-nowrap ${
                                     d.contribution >= 0
                                       ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                                       : "bg-rose-500/10 text-rose-700 dark:text-rose-300"
