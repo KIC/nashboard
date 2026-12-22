@@ -34,6 +34,8 @@ nashboard/
 │   │   ├── db.py                          # SQLite WAL init_db() & get_conn()
 │   │   ├── models.py                      # Pydantic response/request contracts
 │   │   ├── security.py                    # require_admin_token (X-Admin-Token / 403)
+│   │   ├── assets/
+│   │   │   └── kalman_single_weights.npz  # Exported float64 single-asset GRU Kalman-Net weights (~70 KB, no PyTorch)
 │   │   ├── routers/                       # news.py, heatmap.py, sp500.py, indices.py, volatility.py
 │   │   └── services/
 │   │       ├── openrouter.py              # Web-search briefing + two-pass LLM clustering
@@ -45,9 +47,10 @@ nashboard/
 │   │       ├── sector_rotation.py         # Track B PLS(2)+Ridge(alpha=50) GICS sector rotation predictor & OOS eval
 │   │       ├── scheduler.py               # Wall-clock reference-time slot & trigger math
 │   │       ├── market_store.py            # Incremental SQLite OHLCV bar store + delta sync
-│   │       ├── indices.py                 # 18 world indices, Ichimoku, up-bar percentiles
+│   │       ├── indices.py                 # 18 world indices, Ichimoku, up-bar percentiles, Kalman cone attach
+│   │       ├── kalman_cone.py             # Pure-NumPy single-asset GRU Kalman-Net forward volatility cone
 │   │       └── volatility.py              # SPY/ΔVIX rolling corr + CBOE VX futures contango
-│   └── tests/                             # pytest suite (test_news_prompt, test_heatmap_agg, test_sp500, test_sector_rotation, test_indices_math, test_volatility, test_analytics_config)
+│   └── tests/                             # pytest suite (test_news_prompt, test_heatmap_agg, test_sp500, test_sector_rotation, test_indices_math, test_kalman_cone, test_volatility, test_analytics_config)
 └── frontend/
     ├── AGENTS.md
     ├── package.json, pnpm-lock.yaml, pnpm-workspace.yaml
@@ -79,8 +82,9 @@ nashboard/
             ├── ChartGuideCard.tsx         # Shared bottom chart reading guide card
             ├── CandlestickIchimokuPanel.tsx # Shared candlestick + Ichimoku + up-bar percentile panel
             ├── IndicesTab.tsx             # Tab 4: Watchlist, chart toolbar, percentile & Ichimoku panes
-            ├── TradingChart.tsx           # lightweight-charts v5 candlesticks + Kumo + v5 markers
+            ├── TradingChart.tsx           # lightweight-charts v5 candlesticks + Kumo + Kalman cone + v5 markers
             ├── ichimokuSeries.ts          # Custom ICustomSeriesPaneView cloud renderer
+            ├── kalmanConeSeries.ts        # Custom ICustomSeriesPaneView ±1σ/±2σ volatility cone renderer
             ├── VolatilityTab.tsx          # Tab 5: 5 KPI cards, unified panel controls, curve strip
             └── VolatilityCharts.tsx       # Single 3-pane chart (Correlation + Contango + VVIX) & full crosshair
 ```

@@ -233,6 +233,27 @@ export interface IchimokuPayload {
   cloud: CloudPoint[];
 }
 
+export interface KalmanConePoint {
+  time: string;
+  median: number;
+  upper_1s: number;
+  lower_1s: number;
+  upper_2s: number;
+  lower_2s: number;
+}
+
+export interface KalmanConePayload {
+  model_name: string;
+  horizon_bars: number;
+  damping_phi: number;
+  pred_vol_5bar_ann_pct: number | null;
+  pred_vol_21bar_ann_pct: number | null;
+  trend_z: number | null;
+  turning_point_prob: number | null;
+  historical_level: TimeValuePoint[];
+  cone: KalmanConePoint[];
+}
+
 export interface FlaggedUpBar {
   time: string;
   return_pct: number;
@@ -262,6 +283,7 @@ export interface IndexHistoryResponse {
   bars: CandleBar[];
   ichimoku: IchimokuPayload;
   up_bars: UpBarStats;
+  kalman_cone?: KalmanConePayload | null;
 }
 
 // --- Volatility ---

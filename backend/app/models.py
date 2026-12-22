@@ -247,6 +247,27 @@ class IchimokuPayload(BaseModel):
     cloud: list[CloudPoint]
 
 
+class KalmanConePoint(BaseModel):
+    time: str
+    median: float
+    upper_1s: float
+    lower_1s: float
+    upper_2s: float
+    lower_2s: float
+
+
+class KalmanConePayload(BaseModel):
+    model_name: str
+    horizon_bars: int
+    damping_phi: float
+    pred_vol_5bar_ann_pct: float | None = None
+    pred_vol_21bar_ann_pct: float | None = None
+    trend_z: float | None = None
+    turning_point_prob: float | None = None
+    historical_level: list[TimeValuePoint] = []
+    cone: list[KalmanConePoint] = []
+
+
 class FlaggedUpBar(BaseModel):
     time: str
     return_pct: float
@@ -276,6 +297,7 @@ class IndexHistoryResponse(BaseModel):
     bars: list[CandleBar]
     ichimoku: IchimokuPayload
     up_bars: UpBarStats
+    kalman_cone: KalmanConePayload | None = None
 
 
 # --- Volatility ---
