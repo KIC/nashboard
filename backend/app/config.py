@@ -41,8 +41,8 @@ class NewsConfig(BaseModel):
     lookback_days: int = 1
     schedule_reference_time: str = "06:00"
     schedule_timezone: str = "UTC"
-    web_search_max_results: int = 5
-    web_search_max_total_results: int = 40
+    web_search_max_results: int = 10
+    web_search_max_total_results: int = 100
 
 
 def make_ratio_id(numerator: str, denominator: str) -> str:
@@ -174,8 +174,8 @@ class Settings(BaseSettings):
     or_api_key: str = ""
     openrouter_api_key: str = ""
     or_model: str = "nvidia/nemotron-3.5-super-vl:free"
-    or_web_search_max_results: int = 5
-    or_web_search_max_total_results: int = 40
+    or_web_search_max_results: int = 10
+    or_web_search_max_total_results: int = 100
     db_path: str = "../data/nashboard.db"
     news_prompt_path: str = "../prompts/news.prompt"
     news_config_path: str = "../config/news.yaml"

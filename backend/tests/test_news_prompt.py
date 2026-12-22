@@ -50,8 +50,8 @@ def test_build_web_search_payload_includes_server_tool():
     assert payload["messages"][0] == {"role": "system", "content": BRIEFING_SYSTEM_PROMPT}
     assert payload["messages"][1] == {"role": "user", "content": "Check the news"}
     assert payload["tools"][0]["type"] == "openrouter:web_search"
-    assert payload["tools"][0]["parameters"]["max_results"] == 5
-    assert payload["tools"][0]["parameters"]["max_total_results"] == 40
+    assert payload["tools"][0]["parameters"]["max_results"] == 10
+    assert payload["tools"][0]["parameters"]["max_total_results"] == 100
 
     custom = build_web_search_payload(
         "Check", "nvidia/nemotron-3.5-super-vl:free", max_results=6, max_total_results=45
@@ -686,3 +686,22 @@ def test_legacy_briefings_unique_migration_and_stale_deferral_auto_heal(tmp_path
 
     # Even though row id=7 has a fresh timestamp, its deferral content makes is_briefing_stale True
     assert is_briefing_stale(db_path, refresh_hours=6) is True
+
+
+def test_repo_news_prompt_and_config_defaults():
+    repo_root = Path(__file__).resolve().parents[2]
+    prompt_path = repo_root / "prompts" / "news.prompt"
+    config_path = repo_root / "config" / "news.yaml"
+
+    text = prompt_path.read_text(encoding="utf-8")
+    assert "[DATE]" in text
+    assert "[TODAY]" in text
+    for forbidden in ("Vigo", "Galicia", "Canary Islands"):
+        assert forbidden.lower() not in text.lower()
+    assert "## 1." in text
+    assert "AT MOST ONCE" in text
+    assert "neutral" in text.lower()
+
+    cfg = load_news_config(Settings(news_config_path=str(config_path)))
+    assert cfg.web_search_max_results == 10
+    assert cfg.web_search_max_total_results == 100
