@@ -233,6 +233,27 @@ export interface IchimokuPayload {
   cloud: CloudPoint[];
 }
 
+export interface KalmanConePoint {
+  time: string;
+  median: number;
+  upper_1s: number;
+  lower_1s: number;
+  upper_2s: number;
+  lower_2s: number;
+}
+
+export interface KalmanConePayload {
+  model_name: string;
+  horizon_bars: number;
+  damping_phi: number;
+  pred_vol_5bar_ann_pct: number | null;
+  pred_vol_21bar_ann_pct: number | null;
+  trend_z: number | null;
+  turning_point_prob: number | null;
+  historical_level: TimeValuePoint[];
+  cone: KalmanConePoint[];
+}
+
 export interface FlaggedUpBar {
   time: string;
   return_pct: number;
@@ -262,6 +283,7 @@ export interface IndexHistoryResponse {
   bars: CandleBar[];
   ichimoku: IchimokuPayload;
   up_bars: UpBarStats;
+  kalman_cone?: KalmanConePayload | null;
 }
 
 // --- Volatility ---
@@ -494,7 +516,41 @@ export interface SectorRotationItem {
   trailing_return_pct: number;
   trailing_vol_pct: number;
   rank_change_1m?: number | null;
+  pred_vol_21d_pct?: number | null;
+  implied_beta?: number | null;
+  target_weight_pct?: number | null;
+  cash_weight_pct?: number | null;
   top_drivers: SectorRotationDriver[];
+}
+
+export interface SectorRotationKalmanRisk {
+  model_name: string;
+  horizon_days: number;
+  as_of_date: string;
+  pred_dispersion_ann_pct: number;
+  dispersion_percentile_3y: number;
+  dispersion_min_3y_pct: number;
+  dispersion_max_3y_pct: number;
+  dispersion_regime: "compressed" | "normal" | "wide";
+  avg_pairwise_corr: number;
+  lo_top3_pred_vol_ann_pct: number;
+  ls_top3_pred_vol_ann_pct: number;
+  ew_market_pred_vol_ann_pct: number;
+  lo_top3_implied_beta: number;
+  ls_top3_implied_beta: number;
+  disp_scale_multiplier: number;
+  disp_cash_multiplier: number;
+  scaled_lo_top3_pred_vol_ann_pct: number;
+  scaled_ls_top3_pred_vol_ann_pct: number;
+  scaled_lo_top3_implied_beta: number;
+  scaled_ls_top3_implied_beta: number;
+  base_leg_weight_pct: number;
+  scaled_leg_weight_pct: number;
+  cash_leg_weight_pct: number;
+  sector_pred_vol_ann_pct: Record<string, number>;
+  sector_implied_beta: Record<string, number>;
+  sector_target_weight_pct: Record<string, number>;
+  sector_cash_weight_pct: Record<string, number>;
 }
 
 export interface SectorRotationBacktestPoint {
@@ -511,14 +567,23 @@ export interface SectorRotationValidationStats {
   mean_rank_ic: number;
   ic_t_stat: number;
   ls_top3_net_sharpe: number;
+  ls_top3_net_sortino?: number | null;
   ls_top3_ann_ret_pct: number;
   ls_top3_max_dd_pct: number;
   ls_sharpe_recent?: number | null;
+  ls_sortino_recent?: number | null;
   lo_top3_info_ratio: number;
+  lo_top3_sortino?: number | null;
   lo_top3_ann_ret_pct: number;
   ew_bench_ann_ret_pct: number;
   price_only_ls_sharpe: number;
   flow_only_ls_sharpe: number;
+  compare_ls_sharpe?: number | null;
+  compare_ls_sortino?: number | null;
+  compare_lo_sortino?: number | null;
+  compare_max_dd_pct?: number | null;
+  compare_ls_sharpe_recent?: number | null;
+  compare_ls_sortino_recent?: number | null;
 }
 
 export interface Sp500SectorRotationResponse {
@@ -533,6 +598,9 @@ export interface Sp500SectorRotationResponse {
   sectors: SectorRotationItem[];
   validation: SectorRotationValidationStats | null;
   backtest_curve: SectorRotationBacktestPoint[];
+  validation_sized?: SectorRotationValidationStats | null;
+  backtest_curve_sized?: SectorRotationBacktestPoint[];
+  kalman_risk?: SectorRotationKalmanRisk | null;
   sync_status: Sp500SyncStatus;
 }
 
