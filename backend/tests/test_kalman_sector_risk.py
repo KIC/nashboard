@@ -56,7 +56,14 @@ def test_kalman_sector_risk_valid_output_and_cache():
     assert res.pred_dispersion_ann_pct > 0.0
     assert 0.0 <= res.dispersion_percentile_3y <= 100.0
     assert 0.0 < res.dispersion_min_3y_pct <= res.pred_dispersion_ann_pct <= res.dispersion_max_3y_pct
-    assert res.dispersion_regime in ("compressed", "normal", "wide")
+    assert res.dispersion_p33_3y_pct is not None
+    assert res.dispersion_p67_3y_pct is not None
+    assert res.dispersion_p33_3y_pct <= res.dispersion_p67_3y_pct
+    assert len(res.dispersion_history) > 50
+    assert res.dispersion_history[-1].day == as_of
+    assert res.dispersion_history[-1].value == res.pred_dispersion_ann_pct
+    assert res.dispersion_history == sorted(res.dispersion_history, key=lambda p: p.day)
+    assert res.dispersion_regime in ("compressed", "normal", "wide", "extreme")
     assert -1.0 <= res.avg_pairwise_corr <= 1.0
     assert res.lo_top3_pred_vol_ann_pct > 0.0
     assert res.ls_top3_pred_vol_ann_pct > 0.0
@@ -65,8 +72,8 @@ def test_kalman_sector_risk_valid_output_and_cache():
     assert set(res.sector_implied_beta.keys()) == set(GICS_11)
     assert all(v > 0.0 for v in res.sector_pred_vol_ann_pct.values())
 
-    expected_scale = {"compressed": 0.5, "normal": 1.0, "wide": 1.35}[res.dispersion_regime]
-    expected_cash = {"compressed": 0.5, "normal": 0.85, "wide": 1.0}[res.dispersion_regime]
+    expected_scale = {"compressed": 0.5, "normal": 1.0, "wide": 1.35, "extreme": 1.35}[res.dispersion_regime]
+    expected_cash = {"compressed": 0.5, "normal": 0.85, "wide": 1.0, "extreme": 1.0}[res.dispersion_regime]
     assert res.disp_scale_multiplier == expected_scale
     assert res.disp_cash_multiplier == expected_cash
     assert res.scaled_lo_top3_pred_vol_ann_pct > 0.0
@@ -94,6 +101,33 @@ def test_kalman_sector_risk_valid_output_and_cache():
     # Second call with same panel hits cache cleanly and returns identical numbers
     res2 = compute_sector_kalman_risk(sec_close, ow, uw, as_of_date=as_of)
     assert res2 == res
+
+
+def test_kalman_sector_risk_extreme_regime_threshold(monkeypatch):
+    import app.services.kalman_sector_risk as mod
+
+    clear_kalman_sector_risk_cache()
+    sec_close = _make_sector_close(n_days=220, seed=11)
+    ow = GICS_11[:3]
+    uw = GICS_11[-3:]
+    as_of = sec_close.index[-1].strftime("%Y-%m-%d")
+
+    orig_fn = mod._compute_cached_ensemble_state
+
+    def _high_disp_state(df, bundle, dt):
+        st = dict(orig_fn(df, bundle, dt))
+        disp = st["disp_series"].copy()
+        disp[-1] = 0.25 / (252.0**0.5)  # 25.0% annualized -> extreme (> 20%)
+        st["disp_series"] = disp
+        return st
+
+    monkeypatch.setattr(mod, "_compute_cached_ensemble_state", _high_disp_state)
+    res = compute_sector_kalman_risk(sec_close, ow, uw, as_of_date=as_of)
+    assert res is not None
+    assert res.pred_dispersion_ann_pct > 20.0
+    assert res.dispersion_regime == "extreme"
+    assert res.disp_scale_multiplier == 1.35
+    assert res.disp_cash_multiplier == 1.0
 
 
 def test_kalman_sector_risk_graceful_fallbacks():

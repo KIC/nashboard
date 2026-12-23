@@ -15,14 +15,15 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
-from app.models import SectorRotationKalmanRisk
+from app.models import SectorRotationDispersionPoint, SectorRotationKalmanRisk
 
 _WEIGHTS_PATH = Path(__file__).resolve().parents[1] / "assets" / "kalman_multi_dcc_weights.npz"
 _OOS_DIAG_PATH = Path(__file__).resolve().parents[1] / "assets" / "kalman_multi_dcc_oos_diag.npz"
 _MIN_BARS = 160
-_MAX_LOOKBACK = 1008  # 126 PCA warm-up + ~126 burn-in + 756 (3Y) causal dispersion window
 _DISP_WINDOW = 756
 _DISP_MIN_PERIODS = 126
+_DISP_DAILY_TAIL = 1260  # Full daily resolution for the most recent 5Y; weekly before that
+_EXTREME_DISP_ANN_PCT = 20.0
 
 _STATE_CACHE_LOCK = threading.Lock()
 _MULTI_STATE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -548,7 +549,7 @@ def _compute_cached_ensemble_state(sec_close: pd.DataFrame, bundle: dict[str, An
     sectors = bundle["sectors"]
     if any(s not in sec_close.columns for s in sectors):
         return None
-    df = sec_close[sectors].tail(_MAX_LOOKBACK)
+    df = sec_close[sectors]
     if len(df) < _MIN_BARS:
         return None
 
@@ -610,8 +611,10 @@ def _compute_cached_ensemble_state(sec_close: pd.DataFrame, bundle: dict[str, An
     sig_last = 0.5 * (acc_sig_last / n_s + (acc_sig_last / n_s).T)
     disp_series = np.exp(acc_log_disp / n_s)
 
+    dates_iso = [pd.Timestamp(dt).strftime("%Y-%m-%d") for dt in df.index]
     state = {
         "sectors": sectors,
+        "dates": dates_iso,
         "sigma_last": sig_last,
         "disp_series": disp_series,
     }
@@ -657,18 +660,40 @@ def compute_sector_kalman_risk(
     if len(valid_hist) > 0:
         disp_min = min(float(np.min(valid_hist)), disp_cur)
         disp_max = max(float(np.max(valid_hist)), disp_cur)
+        disp_p33 = float(np.percentile(valid_hist, 33.3))
+        disp_p67 = float(np.percentile(valid_hist, 66.7))
     else:
         disp_min = disp_cur
         disp_max = disp_cur
-    regime: Literal["compressed", "normal", "wide"]
-    if pct < 33.3:
+        disp_p33 = None
+        disp_p67 = None
+    ann_scale = math.sqrt(252.0) * 100.0
+    pred_disp_pct = round(disp_cur * ann_scale, 2)
+    regime: Literal["compressed", "normal", "wide", "extreme"]
+    if pred_disp_pct > _EXTREME_DISP_ANN_PCT:
+        regime = "extreme"
+    elif pct < 33.3:
         regime = "compressed"
     elif pct < 66.7:
         regime = "normal"
     else:
         regime = "wide"
 
-    ann_scale = math.sqrt(252.0) * 100.0
+    dates_iso: list[str] = state["dates"]
+    n_total = len(disp_series)
+    daily_start = max(warm, n_total - _DISP_DAILY_TAIL)
+    disp_indices: list[int] = list(range(warm, daily_start, 5))
+    disp_indices.extend(range(daily_start, n_total))
+    dispersion_history: list[SectorRotationDispersionPoint] = []
+    for idx in disp_indices:
+        val = float(disp_series[idx])
+        if math.isfinite(val):
+            dispersion_history.append(
+                SectorRotationDispersionPoint(
+                    day=dates_iso[idx],
+                    value=round(val * ann_scale, 2),
+                )
+            )
     diag_var = np.maximum(np.diag(sig), 1e-12)
     sec_vol_ann = np.sqrt(diag_var) * ann_scale
 
@@ -729,11 +754,14 @@ def compute_sector_kalman_risk(
         model_name="Kalman-Net Multi DCC (K=3, 3-seed) · NumPy",
         horizon_days=int(bundle["h"]),
         as_of_date=as_of_date,
-        pred_dispersion_ann_pct=round(disp_cur * ann_scale, 2),
+        pred_dispersion_ann_pct=pred_disp_pct,
         dispersion_percentile_3y=round(pct, 1),
         dispersion_min_3y_pct=round(disp_min * ann_scale, 2),
         dispersion_max_3y_pct=round(disp_max * ann_scale, 2),
+        dispersion_p33_3y_pct=round(disp_p33 * ann_scale, 2) if disp_p33 is not None else None,
+        dispersion_p67_3y_pct=round(disp_p67 * ann_scale, 2) if disp_p67 is not None else None,
         dispersion_regime=regime,
+        dispersion_history=dispersion_history,
         avg_pairwise_corr=round(avg_corr, 3),
         lo_top3_pred_vol_ann_pct=round(lo_vol_ann, 2),
         ls_top3_pred_vol_ann_pct=round(ls_vol_ann, 2),

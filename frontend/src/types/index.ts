@@ -523,6 +523,11 @@ export interface SectorRotationItem {
   top_drivers: SectorRotationDriver[];
 }
 
+export interface SectorRotationDispersionPoint {
+  day: string;
+  value: number;
+}
+
 export interface SectorRotationKalmanRisk {
   model_name: string;
   horizon_days: number;
@@ -531,7 +536,10 @@ export interface SectorRotationKalmanRisk {
   dispersion_percentile_3y: number;
   dispersion_min_3y_pct: number;
   dispersion_max_3y_pct: number;
-  dispersion_regime: "compressed" | "normal" | "wide";
+  dispersion_p33_3y_pct?: number | null;
+  dispersion_p67_3y_pct?: number | null;
+  dispersion_regime: "compressed" | "normal" | "wide" | "extreme";
+  dispersion_history?: SectorRotationDispersionPoint[];
   avg_pairwise_corr: number;
   lo_top3_pred_vol_ann_pct: number;
   ls_top3_pred_vol_ann_pct: number;
@@ -558,6 +566,8 @@ export interface SectorRotationBacktestPoint {
   ls_equity: number;
   lo_top3_equity: number;
   ew_bench_equity: number;
+  ls_equity_kalman?: number | null;
+  lo_top3_equity_kalman?: number | null;
 }
 
 export interface SectorRotationValidationStats {
