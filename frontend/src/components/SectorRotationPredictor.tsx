@@ -10,6 +10,7 @@ import {
 import { api } from "../api/client";
 import type {
   SectorRotationBacktestPoint,
+  SectorRotationDispersionPoint,
   SectorRotationItem,
   Sp500SectorRotationResponse,
 } from "../types";
@@ -17,6 +18,7 @@ import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
 import SegmentedControl from "./SegmentedControl";
 
 type RotationHorizon = "1m" | "3m" | "6m" | "1y";
+type DispersionPeriod = "1m" | "3m" | "6m" | "1y" | "2y" | "3y" | "5y" | "max";
 
 const HORIZON_OPTIONS: Array<{ id: RotationHorizon; label: string }> = [
   { id: "1m", label: "1M" },
@@ -24,6 +26,34 @@ const HORIZON_OPTIONS: Array<{ id: RotationHorizon; label: string }> = [
   { id: "6m", label: "6M" },
   { id: "1y", label: "1Y" },
 ];
+
+const EXTREME_DISP_PCT = 20;
+
+const DISPERSION_PERIOD_OPTIONS: Array<{ id: DispersionPeriod; label: string }> = [
+  { id: "1m", label: "1M" },
+  { id: "3m", label: "3M" },
+  { id: "6m", label: "6M" },
+  { id: "1y", label: "1Y" },
+  { id: "2y", label: "2Y" },
+  { id: "3y", label: "3Y" },
+  { id: "5y", label: "5Y" },
+  { id: "max", label: "MAX" },
+];
+
+function subtractPeriodIso(anchorIso: string, period: DispersionPeriod): string | null {
+  if (period === "max") return null;
+  const parts = anchorIso.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  if (period === "1m") dt.setUTCMonth(dt.getUTCMonth() - 1);
+  else if (period === "3m") dt.setUTCMonth(dt.getUTCMonth() - 3);
+  else if (period === "6m") dt.setUTCMonth(dt.getUTCMonth() - 6);
+  else if (period === "1y") dt.setUTCFullYear(dt.getUTCFullYear() - 1);
+  else if (period === "2y") dt.setUTCFullYear(dt.getUTCFullYear() - 2);
+  else if (period === "3y") dt.setUTCFullYear(dt.getUTCFullYear() - 3);
+  else if (period === "5y") dt.setUTCFullYear(dt.getUTCFullYear() - 5);
+  return dt.toISOString().slice(0, 10);
+}
 
 interface SectorRotationPredictorProps {
   selectedSector: string | null;
@@ -86,7 +116,13 @@ function RankDeltaBadge({ delta }: { delta?: number | null }) {
   );
 }
 
-function OosBacktestChart({ points }: { points: SectorRotationBacktestPoint[] }) {
+function OosBacktestChart({
+  points,
+  highlightKalman = false,
+}: {
+  points: SectorRotationBacktestPoint[];
+  highlightKalman?: boolean;
+}) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
@@ -99,7 +135,19 @@ function OosBacktestChart({ points }: { points: SectorRotationBacktestPoint[] })
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
 
-  const { minVal, maxVal, lsPath, loPath, bmPath, yTicks, xTicks } = useMemo(() => {
+  const {
+    minVal,
+    maxVal,
+    lsPath,
+    loPath,
+    bmPath,
+    lsKalmanPath,
+    loKalmanPath,
+    hasKalman,
+    kalmanStartIdx,
+    yTicks,
+    xTicks,
+  } = useMemo(() => {
     if (points.length < 2) {
       return {
         minVal: 0.8,
@@ -107,15 +155,31 @@ function OosBacktestChart({ points }: { points: SectorRotationBacktestPoint[] })
         lsPath: "",
         loPath: "",
         bmPath: "",
+        lsKalmanPath: "",
+        loKalmanPath: "",
+        hasKalman: false,
+        kalmanStartIdx: -1,
         yTicks: [] as number[],
         xTicks: [] as Array<{ idx: number; label: string }>,
       };
     }
     let mn = Infinity;
     let mx = -Infinity;
-    for (const pt of points) {
+    let kStart = -1;
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
       mn = Math.min(mn, pt.ls_equity, pt.lo_top3_equity, pt.ew_bench_equity);
       mx = Math.max(mx, pt.ls_equity, pt.lo_top3_equity, pt.ew_bench_equity);
+      if (pt.ls_equity_kalman !== null && pt.ls_equity_kalman !== undefined) {
+        mn = Math.min(mn, pt.ls_equity_kalman);
+        mx = Math.max(mx, pt.ls_equity_kalman);
+        if (kStart === -1) kStart = i;
+      }
+      if (pt.lo_top3_equity_kalman !== null && pt.lo_top3_equity_kalman !== undefined) {
+        mn = Math.min(mn, pt.lo_top3_equity_kalman);
+        mx = Math.max(mx, pt.lo_top3_equity_kalman);
+        if (kStart === -1) kStart = i;
+      }
     }
     const padSpan = Math.max(0.1, (mx - mn) * 0.08);
     const y0 = Math.max(0.1, mn - padSpan);
@@ -124,10 +188,17 @@ function OosBacktestChart({ points }: { points: SectorRotationBacktestPoint[] })
     const toX = (i: number) => padL + (i / (points.length - 1)) * innerW;
     const toY = (v: number) => padT + innerH - ((v - y0) / (y1 - y0)) * innerH;
 
-    const buildPath = (getter: (p: SectorRotationBacktestPoint) => number) =>
-      points
-        .map((p, i) => `${i === 0 ? "M" : "L"}${toX(i).toFixed(1)},${toY(getter(p)).toFixed(1)}`)
-        .join(" ");
+    const buildPath = (getter: (p: SectorRotationBacktestPoint) => number | null | undefined) => {
+      let started = false;
+      const cmds: string[] = [];
+      for (let i = 0; i < points.length; i++) {
+        const v = getter(points[i]);
+        if (v === null || v === undefined || !Number.isFinite(v)) continue;
+        cmds.push(`${started ? "L" : "M"}${toX(i).toFixed(1)},${toY(v).toFixed(1)}`);
+        started = true;
+      }
+      return cmds.join(" ");
+    };
 
     const yt = [y0, (y0 + y1) / 2, y1];
     const xtCount = 5;
@@ -136,12 +207,19 @@ function OosBacktestChart({ points }: { points: SectorRotationBacktestPoint[] })
       return { idx, label: points[idx].day.slice(0, 7) };
     });
 
+    const lsK = buildPath((p) => p.ls_equity_kalman);
+    const loK = buildPath((p) => p.lo_top3_equity_kalman);
+
     return {
       minVal: y0,
       maxVal: y1,
       lsPath: buildPath((p) => p.ls_equity),
       loPath: buildPath((p) => p.lo_top3_equity),
       bmPath: buildPath((p) => p.ew_bench_equity),
+      lsKalmanPath: lsK,
+      loKalmanPath: loK,
+      hasKalman: lsK.length > 0 || loK.length > 0,
+      kalmanStartIdx: kStart,
       yTicks: yt,
       xTicks: xt,
     };
@@ -151,35 +229,74 @@ function OosBacktestChart({ points }: { points: SectorRotationBacktestPoint[] })
 
   const toX = (i: number) => padL + (i / (points.length - 1)) * innerW;
   const toY = (v: number) => padT + innerH - ((v - minVal) / (maxVal - minVal)) * innerH;
-  const activePt = hoverIdx !== null ? points[hoverIdx] : points[points.length - 1];
+  const safeHoverIdx = hoverIdx !== null && hoverIdx < points.length ? hoverIdx : null;
+  const activePt = safeHoverIdx !== null ? points[safeHoverIdx] : points[points.length - 1];
+  const kalmanIsRebased = kalmanStartIdx > 0;
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0b0f19] p-3 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-            <span className="inline-block h-2 w-4 rounded-sm bg-sky-500" />
-            <span>Top-3 vs Bot-3 L/S Net (5 bps)</span>
+            <span
+              className={`inline-block w-4 ${
+                highlightKalman
+                  ? "h-0.5 border-t-2 border-dashed border-sky-500"
+                  : "h-2 rounded-sm bg-sky-500"
+              }`}
+            />
+            <span>L/S EW (5 bps)</span>
           </span>
+          {hasKalman && (
+            <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+              <span className="inline-block h-2 w-4 rounded-sm bg-violet-500" />
+              <span>
+                L/S Kalman InvVol+Disp.
+                {kalmanIsRebased ? ` (from ${points[kalmanStartIdx].day.slice(0, 7)})` : ""}
+              </span>
+            </span>
+          )}
           <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-            <span className="inline-block h-2 w-4 rounded-sm bg-emerald-500" />
-            <span>Top-3 Long-Only</span>
+            <span
+              className={`inline-block w-4 ${
+                highlightKalman
+                  ? "h-0.5 border-t-2 border-dashed border-emerald-500"
+                  : "h-2 rounded-sm bg-emerald-500"
+              }`}
+            />
+            <span>Top-3 LO EW</span>
           </span>
+          {hasKalman && (
+            <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+              <span className="inline-block h-2 w-4 rounded-sm bg-amber-500" />
+              <span>Top-3 LO Kalman</span>
+            </span>
+          )}
           <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400">
             <span className="inline-block h-0.5 w-4 border-t-2 border-dashed border-slate-400" />
-            <span>Equal-Weight 11 Sectors</span>
+            <span>EW 11 Sectors</span>
           </span>
         </div>
-        <div className="font-mono text-slate-700 dark:text-slate-300 flex flex-wrap items-center gap-3">
+        <div className="font-mono text-slate-700 dark:text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-0.5">
           <span>{activePt.day}</span>
           <span className="text-sky-600 dark:text-sky-400">
-            L/S: {activePt.ls_equity.toFixed(2)}x
+            L/S EW: {activePt.ls_equity.toFixed(2)}x
           </span>
+          {activePt.ls_equity_kalman !== null && activePt.ls_equity_kalman !== undefined && (
+            <span className="text-violet-600 dark:text-violet-400">
+              L/S KF: {activePt.ls_equity_kalman.toFixed(2)}x
+            </span>
+          )}
           <span className="text-emerald-600 dark:text-emerald-400">
-            Top-3: {activePt.lo_top3_equity.toFixed(2)}x
+            LO EW: {activePt.lo_top3_equity.toFixed(2)}x
           </span>
+          {activePt.lo_top3_equity_kalman !== null && activePt.lo_top3_equity_kalman !== undefined && (
+            <span className="text-amber-600 dark:text-amber-400">
+              LO KF: {activePt.lo_top3_equity_kalman.toFixed(2)}x
+            </span>
+          )}
           <span className="text-slate-500 dark:text-slate-400">
-            EW: {activePt.ew_bench_equity.toFixed(2)}x
+            EW11: {activePt.ew_bench_equity.toFixed(2)}x
           </span>
         </div>
       </div>
@@ -234,21 +351,64 @@ function OosBacktestChart({ points }: { points: SectorRotationBacktestPoint[] })
           </text>
         ))}
 
+        {kalmanIsRebased && (
+          <line
+            x1={toX(kalmanStartIdx)}
+            x2={toX(kalmanStartIdx)}
+            y1={padT}
+            y2={padT + innerH}
+            stroke="#8b5cf6"
+            strokeOpacity={0.35}
+            strokeWidth={1}
+            strokeDasharray="2 3"
+          />
+        )}
+
         <path
           d={bmPath}
           fill="none"
           stroke="currentColor"
           className="text-slate-400 dark:text-slate-500"
-          strokeWidth={1.4}
+          strokeWidth={1.3}
           strokeDasharray="4 3"
         />
-        <path d={loPath} fill="none" stroke="#10b981" strokeWidth={1.7} />
-        <path d={lsPath} fill="none" stroke="#0ea5e9" strokeWidth={2.0} />
+        <path
+          d={loPath}
+          fill="none"
+          stroke="#10b981"
+          strokeWidth={highlightKalman ? 1.35 : 1.7}
+          strokeDasharray={highlightKalman ? "4 3" : undefined}
+          strokeOpacity={highlightKalman ? 0.85 : 1}
+        />
+        {loKalmanPath && (
+          <path
+            d={loKalmanPath}
+            fill="none"
+            stroke="#f59e0b"
+            strokeWidth={highlightKalman ? 1.9 : 1.55}
+          />
+        )}
+        <path
+          d={lsPath}
+          fill="none"
+          stroke="#0ea5e9"
+          strokeWidth={highlightKalman ? 1.45 : 2.0}
+          strokeDasharray={highlightKalman ? "4 3" : undefined}
+          strokeOpacity={highlightKalman ? 0.85 : 1}
+        />
+        {lsKalmanPath && (
+          <path
+            d={lsKalmanPath}
+            fill="none"
+            stroke="#8b5cf6"
+            strokeWidth={highlightKalman ? 2.1 : 1.8}
+          />
+        )}
 
-        {hoverIdx !== null && (
+        {safeHoverIdx !== null && (
           <line
-            x1={toX(hoverIdx)}
-            x2={toX(hoverIdx)}
+            x1={toX(safeHoverIdx)}
+            x2={toX(safeHoverIdx)}
             y1={padT}
             y2={padT + innerH}
             stroke="currentColor"
@@ -258,6 +418,312 @@ function OosBacktestChart({ points }: { points: SectorRotationBacktestPoint[] })
           />
         )}
       </svg>
+    </div>
+  );
+}
+
+function DispersionOscillatorChart({
+  history,
+  p33,
+  p67,
+}: {
+  history: SectorRotationDispersionPoint[];
+  p33?: number | null;
+  p67?: number | null;
+}) {
+  const [period, setPeriod] = useState<DispersionPeriod>("3y");
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [chartWidth, setChartWidth] = useState<number>(920);
+  const chartBoxRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    const el = chartBoxRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next > 0) setChartWidth(next);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const visiblePoints = useMemo(() => {
+    if (history.length === 0) return [];
+    const anchor = history[history.length - 1].day;
+    const cutoff = subtractPeriodIso(anchor, period);
+    if (!cutoff) return history;
+    const filtered = history.filter((pt) => pt.day >= cutoff);
+    return filtered.length >= 2 ? filtered : history.slice(-Math.min(history.length, 30));
+  }, [history, period]);
+
+  const width = Math.max(240, chartWidth);
+  const height = 96;
+  const padL = 38;
+  const padR = 12;
+  const padT = 8;
+  const padB = 18;
+  const innerW = width - padL - padR;
+  const innerH = height - padT - padB;
+
+  const { minVal, maxVal, linePath, areaPath, yTicks, xTicks } = useMemo(() => {
+    if (visiblePoints.length < 2) {
+      return {
+        minVal: 0,
+        maxVal: 20,
+        linePath: "",
+        areaPath: "",
+        yTicks: [] as number[],
+        xTicks: [] as Array<{ idx: number; label: string }>,
+      };
+    }
+    let mn = Infinity;
+    let mx = -Infinity;
+    for (const pt of visiblePoints) {
+      mn = Math.min(mn, pt.value);
+      mx = Math.max(mx, pt.value);
+    }
+    if (p33 !== null && p33 !== undefined && Number.isFinite(p33)) {
+      mn = Math.min(mn, p33);
+      mx = Math.max(mx, p33);
+    }
+    if (p67 !== null && p67 !== undefined && Number.isFinite(p67)) {
+      mn = Math.min(mn, p67);
+      mx = Math.max(mx, p67);
+    }
+    const padSpan = Math.max(0.5, (mx - mn) * 0.12);
+    const y0 = Math.max(0, mn - padSpan);
+    const y1 = mx + padSpan;
+
+    const toX = (i: number) => padL + (i / (visiblePoints.length - 1)) * innerW;
+    const toY = (v: number) => padT + innerH - ((v - y0) / (y1 - y0)) * innerH;
+
+    const lp = visiblePoints
+      .map((p, i) => `${i === 0 ? "M" : "L"}${toX(i).toFixed(1)},${toY(p.value).toFixed(1)}`)
+      .join(" ");
+    const baseY = (padT + innerH).toFixed(1);
+    const ap = `${lp} L${toX(visiblePoints.length - 1).toFixed(1)},${baseY} L${toX(0).toFixed(1)},${baseY} Z`;
+
+    const yt = [y0, (y0 + y1) / 2, y1];
+    const xtCount = width >= 900 ? 7 : 5;
+    const xt = Array.from({ length: xtCount }, (_, k) => {
+      const idx = Math.round((k / (xtCount - 1)) * (visiblePoints.length - 1));
+      const d = visiblePoints[idx].day;
+      return { idx, label: period === "1m" || period === "3m" ? d.slice(5) : d.slice(0, 7) };
+    });
+
+    return {
+      minVal: y0,
+      maxVal: y1,
+      linePath: lp,
+      areaPath: ap,
+      yTicks: yt,
+      xTicks: xt,
+    };
+  }, [visiblePoints, p33, p67, width, innerW, innerH, period]);
+
+  useEffect(() => {
+    setHoverIdx(null);
+  }, [period]);
+
+  if (visiblePoints.length < 2) return null;
+
+  const toX = (i: number) => padL + (i / (visiblePoints.length - 1)) * innerW;
+  const toY = (v: number) => padT + innerH - ((v - minVal) / (maxVal - minVal)) * innerH;
+  const safeHoverIdx = hoverIdx !== null && hoverIdx < visiblePoints.length ? hoverIdx : null;
+  const activePt = safeHoverIdx !== null ? visiblePoints[safeHoverIdx] : visiblePoints[visiblePoints.length - 1];
+
+  const hasThresholds =
+    p33 !== null && p33 !== undefined && p67 !== null && p67 !== undefined;
+  const activeRegime =
+    activePt.value > EXTREME_DISP_PCT
+      ? "extreme"
+      : hasThresholds
+        ? activePt.value < p33
+          ? "compressed"
+          : activePt.value < p67
+            ? "normal"
+            : "wide"
+        : null;
+  const showExtremeLine = minVal <= EXTREME_DISP_PCT && maxVal >= EXTREME_DISP_PCT;
+  const regimeClass =
+    activeRegime === "extreme"
+      ? "text-rose-700 dark:text-rose-300 border-rose-500/40 bg-rose-500/15"
+      : activeRegime === "wide"
+        ? "text-emerald-700 dark:text-emerald-300 border-emerald-500/35 bg-emerald-500/10"
+        : activeRegime === "compressed"
+          ? "text-amber-700 dark:text-amber-300 border-amber-500/35 bg-amber-500/10"
+          : "text-sky-700 dark:text-sky-300 border-sky-500/35 bg-sky-500/10";
+
+  return (
+    <div className="w-full rounded-lg border border-violet-500/25 bg-slate-50/70 dark:bg-[#0b0f19] px-3 py-2 space-y-2">
+      <div className="flex w-full flex-wrap items-center justify-between gap-2 border-b border-violet-500/15 pb-1.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+            <span className="h-2 w-2 rounded-full bg-violet-500 dark:bg-violet-400" />
+            <span>Historic 21d Dispersion</span>
+          </span>
+          <span className="font-mono text-slate-600 dark:text-slate-300">
+            {activePt.day} ·{" "}
+            <strong className="text-violet-700 dark:text-violet-300">
+              {activePt.value.toFixed(1)}%
+            </strong>
+          </span>
+          {activeRegime && (
+            <span
+              title="Regime relative to trailing 3Y P33 / P67 thresholds (>20% = extreme)"
+              className={`rounded border px-1.5 py-0 text-[9.5px] font-semibold uppercase tracking-wide ${regimeClass}`}
+            >
+              {activeRegime}
+            </span>
+          )}
+          {hasThresholds && (
+            <span className="hidden sm:inline-flex items-center gap-2 text-[10px] font-mono text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1">
+                <span className="inline-block w-2.5 border-t border-dashed border-amber-500" />
+                P33 {p33.toFixed(1)}%
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="inline-block w-2.5 border-t border-dashed border-emerald-500" />
+                P67 {p67.toFixed(1)}%
+              </span>
+            </span>
+          )}
+        </div>
+
+        <SegmentedControl
+          value={period}
+          onChange={setPeriod}
+          options={DISPERSION_PERIOD_OPTIONS}
+          variant="subtle"
+        />
+      </div>
+
+      <div ref={chartBoxRef} className="w-full">
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${width} ${height}`}
+        className="block w-full h-24 select-none overflow-hidden"
+        onMouseMove={(e) => {
+          const rect = svgRef.current?.getBoundingClientRect();
+          if (!rect) return;
+          const relX = ((e.clientX - rect.left) / rect.width) * width;
+          const frac = Math.max(0, Math.min(1, (relX - padL) / innerW));
+          setHoverIdx(Math.round(frac * (visiblePoints.length - 1)));
+        }}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
+        <defs>
+          <linearGradient id="dispOscGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#8b5cf6" stopOpacity={0.28} />
+            <stop offset="100%" stopColor="#8b5cf6" stopOpacity={0.02} />
+          </linearGradient>
+        </defs>
+
+        {yTicks.map((val, i) => {
+          const y = toY(val);
+          return (
+            <g key={i}>
+              <line
+                x1={padL}
+                x2={width - padR}
+                y1={y}
+                y2={y}
+                stroke="currentColor"
+                className="text-slate-200 dark:text-slate-800"
+                strokeDasharray="2 3"
+              />
+              <text
+                x={padL - 5}
+                y={y + 3}
+                textAnchor="end"
+                className="fill-slate-500 dark:fill-slate-400 text-[9px] font-mono"
+              >
+                {val.toFixed(0)}%
+              </text>
+            </g>
+          );
+        })}
+
+        {p33 !== null && p33 !== undefined && Number.isFinite(p33) && (
+          <line
+            x1={padL}
+            x2={width - padR}
+            y1={toY(p33)}
+            y2={toY(p33)}
+            stroke="#f59e0b"
+            strokeOpacity={0.7}
+            strokeWidth={1}
+            strokeDasharray="3 3"
+          />
+        )}
+        {p67 !== null && p67 !== undefined && Number.isFinite(p67) && (
+          <line
+            x1={padL}
+            x2={width - padR}
+            y1={toY(p67)}
+            y2={toY(p67)}
+            stroke="#10b981"
+            strokeOpacity={0.7}
+            strokeWidth={1}
+            strokeDasharray="3 3"
+          />
+        )}
+        {showExtremeLine && (
+          <line
+            x1={padL}
+            x2={width - padR}
+            y1={toY(EXTREME_DISP_PCT)}
+            y2={toY(EXTREME_DISP_PCT)}
+            stroke="#f43f5e"
+            strokeOpacity={0.75}
+            strokeWidth={1}
+            strokeDasharray="3 3"
+          />
+        )}
+
+        {xTicks.map((xt) => (
+          <text
+            key={xt.idx}
+            x={toX(xt.idx)}
+            y={height - 3}
+            textAnchor="middle"
+            className="fill-slate-500 dark:fill-slate-400 text-[9px] font-mono"
+          >
+            {xt.label}
+          </text>
+        ))}
+
+        <path d={areaPath} fill="url(#dispOscGrad)" />
+        <path d={linePath} fill="none" stroke="#8b5cf6" strokeWidth={1.5} />
+
+        {safeHoverIdx !== null && (
+          <>
+            <line
+              x1={toX(safeHoverIdx)}
+              x2={toX(safeHoverIdx)}
+              y1={padT}
+              y2={padT + innerH}
+              stroke="currentColor"
+              className="text-slate-400 dark:text-slate-600"
+              strokeWidth={1}
+              strokeDasharray="2 2"
+            />
+            <circle
+              cx={toX(safeHoverIdx)}
+              cy={toY(activePt.value)}
+              r={3}
+              fill="#8b5cf6"
+              stroke="white"
+              strokeWidth={1.2}
+            />
+          </>
+        )}
+      </svg>
+      </div>
     </div>
   );
 }
@@ -566,23 +1032,29 @@ export default function SectorRotationPredictor({
                   )
                 );
                 const dispFillClass =
-                  kRisk.dispersion_regime === "wide"
-                    ? "bg-emerald-500/70"
-                    : kRisk.dispersion_regime === "compressed"
-                      ? "bg-amber-500/70"
-                      : "bg-sky-500/70";
+                  kRisk.dispersion_regime === "extreme"
+                    ? "bg-rose-500/75"
+                    : kRisk.dispersion_regime === "wide"
+                      ? "bg-emerald-500/70"
+                      : kRisk.dispersion_regime === "compressed"
+                        ? "bg-amber-500/70"
+                        : "bg-sky-500/70";
                 const dispDotClass =
-                  kRisk.dispersion_regime === "wide"
-                    ? "bg-emerald-500 dark:bg-emerald-400"
-                    : kRisk.dispersion_regime === "compressed"
-                      ? "bg-amber-500 dark:bg-amber-400"
-                      : "bg-sky-500 dark:bg-sky-400";
+                  kRisk.dispersion_regime === "extreme"
+                    ? "bg-rose-500 dark:bg-rose-400"
+                    : kRisk.dispersion_regime === "wide"
+                      ? "bg-emerald-500 dark:bg-emerald-400"
+                      : kRisk.dispersion_regime === "compressed"
+                        ? "bg-amber-500 dark:bg-amber-400"
+                        : "bg-sky-500 dark:bg-sky-400";
                 const dispTooltip =
-                  kRisk.dispersion_regime === "wide"
-                    ? "Wide regime: cross-sector spread is elevated vs trailing 3Y range, favoring sector selection."
-                    : kRisk.dispersion_regime === "compressed"
-                      ? "Compressed regime: tight cross-sector spread vs trailing 3Y range; sectors move closely together."
-                      : "Normal regime: cross-sector spread is near the middle of its trailing 3Y range.";
+                  kRisk.dispersion_regime === "extreme"
+                    ? "Extreme regime (> 20% ann.): crisis-level cross-sector spread; historically rare stress environment."
+                    : kRisk.dispersion_regime === "wide"
+                      ? "Wide regime: cross-sector spread is elevated vs trailing 3Y range, favoring sector selection."
+                      : kRisk.dispersion_regime === "compressed"
+                        ? "Compressed regime: tight cross-sector spread vs trailing 3Y range; sectors move closely together."
+                        : "Normal regime: cross-sector spread is near the middle of its trailing 3Y range.";
                 return (
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
                   <div
@@ -593,11 +1065,13 @@ export default function SectorRotationPredictor({
                       <span>21d Dispersion Regime</span>
                       <span
                         className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide ${
-                          kRisk.dispersion_regime === "wide"
-                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                            : kRisk.dispersion_regime === "compressed"
-                              ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                              : "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                          kRisk.dispersion_regime === "extreme"
+                            ? "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                            : kRisk.dispersion_regime === "wide"
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              : kRisk.dispersion_regime === "compressed"
+                                ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                : "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
                         }`}
                       >
                         {kRisk.dispersion_regime}
@@ -877,6 +1351,15 @@ export default function SectorRotationPredictor({
                 </div>
               </div>
 
+              {/* Historic 21d Dispersion Oscillator (below Top/Bottom cards, above ranking table) */}
+              {showKalmanRisk && kRisk && (kRisk.dispersion_history?.length ?? 0) > 1 && (
+                <DispersionOscillatorChart
+                  history={kRisk.dispersion_history ?? []}
+                  p33={kRisk.dispersion_p33_3y_pct}
+                  p67={kRisk.dispersion_p67_3y_pct}
+                />
+              )}
+
               {/* Full 11-Sector Ranking Table */}
               <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
                 <table className="w-full border-collapse text-left text-xs">
@@ -1108,7 +1591,9 @@ export default function SectorRotationPredictor({
                       {isSizedVal ? " (InvVol + Disp.)" : ""}
                     </span>
                   </button>
-                  {showCurve && <OosBacktestChart points={activeCurve} />}
+                  {showCurve && (
+                    <OosBacktestChart points={activeCurve} highlightKalman={isSizedVal} />
+                  )}
                 </div>
               )}
             </>

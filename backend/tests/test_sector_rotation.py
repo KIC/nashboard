@@ -151,6 +151,8 @@ def test_partial_trailing_bar_excluded_and_api_endpoint(tmp_path: Path):
     assert res.validation is not None
     assert res.validation.oos_years > 0
     assert len(res.backtest_curve) > 5
+    assert res.kalman_risk is not None
+    assert len(res.kalman_risk.dispersion_history) > 50
 
     # FastAPI endpoint + invalid horizon normalization + cache clearing
     app.dependency_overrides[get_settings] = lambda: settings
@@ -177,4 +179,22 @@ def test_partial_trailing_bar_excluded_and_api_endpoint(tmp_path: Path):
             sp500_router.get_settings = orig_get_settings
     finally:
         app.dependency_overrides.clear()
+        clear_sp500_caches()
+
+
+def test_kalman_overlay_curves_on_longer_oos_window(tmp_path: Path):
+    clear_sp500_caches()
+    settings = _make_settings(tmp_path)
+    _seed_multi_sector_db(settings.resolved_db_path, n_days=900, include_partial_last_day=False)
+    try:
+        res = compute_sp500_sector_rotation(settings, horizon="1m")
+        assert len(res.backtest_curve) > 5
+        assert len(res.backtest_curve_sized) > 5
+        assert any(p.ls_equity_kalman is not None for p in res.backtest_curve)
+        assert any(p.lo_top3_equity_kalman is not None for p in res.backtest_curve)
+        assert all(p.ls_equity_kalman is not None for p in res.backtest_curve_sized)
+        assert all(p.lo_top3_equity_kalman is not None for p in res.backtest_curve_sized)
+        assert res.kalman_risk is not None
+        assert res.kalman_risk.dispersion_history[-1].value == res.kalman_risk.pred_dispersion_ann_pct
+    finally:
         clear_sp500_caches()

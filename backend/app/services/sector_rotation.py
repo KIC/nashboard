@@ -791,15 +791,39 @@ def _run_purged_oos_validation(
                 eq_ls_s = (1.0 + r_ls_sz).cumprod()
                 eq_lo_s = (1.0 + r_lo_sz).cumprod().reindex(eq_ls_s.index).ffill().fillna(1.0)
                 eq_bm_s = (1.0 + r_bm_sz).cumprod().reindex(eq_ls_s.index).ffill().fillna(1.0)
+                eq_ls_ew_ref = (1.0 + r_ls_ew_ref).cumprod().reindex(eq_ls_s.index).ffill().fillna(1.0)
+                eq_lo_ew_ref = (1.0 + r_lo_ew_ref).cumprod().reindex(eq_ls_s.index).ffill().fillna(1.0)
+
+                # Overlay Kalman-weighted curves onto the full EW backtest_curve,
+                # anchored to the EW curve's equity level at the Kalman window start date.
+                if len(eq_ls_s) > 0:
+                    first_k_dt = eq_ls_s.index[0]
+                    ls_anchor_raw = eq_ls.asof(first_k_dt) if first_k_dt >= eq_ls.index[0] else 1.0
+                    lo_anchor_raw = eq_lo.asof(first_k_dt) if first_k_dt >= eq_lo.index[0] else 1.0
+                    ls_anchor = float(ls_anchor_raw) if np.isfinite(ls_anchor_raw) else 1.0
+                    lo_anchor = float(lo_anchor_raw) if np.isfinite(lo_anchor_raw) else 1.0
+                    union_idx = eq_ls.index.union(eq_ls_s.index)
+                    eq_ls_k_on_full = (eq_ls_s * ls_anchor).reindex(union_idx).ffill().reindex(eq_ls.index)
+                    eq_lo_k_on_full = (eq_lo_s * lo_anchor).reindex(union_idx).ffill().reindex(eq_ls.index)
+                    for pt, i in zip(curve, sample_idx, strict=True):
+                        kv_ls = eq_ls_k_on_full.iloc[i]
+                        kv_lo = eq_lo_k_on_full.iloc[i]
+                        if np.isfinite(kv_ls):
+                            pt.ls_equity_kalman = round(float(kv_ls), 4)
+                        if np.isfinite(kv_lo):
+                            pt.lo_top3_equity_kalman = round(float(kv_lo), 4)
+
                 s_idx = list(range(0, len(eq_ls_s), 5))
                 if s_idx and s_idx[-1] != len(eq_ls_s) - 1:
                     s_idx.append(len(eq_ls_s) - 1)
                 curve_sized = [
                     SectorRotationBacktestPoint(
                         day=eq_ls_s.index[i].strftime("%Y-%m-%d"),
-                        ls_equity=round(float(eq_ls_s.iloc[i]), 4),
-                        lo_top3_equity=round(float(eq_lo_s.iloc[i]), 4),
+                        ls_equity=round(float(eq_ls_ew_ref.iloc[i]), 4),
+                        lo_top3_equity=round(float(eq_lo_ew_ref.iloc[i]), 4),
                         ew_bench_equity=round(float(eq_bm_s.iloc[i]), 4),
+                        ls_equity_kalman=round(float(eq_ls_s.iloc[i]), 4),
+                        lo_top3_equity_kalman=round(float(eq_lo_s.iloc[i]), 4),
                     )
                     for i in s_idx
                 ]

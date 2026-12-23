@@ -537,6 +537,11 @@ class SectorRotationItem(BaseModel):
     top_drivers: list[SectorRotationDriver] = []
 
 
+class SectorRotationDispersionPoint(BaseModel):
+    day: str
+    value: float
+
+
 class SectorRotationKalmanRisk(BaseModel):
     model_name: str
     horizon_days: int = 21
@@ -545,7 +550,10 @@ class SectorRotationKalmanRisk(BaseModel):
     dispersion_percentile_3y: float
     dispersion_min_3y_pct: float
     dispersion_max_3y_pct: float
-    dispersion_regime: Literal["compressed", "normal", "wide"]
+    dispersion_p33_3y_pct: float | None = None
+    dispersion_p67_3y_pct: float | None = None
+    dispersion_regime: Literal["compressed", "normal", "wide", "extreme"]
+    dispersion_history: list[SectorRotationDispersionPoint] = []
     avg_pairwise_corr: float
     lo_top3_pred_vol_ann_pct: float
     ls_top3_pred_vol_ann_pct: float
@@ -572,6 +580,8 @@ class SectorRotationBacktestPoint(BaseModel):
     ls_equity: float
     lo_top3_equity: float
     ew_bench_equity: float
+    ls_equity_kalman: float | None = None
+    lo_top3_equity_kalman: float | None = None
 
 
 class SectorRotationValidationStats(BaseModel):
