@@ -10,6 +10,40 @@ logger = logging.getLogger("nashboard.scheduler")
 
 _HH_MM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
+_DAY_OF_WEEK_MAP: dict[str, tuple[str, int, str]] = {
+    "mon": ("mon", 0, "Mon"),
+    "monday": ("mon", 0, "Mon"),
+    "0": ("mon", 0, "Mon"),
+    "tue": ("tue", 1, "Tue"),
+    "tuesday": ("tue", 1, "Tue"),
+    "1": ("tue", 1, "Tue"),
+    "wed": ("wed", 2, "Wed"),
+    "wednesday": ("wed", 2, "Wed"),
+    "2": ("wed", 2, "Wed"),
+    "thu": ("thu", 3, "Thu"),
+    "thursday": ("thu", 3, "Thu"),
+    "3": ("thu", 3, "Thu"),
+    "fri": ("fri", 4, "Fri"),
+    "friday": ("fri", 4, "Fri"),
+    "4": ("fri", 4, "Fri"),
+    "sat": ("sat", 5, "Sat"),
+    "saturday": ("sat", 5, "Sat"),
+    "5": ("sat", 5, "Sat"),
+    "sun": ("sun", 6, "Sun"),
+    "sunday": ("sun", 6, "Sun"),
+    "6": ("sun", 6, "Sun"),
+}
+
+
+def normalize_day_of_week(raw: str | None) -> tuple[str, int, str] | None:
+    """Return (cron_dow, python_weekday, display_label) or None if unset/invalid."""
+    if raw is None:
+        return None
+    key = str(raw).strip().lower()
+    if not key:
+        return None
+    return _DAY_OF_WEEK_MAP.get(key)
+
 
 def parse_reference_time(ref_time: str) -> tuple[int, int]:
     """Parse an 'HH:MM' wall-clock reference time; fall back to (6, 0) if invalid."""
@@ -51,6 +85,7 @@ def compute_schedule_slots(
     reference_time: str = "06:00",
     timezone_name: str = "UTC",
     now: datetime | None = None,
+    day_of_week: str | None = None,
 ) -> tuple[datetime, datetime, list[str]]:
     """Return (most_recent_slot, next_slot, daily_slot_labels) anchored to reference_time."""
     cadence = max(1, int(refresh_hours))
@@ -58,11 +93,26 @@ def compute_schedule_slots(
     tz = resolve_timezone(timezone_name)
     ref_now = _ensure_aware_utc(now or datetime.now(UTC)).astimezone(tz)
 
+    if cadence == 168:
+        dow = normalize_day_of_week(day_of_week)
+        if dow is not None:
+            _, target_wd, display_day = dow
+            base_date = ref_now.date()
+            candidates: list[datetime] = []
+            for day_offset in range(-7, 8):
+                d = base_date + timedelta(days=day_offset)
+                if d.weekday() == target_wd:
+                    candidates.append(datetime(d.year, d.month, d.day, ref_h, ref_m, 0, tzinfo=tz))
+            candidates.sort()
+            past = [s for s in candidates if s <= ref_now]
+            future = [s for s in candidates if s > ref_now]
+            return past[-1], future[0], [f"{display_day} {ref_h:02d}:{ref_m:02d}"]
+
     if 24 % cadence == 0:
         hours = _daily_slot_hours(ref_h, cadence)
         labels = [f"{h:02d}:{ref_m:02d}" for h in hours]
         base_date = ref_now.date()
-        candidates: list[datetime] = []
+        candidates = []
         for day_offset in (-1, 0, 1):
             d = base_date + timedelta(days=day_offset)
             for h in hours:
@@ -87,11 +137,24 @@ def build_schedule_trigger(
     reference_time: str = "06:00",
     timezone_name: str = "UTC",
     now: datetime | None = None,
+    day_of_week: str | None = None,
 ) -> CronTrigger | IntervalTrigger:
     """Build an APScheduler trigger locked to schedule_reference_time."""
     cadence = max(1, int(refresh_hours))
     ref_h, ref_m = parse_reference_time(reference_time)
     tz = resolve_timezone(timezone_name)
+
+    if cadence == 168:
+        dow = normalize_day_of_week(day_of_week)
+        if dow is not None:
+            cron_dow, _, _ = dow
+            return CronTrigger(
+                day_of_week=cron_dow,
+                hour=ref_h,
+                minute=ref_m,
+                second=0,
+                timezone=tz,
+            )
 
     if 24 % cadence == 0:
         hours = _daily_slot_hours(ref_h, cadence)
@@ -103,7 +166,11 @@ def build_schedule_trigger(
         )
 
     most_recent, _, _ = compute_schedule_slots(
-        cadence, reference_time=reference_time, timezone_name=timezone_name, now=now
+        cadence,
+        reference_time=reference_time,
+        timezone_name=timezone_name,
+        now=now,
+        day_of_week=day_of_week,
     )
     return IntervalTrigger(hours=cadence, start_date=most_recent, timezone=tz)
 
@@ -114,6 +181,7 @@ def is_run_stale_for_schedule(
     reference_time: str | None = None,
     timezone_name: str = "UTC",
     now: datetime | None = None,
+    day_of_week: str | None = None,
 ) -> bool:
     """Return True if no run exists or the most recent scheduled slot was missed."""
     if not last_run_at:
@@ -127,6 +195,7 @@ def is_run_stale_for_schedule(
             reference_time=reference_time,
             timezone_name=timezone_name,
             now=ref_now,
+            day_of_week=day_of_week,
         )
         return last_dt < most_recent_slot.astimezone(UTC)
 

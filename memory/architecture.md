@@ -14,13 +14,15 @@ nashboard/
 ├── docker-compose.prod.yml                # Prebuilt GHCR pull + healthcheck for production
 ├── config/
 │   ├── news.yaml                          # Scheduled briefing YAML config (mounted :ro)
+│   ├── conspiracy.yaml                    # Scheduled weekly macro-synthesis YAML config (mounted :ro)
 │   ├── heatmap.yaml                       # Scheduled heatmap + RSS outlets YAML config (mounted :ro)
 │   ├── ratios.yaml                        # Configurable Market Ratios YAML config (mounted :ro)
 │   ├── sp500.yaml                         # S&P 500 relative $-volume flow YAML config (mounted :ro)
 │   ├── analytics.sample.yaml              # Sample GA4/GTM & cookie consent YAML (copy to gitignored analytics.yaml)
 │   └── legal.sample.yaml                  # Sample Impressum & Privacy YAML (copy to gitignored legal.yaml)
 ├── prompts/
-│   └── news.prompt                        # User-owned daily briefing template ([DATE], [TODAY])
+│   ├── news.prompt                        # User-owned daily briefing template ([DATE], [TODAY])
+│   └── conspiracy.prompt                  # Weekly OSINT macro-synthesis sci-fi worldbuilding template ([DATE], [TODAY])
 ├── data/                                  # Gitignored host SQLite storage (nashboard.db + WAL)
 ├── memory/                                # Git-tracked hierarchical Markdown knowledge base
 ├── research/
@@ -38,10 +40,11 @@ nashboard/
 │   │   │   ├── kalman_single_weights.npz  # Exported float64 single-asset GRU Kalman-Net weights (~241 KB, no PyTorch)
 │   │   │   ├── kalman_multi_dcc_weights.npz # Exported float64 multivariate DCC Kalman-Net weights (~443 KB, no PyTorch/SciPy)
 │   │   │   └── kalman_multi_dcc_oos_diag.npz # Strictly purged expanding-window OOS (2008-2026) daily vols & disp scales (~193 KB)
-│   │   ├── routers/                       # news.py, heatmap.py, sp500.py, indices.py, volatility.py
+│   │   ├── routers/                       # news.py, conspiracy.py, heatmap.py, sp500.py, indices.py, volatility.py
 │   │   └── services/
-│   │       ├── openrouter.py              # Web-search briefing + two-pass LLM clustering
+│   │       ├── openrouter.py              # Web-search briefing + conspiracy Stage-2 + two-pass LLM clustering
 │   │       ├── news_list.py               # Briefing prompt rendering (t - lookback_days) & archive
+│   │       ├── conspiracy.py              # Weekly macro-synthesis dossiers, top-5 cross-check & theory history
 │   │       ├── outlets.py                 # Default 22 global RSS feeds fallback across USA, Europe, Asia, Rest
 │   │       ├── heatmap.py                 # RSS collection, 36h freshness gate, matrix & history agg
 │   │       ├── http_cache.py              # Pre-serialized + pre-gzipped JSON payload cache & response builder
@@ -53,13 +56,13 @@ nashboard/
 │   │       ├── indices.py                 # 18 world indices, Ichimoku, up-bar percentiles, Kalman cone attach
 │   │       ├── kalman_cone.py             # Pure-NumPy single-asset GRU Kalman-Net forward volatility cone
 │   │       └── volatility.py              # SPY/ΔVIX rolling corr + CBOE VX futures contango
-│   └── tests/                             # pytest suite (test_news_prompt, test_heatmap_agg, test_sp500, test_sector_rotation, test_kalman_sector_risk, test_indices_math, test_kalman_cone, test_volatility, test_analytics_config)
+│   └── tests/                             # pytest suite (test_news_prompt, test_conspiracy, test_heatmap_agg, test_sp500, test_sector_rotation, test_kalman_sector_risk, test_indices_math, test_kalman_cone, test_volatility, test_analytics_config)
 └── frontend/
     ├── AGENTS.md
     ├── package.json, pnpm-lock.yaml, pnpm-workspace.yaml
     ├── public/                            # favicon.svg, favicon.ico, favicon-32x32.png, apple-touch-icon.png
     └── src/
-        ├── App.tsx                        # Responsive 5-tab navigation (mobile hamburger), header health status, footer & GA4/cookie wiring
+        ├── App.tsx                        # Responsive 6-tab navigation (mobile hamburger), header health status, footer & GA4/cookie wiring
         ├── api/client.ts                  # Typed REST client
         ├── hooks/useTheme.ts              # OS/browser prefers-color-scheme listener hook
         ├── types/index.ts                 # Shared TS interfaces mirroring backend/app/models.py
@@ -72,6 +75,8 @@ nashboard/
             ├── CookieConsentBanner.tsx    # GDPR-compliant opt-in cookie banner with details & revocation
             ├── LegalModal.tsx             # Brief Swiss hobby-project Impressum & Privacy Policy modal
             ├── NewsListTab.tsx            # Tab 1: Schedule sidebar, archive, spacious Markdown cards
+            ├── ConspiracyTab.tsx          # Tab 6: Competing theories Streamgraph, Top-5 scoreboard, weekly dossier archive
+            ├── ConspiracyStreamgraph.tsx  # Conspiratorial Streamgraph adapter over Streamgraph
             ├── HeatmapTab.tsx             # Tab 2: Controls, Treemap/Table switcher, Streamgraph, drawer
             ├── NewsTreemap.tsx            # News Heatmap adapter over SquarifiedTreemap
             ├── TopicStreamgraph.tsx       # News Streamgraph adapter over Streamgraph
@@ -103,6 +108,11 @@ nashboard/
 | `GET /api/news/briefings` | Public | Cached daily briefings metadata list |
 | `GET /api/news/briefings/{briefing_date}` | Public | Full Markdown briefing, rendered prompt, and citations (optional `model` & `id` filters) |
 | `POST /api/news/generate` | `X-Admin-Token` (`403` default) | Force/run briefing generation on demand |
+| `GET /api/conspiracy/config` | Public | Resolved `config/conspiracy.yaml`, weekly `schedule_slots`, `next_run_at`, `max_tracked_theories` |
+| `GET /api/conspiracy/editions` | Public | Cached weekly macro-synthesis dossier metadata list |
+| `GET /api/conspiracy/editions/{edition_date}` | Public | Full weekly dossier Markdown, cross-check table, citations (`model` & `id` filters) |
+| `GET /api/conspiracy/history` | Public | Competing theory Streamgraph series + active Top-5 & superseded theory cards |
+| `POST /api/conspiracy/generate` | `X-Admin-Token` (`403` default) | Force/run weekly macro-synthesis & theory cross-check on demand |
 | `GET /api/heatmap/config` | Public | Resolved `config/heatmap.yaml`, `schedule_slots`, `next_run_at`, `max_article_age_hours`, `history_max_topics`, YAML-derived `regions` |
 | `GET /api/heatmap/outlets` | Public | List of configured RSS outlets from `config/heatmap.yaml` |
 | `GET /api/heatmap/snapshots` | Public | Recent collection runs + failed outlets |
@@ -136,4 +146,7 @@ nashboard/
 - **`sp500_constituents`** (`symbol`, `display_symbol`, `name`, `sector`, `sub_industry`, `market_cap`, `shares_outstanding`, `is_active`, `metadata_synced_at`, `bars_covered_since`, `updated_at`) — indexed on `(is_active, sector)`.
 - **`sp500_daily_bars`** (`symbol`, `bar_date`, `open`, `high`, `low`, `close`, `volume`, `PRIMARY KEY(symbol, bar_date)`) — indexed on `(bar_date, symbol)`.
 - **`sp500_sync_state`** (`id = 1`, `constituents_synced_at`, `bars_synced_at`, `latest_bar_date`, `synced_symbol_count`, `total_symbol_count`, `last_error`).
+- **`conspiracy_editions`** (`id`, `edition_date`, `model`, `prompt_rendered`, `content_markdown`, `citations_json`, `cross_check_summary`, `primary_theory_slug`, `created_at`) — indexed on `(edition_date DESC, created_at DESC, id DESC)`.
+- **`conspiracy_theories`** (`slug PRIMARY KEY`, `title`, `endgame_summary`, `early_warnings_json`, `first_seen_edition_id`, `first_seen_date`, `last_seen_edition_id`, `last_seen_date`, `latest_likelihood`, `status`).
+- **`conspiracy_theory_scores`** (`id`, `edition_id`, `edition_date`, `theory_slug`, `title`, `likelihood_pct`, `prev_likelihood_pct`, `delta_pct`, `verdict`, `evidence_note`, `endgame_summary`, `early_warnings_json`, `is_primary`, `rank`, `UNIQUE(edition_id, theory_slug)`) — indexed on `(edition_id, rank)` and `(theory_slug, edition_date)`.
 - **`index_cache`** (`cache_key`, `fetched_at`, `payload_json`) — legacy cache table kept for backwards schema compatibility; `indices.py` now reads `market_bars`.

@@ -87,6 +87,18 @@ BRIEFING_SYSTEM_PROMPT = (
     "Never ask for permission, confirmation, or clarification."
 )
 
+CONSPIRACY_SYSTEM_PROMPT = (
+    "You are running inside an automated, non-interactive weekly intelligence-style sci-fi "
+    "worldbuilding pipeline. No human can reply to follow-up questions. "
+    "Before writing, execute distinct, targeted web searches across all four required sectors "
+    "(monetary policy & finance, commodities/energy/infrastructure, technology & AI, and "
+    "geopolitics & regulation) to collect 4–5 real, recent events with exact dates and primary "
+    "source links. Deliver the complete 5-section confidential strategy memo in crisp Markdown "
+    "using `## ` headings and inline source links in a single response. Keep the tone sober, "
+    "analytical, and institutional—never esoteric or sensationalist. "
+    "Never ask for permission, confirmation, or clarification."
+)
+
 _BRIEFING_RETRY_CORRECTION = (
     "Do NOT ask for permission or confirmation and do NOT explain what you plan to do. "
     "Run web search immediately right now and output the complete formatted Markdown briefing "
@@ -139,12 +151,13 @@ def build_web_search_payload(
     model: str,
     max_results: int = 10,
     max_total_results: int = 100,
+    system_prompt: str = BRIEFING_SYSTEM_PROMPT,
 ) -> dict[str, Any]:
     """Build Chat Completions payload using OpenRouter's openrouter:web_search server tool."""
     return {
         "model": model,
         "messages": [
-            {"role": "system", "content": BRIEFING_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt},
         ],
         "tools": [
@@ -251,8 +264,9 @@ async def generate_web_search_briefing(
     model: str,
     max_results: int = 10,
     max_total_results: int = 100,
+    system_prompt: str = BRIEFING_SYSTEM_PROMPT,
 ) -> tuple[str, list[Citation]]:
-    """Run the daily news prompt through OpenRouter with openrouter:web_search enabled."""
+    """Run a news/synthesis prompt through OpenRouter with openrouter:web_search enabled."""
     last_exc: OpenRouterError | None = None
     for candidate in _candidate_models(model):
         base_payload = build_web_search_payload(
@@ -260,6 +274,7 @@ async def generate_web_search_briefing(
             model=candidate,
             max_results=max_results,
             max_total_results=max_total_results,
+            system_prompt=system_prompt,
         )
         prior_bad_reply: str | None = None
 
@@ -591,5 +606,190 @@ async def cluster_and_score_headlines(
         parser=_parse_and_clean,
         max_tokens=8192,
         empty_error_msg="OpenRouter returned no parseable topic assignments.",
+        allow_fallback=allow_fallback,
+    )
+
+
+_VALID_CONSPIRACY_VERDICTS = frozenset({"strengthened", "weakened", "unchanged", "emerging"})
+
+
+def _sanitize_conspiracy_theory_item(item: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        raw_slug = str(item.get("theory_slug") or item.get("slug") or "")
+        slug = re.sub(r"[^a-z0-9-]+", "-", raw_slug.lower()).strip("-")[:80]
+        title = str(item.get("title") or "").strip()[:80]
+        likelihood = float(item.get("likelihood_pct", 0.0))
+    except (TypeError, ValueError):
+        return None
+    if not slug or not title:
+        return None
+    likelihood = max(0.0, min(100.0, likelihood))
+    raw_verdict = str(item.get("verdict") or "emerging").strip().lower()
+    verdict = raw_verdict if raw_verdict in _VALID_CONSPIRACY_VERDICTS else "unchanged"
+    evidence_note = str(item.get("evidence_note") or "").strip()[:400]
+    endgame_summary = str(item.get("endgame_summary") or "").strip()[:400]
+    raw_warnings = item.get("early_warnings")
+    warnings: list[str] = []
+    if isinstance(raw_warnings, list):
+        for w in raw_warnings:
+            text = str(w or "").strip()[:240]
+            if text:
+                warnings.append(text)
+            if len(warnings) >= 5:
+                break
+    return {
+        "theory_slug": slug,
+        "title": title,
+        "likelihood_pct": likelihood,
+        "verdict": verdict,
+        "evidence_note": evidence_note,
+        "endgame_summary": endgame_summary,
+        "early_warnings": warnings,
+        "is_primary": bool(item.get("is_primary", False)),
+    }
+
+
+def _parse_conspiracy_crosscheck_json(raw_text: str) -> dict[str, Any] | None:
+    """Parse Stage-2 competing theory cross-check JSON, salvaging complete dicts on truncation."""
+    cleaned_text = _extract_json_object(raw_text)
+    cross_check_summary = ""
+    primary_slug = ""
+    raw_items: list[dict[str, Any]] = []
+
+    try:
+        parsed = json.loads(cleaned_text)
+        if isinstance(parsed, dict):
+            cross_check_summary = str(parsed.get("cross_check_summary") or "").strip()[:1000]
+            raw_primary = str(parsed.get("primary_theory_slug") or "")
+            primary_slug = re.sub(r"[^a-z0-9-]+", "-", raw_primary.lower()).strip("-")[:80]
+            if isinstance(parsed.get("theories"), list):
+                raw_items = [x for x in parsed["theories"] if isinstance(x, dict)]
+        elif isinstance(parsed, list):
+            raw_items = [x for x in parsed if isinstance(x, dict)]
+    except json.JSONDecodeError:
+        decoder = json.JSONDecoder()
+        idx = 0
+        n = len(raw_text)
+        while idx < n:
+            brace = raw_text.find("{", idx)
+            if brace == -1:
+                break
+            try:
+                obj, end_idx = decoder.raw_decode(raw_text, brace)
+            except json.JSONDecodeError:
+                idx = brace + 1
+                continue
+            if (
+                isinstance(obj, dict)
+                and ("theory_slug" in obj or "slug" in obj)
+                and "title" in obj
+                and "likelihood_pct" in obj
+            ):
+                raw_items.append(obj)
+                idx = end_idx
+            else:
+                idx = brace + 1
+
+    theories: list[dict[str, Any]] = []
+    for item in raw_items:
+        cleaned = _sanitize_conspiracy_theory_item(item)
+        if cleaned is not None:
+            theories.append(cleaned)
+
+    if not theories:
+        return None
+
+    if not primary_slug:
+        flagged = next((t["theory_slug"] for t in theories if t["is_primary"]), "")
+        primary_slug = flagged or theories[0]["theory_slug"]
+
+    return {
+        "cross_check_summary": cross_check_summary,
+        "primary_theory_slug": primary_slug,
+        "theories": theories,
+    }
+
+
+async def evaluate_conspiracy_theories(
+    api_key: str,
+    model: str,
+    edition_date: str,
+    dossier_markdown: str,
+    existing_theories: list[dict[str, Any]],
+    max_tracked_theories: int = 5,
+    allow_fallback: bool = True,
+) -> dict[str, Any]:
+    """Stage 2: Extract & cross-check competing macro-theories and assign relative likelihoods summing to 100."""
+    cap = max(1, min(10, int(max_tracked_theories)))
+
+    if not existing_theories:
+        instructions = (
+            f"This is the inaugural edition ({edition_date}). There are no prior tracked theories yet.\n"
+            f"Extract the dossier's PRIMARY endgame hypothesis (`is_primary: true`) plus 2–3 distinct, "
+            f"plausible RIVAL macro-endgame hypotheses consistent with subsets of the same signals "
+            f"(3–4 total, never more than {cap}).\n"
+            "Assign each theory a relative `likelihood_pct` summing to 100 (representing competing "
+            "narrative plausibility within this fictional analytical simulation), set `verdict` to "
+            '"emerging", and include concrete `early_warnings` indicators for future weekly cross-checks.'
+        )
+        prior_block = "None (first edition)."
+    else:
+        prior_block = json.dumps(existing_theories[:cap], ensure_ascii=False, indent=2)
+        instructions = (
+            f"Cross-check ALL previously tracked competing theories and their early-warning indicators "
+            f"against the new {edition_date} dossier signals.\n"
+            "Rules:\n"
+            "- Reuse the EXACT `theory_slug` for any continuing theory.\n"
+            "- Update each theory's `likelihood_pct` based on whether the new week's real headlines "
+            "confirm, weaken, or leave unchanged its causal chain and early-warning indicators.\n"
+            "- Introduce a genuinely new theory ONLY if this week's dossier establishes a distinct "
+            "macro-endgame hypothesis not covered by existing slugs.\n"
+            f"- Return AT MOST {cap} active competing theories whose `likelihood_pct` values sum to 100. "
+            "If you add a new theory when already at the cap, drop the weakest theory.\n"
+            "- Set `verdict` to one of: 'strengthened', 'weakened', 'unchanged', or 'emerging' (new only).\n"
+            "- Write a concise `evidence_note` explaining specifically how this week's signals affected each theory.\n"
+            "- Set `is_primary: true` on the single theory best matching this week's dossier."
+        )
+
+    system_msg = (
+        "You are an analytical systems theorist scoring competing macro-endgame hypotheses for a "
+        "fictional sci-fi worldbuilding OSINT tracker. Stay sober, concise, and institutional.\n"
+        f"{instructions}\n\n"
+        "Respond ONLY with valid JSON matching this exact schema:\n"
+        "{\n"
+        '  "cross_check_summary": "2-3 sentence synthesis of how this week shifted the competing theories",\n'
+        '  "primary_theory_slug": "kebab-case-slug",\n'
+        '  "theories": [\n'
+        "    {\n"
+        '      "theory_slug": "kebab-case-slug",\n'
+        '      "title": "Concise Title (<= 60 chars)",\n'
+        '      "likelihood_pct": 35.0,\n'
+        '      "verdict": "strengthened" | "weakened" | "unchanged" | "emerging",\n'
+        '      "evidence_note": "How this week\'s signals confirm or weaken this theory (<= 300 chars)",\n'
+        '      "endgame_summary": "1-2 sentence 2-10y strategic endgame thesis (<= 300 chars)",\n'
+        '      "early_warnings": ["Concrete near-term indicator 1", "Indicator 2"],\n'
+        '      "is_primary": true\n'
+        "    }\n"
+        "  ]\n"
+        "}"
+    )
+
+    user_msg = (
+        f"PREVIOUSLY TRACKED THEORIES:\n{prior_block}\n\n"
+        f"NEW WEEKLY DOSSIER ({edition_date}):\n{dossier_markdown[:18000]}"
+    )
+
+    messages = [
+        {"role": "system", "content": system_msg},
+        {"role": "user", "content": user_msg},
+    ]
+
+    return await _run_json_with_fallbacks(
+        api_key=api_key,
+        model=model,
+        messages=messages,
+        parser=_parse_conspiracy_crosscheck_json,
+        max_tokens=8192,
+        empty_error_msg="OpenRouter returned no parseable competing theory cross-check.",
         allow_fallback=allow_fallback,
     )

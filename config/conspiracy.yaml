@@ -1,0 +1,27 @@
+# Scheduled Weekly Macro-Synthesis ("Conspiratorial" tab) configuration.
+# Mounted read-only at /app/config/conspiracy.yaml — edits apply automatically on the next check/run.
+
+# Pinned OpenRouter model used for weekly OSINT web-search synthesis & theory cross-checking.
+model: nvidia/nemotron-3.5-super-vl:free
+
+# Interval in hours between scheduled editions (168 = weekly; 0 disables scheduled runs).
+refresh_hours: 168
+
+# Number of calendar days prior to edition date `t` covered by `[DATE]` in conspiracy.prompt (3 = ~72h window).
+lookback_days: 3
+
+# Day of week anchoring weekly runs when refresh_hours == 168 (mon..sun).
+schedule_day_of_week: sun
+
+# Wall-clock reference time ("HH:MM") anchoring scheduled runs.
+schedule_reference_time: "08:00"
+
+# IANA timezone name for weekly schedule and edition date rollover.
+schedule_timezone: UTC
+
+# Maximum number of competing theories carried forward and cross-checked each week.
+max_tracked_theories: 5
+
+# OpenRouter web_search server-tool budget per weekly synthesis run.
+web_search_max_results: 10
+web_search_max_total_results: 60

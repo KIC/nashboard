@@ -2,6 +2,10 @@ import type {
   AnalyticsConfigResponse,
   BriefingResponse,
   BriefingSummary,
+  ConspiracyConfigResponse,
+  ConspiracyEditionResponse,
+  ConspiracyEditionSummary,
+  ConspiracyHistoryResponse,
   HealthResponse,
   HeatmapConfigResponse,
   HeatmapHistoryResponse,
@@ -225,4 +229,21 @@ export const api = {
     requestJson<Sp500SectorRotationResponse>(
       `/api/sp500/sector-rotation?horizon=${encodeURIComponent(horizon)}`
     ),
+
+  // Tab 6: Conspiratorial (read-only weekly scheduled archive)
+  getConspiracyConfig: () =>
+    requestJson<ConspiracyConfigResponse>("/api/conspiracy/config"),
+  listConspiracyEditions: () =>
+    requestJson<ConspiracyEditionSummary[]>("/api/conspiracy/editions"),
+  getConspiracyEdition: (date: string, model?: string, id?: number) => {
+    const qs = new URLSearchParams();
+    if (model) qs.set("model", model);
+    if (id !== undefined) qs.set("id", String(id));
+    const query = qs.toString();
+    return requestJson<ConspiracyEditionResponse>(
+      `/api/conspiracy/editions/${encodeURIComponent(date)}${query ? `?${query}` : ""}`
+    );
+  },
+  getConspiracyHistory: () =>
+    requestJson<ConspiracyHistoryResponse>("/api/conspiracy/history"),
 };

@@ -158,6 +158,60 @@ CREATE TABLE IF NOT EXISTS sp500_sync_state (
     total_symbol_count INTEGER NOT NULL DEFAULT 0,
     last_error TEXT
 );
+
+CREATE TABLE IF NOT EXISTS conspiracy_editions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    edition_date TEXT NOT NULL,
+    model TEXT NOT NULL,
+    prompt_rendered TEXT NOT NULL,
+    content_markdown TEXT NOT NULL,
+    citations_json TEXT NOT NULL,
+    cross_check_summary TEXT NOT NULL DEFAULT '',
+    primary_theory_slug TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_conspiracy_editions_date_created
+    ON conspiracy_editions(edition_date DESC, created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS conspiracy_theories (
+    slug TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    endgame_summary TEXT NOT NULL DEFAULT '',
+    early_warnings_json TEXT NOT NULL DEFAULT '[]',
+    first_seen_edition_id INTEGER NOT NULL,
+    first_seen_date TEXT NOT NULL,
+    last_seen_edition_id INTEGER NOT NULL,
+    last_seen_date TEXT NOT NULL,
+    latest_likelihood REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    FOREIGN KEY(first_seen_edition_id) REFERENCES conspiracy_editions(id) ON DELETE CASCADE,
+    FOREIGN KEY(last_seen_edition_id) REFERENCES conspiracy_editions(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS conspiracy_theory_scores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    edition_id INTEGER NOT NULL,
+    edition_date TEXT NOT NULL,
+    theory_slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    likelihood_pct REAL NOT NULL,
+    prev_likelihood_pct REAL,
+    delta_pct REAL NOT NULL DEFAULT 0,
+    verdict TEXT NOT NULL DEFAULT 'emerging',
+    evidence_note TEXT NOT NULL DEFAULT '',
+    endgame_summary TEXT NOT NULL DEFAULT '',
+    early_warnings_json TEXT NOT NULL DEFAULT '[]',
+    is_primary INTEGER NOT NULL DEFAULT 0,
+    rank INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(edition_id, theory_slug),
+    FOREIGN KEY(edition_id) REFERENCES conspiracy_editions(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_conspiracy_scores_edition
+    ON conspiracy_theory_scores(edition_id, rank);
+CREATE INDEX IF NOT EXISTS idx_conspiracy_scores_slug
+    ON conspiracy_theory_scores(theory_slug, edition_date);
 """
 
 

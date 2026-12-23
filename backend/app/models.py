@@ -617,3 +617,110 @@ class Sp500SectorRotationResponse(BaseModel):
     kalman_risk: SectorRotationKalmanRisk | None = None
     sync_status: Sp500SyncStatus
 
+
+# --- Conspiratorial ---
+
+class ConspiracyConfigResponse(BaseModel):
+    model: str
+    refresh_hours: int
+    lookback_days: int = 3
+    schedule_day_of_week: str = "sun"
+    schedule_reference_time: str = "08:00"
+    schedule_timezone: str = "UTC"
+    schedule_slots: list[str] = []
+    next_run_at: str | None = None
+    max_tracked_theories: int = 5
+    web_search_max_results: int
+    web_search_max_total_results: int
+    config_path: str
+
+
+class ConspiracyTheoryScore(BaseModel):
+    theory_slug: str
+    title: str
+    likelihood_pct: float
+    prev_likelihood_pct: float | None = None
+    delta_pct: float = 0.0
+    verdict: Literal["strengthened", "weakened", "unchanged", "emerging"] = "emerging"
+    evidence_note: str = ""
+    endgame_summary: str = ""
+    early_warnings: list[str] = []
+    is_primary: bool = False
+    rank: int = 1
+
+
+class ConspiracyEditionSummary(BaseModel):
+    id: int
+    edition_date: str
+    model: str
+    created_at: str
+    citation_count: int
+    primary_theory_slug: str = ""
+    primary_theory_title: str = ""
+    theory_count: int = 0
+
+
+class ConspiracyEditionResponse(BaseModel):
+    id: int | None = None
+    edition_date: str
+    model: str
+    prompt_rendered: str
+    content_markdown: str
+    citations: list[Citation]
+    cross_check_summary: str = ""
+    primary_theory_slug: str = ""
+    theories: list[ConspiracyTheoryScore] = []
+    created_at: str
+    cached: bool = False
+
+
+class GenerateConspiracyRequest(BaseModel):
+    date: str | None = None
+    force: bool = False
+
+
+class ConspiracyTheoryCard(BaseModel):
+    theory_slug: str
+    title: str
+    endgame_summary: str = ""
+    early_warnings: list[str] = []
+    latest_likelihood_pct: float
+    prev_likelihood_pct: float | None = None
+    delta_pct: float = 0.0
+    verdict: Literal["strengthened", "weakened", "unchanged", "emerging"] = "emerging"
+    evidence_note: str = ""
+    status: Literal["active", "superseded"] = "active"
+    first_seen_date: str
+    last_seen_date: str
+    editions_tracked: int = 1
+    is_primary: bool = False
+    rank: int | None = None
+
+
+class ConspiracyStreamPoint(BaseModel):
+    edition_id: int
+    day: str
+    likelihood_pct: float
+    delta_pct: float = 0.0
+    verdict: str = "unchanged"
+    evidence_note: str = ""
+    is_primary: bool = False
+
+
+class ConspiracyStreamSeries(BaseModel):
+    key: str
+    label: str
+    status: Literal["active", "superseded"] = "active"
+    latest_likelihood_pct: float = 0.0
+    points: list[ConspiracyStreamPoint]
+
+
+class ConspiracyHistoryResponse(BaseModel):
+    days: list[str]
+    edition_ids: list[int]
+    max_tracked_theories: int = 5
+    total_editions: int = 0
+    active_theories: list[ConspiracyTheoryCard] = []
+    superseded_theories: list[ConspiracyTheoryCard] = []
+    series: list[ConspiracyStreamSeries] = []
+

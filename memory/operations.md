@@ -15,6 +15,19 @@ YAML configs are read fresh from disk by `app/config.py` — host edits take eff
 | `web_search_max_results` | `10` | OpenRouter `web_search` results per search query |
 | `web_search_max_total_results` | `100` | Max total search results per briefing run |
 
+### `config/conspiracy.yaml`
+| Field | Default | Purpose |
+| :--- | :--- | :--- |
+| `model` | `nvidia/nemotron-3.5-super-vl:free` | Pinned OpenRouter model for weekly OSINT macro-synthesis & theory cross-check |
+| `refresh_hours` | `168` | Cadence in hours (`168` = weekly; `0` disables scheduler) |
+| `lookback_days` | `3` | Prompt `[DATE] = t - lookback_days`, `[TODAY] = t` (~72h window) |
+| `schedule_day_of_week` | `sun` | Weekday anchoring weekly runs (`mon`..`sun`) |
+| `schedule_reference_time` | `"08:00"` | Wall-clock anchor `"HH:MM"` |
+| `schedule_timezone` | `UTC` | IANA timezone for weekly schedule & edition date rollover |
+| `max_tracked_theories` | `5` | Maximum competing theories carried forward and cross-checked each week |
+| `web_search_max_results` | `10` | OpenRouter `web_search` results per search query |
+| `web_search_max_total_results` | `60` | Max total search results per weekly dossier run |
+
 ### `config/heatmap.yaml`
 | Field | Default | Purpose |
 | :--- | :--- | :--- |
@@ -60,8 +73,8 @@ Configurable watchlist ratios (`ratios:` list) for the **Ratios** box on the **I
 ## Environment Variables (`.env`)
 See `.env.example` for template keys (never commit or inspect `.env` in logs):
 - `OR_API_KEY` — OpenRouter API key (enables schedulers & `web_search`).
-- `ADMIN_API_TOKEN` — Optional secret enabling `X-Admin-Token` access to `POST /api/news/generate`, `POST /api/heatmap/collect`, and `POST /api/sp500/sync` (when empty, all three endpoints return `403`).
-- `DB_PATH`, `NEWS_PROMPT_PATH`, `NEWS_CONFIG_PATH`, `HEATMAP_CONFIG_PATH`, `RATIOS_CONFIG_PATH`, `SP500_CONFIG_PATH`, `ANALYTICS_CONFIG_PATH`, `LEGAL_CONFIG_PATH`, `GA_MEASUREMENT_ID`, `STATIC_DIR`, `INDEX_CACHE_TTL_SECONDS`.
+- `ADMIN_API_TOKEN` — Optional secret enabling `X-Admin-Token` access to `POST /api/news/generate`, `POST /api/conspiracy/generate`, `POST /api/heatmap/collect`, and `POST /api/sp500/sync` (when empty, all four endpoints return `403`).
+- `DB_PATH`, `NEWS_PROMPT_PATH`, `NEWS_CONFIG_PATH`, `CONSPIRACY_PROMPT_PATH`, `CONSPIRACY_CONFIG_PATH`, `HEATMAP_CONFIG_PATH`, `RATIOS_CONFIG_PATH`, `SP500_CONFIG_PATH`, `ANALYTICS_CONFIG_PATH`, `LEGAL_CONFIG_PATH`, `GA_MEASUREMENT_ID`, `STATIC_DIR`, `INDEX_CACHE_TTL_SECONDS`.
 
 ## Persistence & Backups (`./data:/app/data`)
 - `./data/nashboard.db` (+ `-wal` / `-shm`) is bind-mounted on the host. Back up safely using SQLite's online backup (`sqlite3 data/nashboard.db ".backup 'backup.db'"`).
