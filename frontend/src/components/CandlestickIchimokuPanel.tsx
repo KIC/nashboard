@@ -117,6 +117,10 @@ export default function CandlestickIchimokuPanel({
   const [senkouB, setSenkouB] = useState<number>(52);
   const [displacement, setDisplacement] = useState<number>(26);
 
+  // Kalman-Net projection cone controls
+  const [showKalmanCone, setShowKalmanCone] = useState<boolean>(true);
+  const [showKalmanLevel, setShowKalmanLevel] = useState<boolean>(false);
+
   const [history, setHistory] = useState<IndexHistoryResponse | null>(null);
   const [loadingChart, setLoadingChart] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -195,6 +199,24 @@ export default function CandlestickIchimokuPanel({
               { id: "1wk", label: "1WK" },
             ]}
           />
+
+          <button
+            type="button"
+            onClick={() => setShowKalmanCone((v) => !v)}
+            title="Toggle Kalman-Net ±1σ/±2σ volatility projection cone (pure-NumPy GRU, damped drift)"
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition cursor-pointer ${
+              showKalmanCone
+                ? "border-sky-500/50 bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0b0f19] text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600"
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                showKalmanCone ? "bg-sky-500 dark:bg-sky-400" : "bg-slate-400 dark:bg-slate-600"
+              }`}
+            />
+            Kalman Cone
+          </button>
         </div>
 
         <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
@@ -234,12 +256,15 @@ export default function CandlestickIchimokuPanel({
             currency={history.currency}
             bars={history.bars}
             ichimoku={history.ichimoku}
+            kalmanCone={history.kalman_cone}
             flaggedBars={liveUpBars.flaggedBars}
             returnMode={returnMode}
             showIchimoku={showIchimoku}
             showCloud={showCloud}
             showTenkanKijun={showTenkanKijun}
             showChikou={showChikou}
+            showKalmanCone={showKalmanCone}
+            showKalmanLevel={showKalmanLevel}
             focusDate={focusDate}
           />
         </LoadingOverlay>
@@ -482,6 +507,68 @@ export default function CandlestickIchimokuPanel({
             <Sliders className="h-3.5 w-3.5" />
             Reset to standard (9, 26, 52, 26)
           </button>
+
+          {/* Kalman-Net Projection Cone Controls */}
+          <div className="border-t border-slate-200 dark:border-slate-800 pt-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Kalman-Net Volatility Cone
+              </span>
+              <div className="flex items-center gap-3 text-xs text-slate-700 dark:text-slate-300">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showKalmanCone}
+                    onChange={(e) => setShowKalmanCone(e.target.checked)}
+                    className="accent-sky-600 dark:accent-sky-400"
+                  />
+                  <span>Cone (±1σ/±2σ)</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showKalmanLevel}
+                    onChange={(e) => setShowKalmanLevel(e.target.checked)}
+                    className="accent-sky-600 dark:accent-sky-400"
+                  />
+                  <span>Filtered Level</span>
+                </label>
+              </div>
+            </div>
+
+            {history?.kalman_cone && (
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] px-2 py-1.5">
+                  <div className="text-slate-500">Pred {interval === "1wk" ? "21w" : "21d"} Vol</div>
+                  <div className="font-mono font-semibold text-sky-700 dark:text-sky-300">
+                    {history.kalman_cone.pred_vol_21bar_ann_pct !== null
+                      ? `${history.kalman_cone.pred_vol_21bar_ann_pct.toFixed(1)}%`
+                      : "—"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] px-2 py-1.5">
+                  <div className="text-slate-500">Pred {interval === "1wk" ? "5w" : "5d"} Vol</div>
+                  <div className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                    {history.kalman_cone.pred_vol_5bar_ann_pct !== null
+                      ? `${history.kalman_cone.pred_vol_5bar_ann_pct.toFixed(1)}%`
+                      : "—"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b0f19] px-2 py-1.5">
+                  <div className="text-slate-500">Turn-Pt Prob</div>
+                  <div className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                    {history.kalman_cone.turning_point_prob !== null
+                      ? `${(history.kalman_cone.turning_point_prob * 100).toFixed(0)}%`
+                      : "—"}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <p className="text-[10.5px] leading-snug text-slate-500 dark:text-slate-400">
+              Pure-NumPy GRU Kalman-Net · damped drift (φ=0.85) · statistical volatility envelope, not a directional price target.
+            </p>
+          </div>
         </div>
       </div>
     </div>

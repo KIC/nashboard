@@ -12,12 +12,32 @@ import {
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type SeriesMarker,
+  type SeriesOptionsCommon,
   type Time,
+  type WhitespaceData,
+  type DeepPartial,
 } from "lightweight-charts";
-import type { CandleBar, FlaggedUpBar, IchimokuPayload } from "../types";
+import type { CandleBar, FlaggedUpBar, IchimokuPayload, KalmanConePayload, KalmanConePoint } from "../types";
 import { usePrefersDark } from "../hooks/useTheme";
 import { formatPrice, getBarsPricePrecision } from "../utils/format";
 import { IchimokuCloudSeries } from "./ichimokuSeries";
+import { KalmanConeSeries, type KalmanConeData, type KalmanConeOptions } from "./kalmanConeSeries";
+
+function getConeThemeOptions(isDark: boolean): Partial<KalmanConeOptions> {
+  return isDark
+    ? {
+        outerFillColor: "rgba(56, 189, 248, 0.10)",
+        innerFillColor: "rgba(56, 189, 248, 0.22)",
+        outerStrokeColor: "rgba(56, 189, 248, 0.42)",
+        innerStrokeColor: "rgba(56, 189, 248, 0.65)",
+      }
+    : {
+        outerFillColor: "rgba(2, 132, 199, 0.08)",
+        innerFillColor: "rgba(2, 132, 199, 0.18)",
+        outerStrokeColor: "rgba(2, 132, 199, 0.35)",
+        innerStrokeColor: "rgba(2, 132, 199, 0.58)",
+      };
+}
 
 function getChartThemeOptions(isDark: boolean) {
   return {
@@ -64,12 +84,15 @@ interface TradingChartProps {
   currency: string;
   bars: CandleBar[];
   ichimoku: IchimokuPayload;
+  kalmanCone?: KalmanConePayload | null;
   flaggedBars: FlaggedUpBar[];
   returnMode: "close_to_close" | "open_to_close";
   showIchimoku: boolean;
   showCloud: boolean;
   showTenkanKijun: boolean;
   showChikou: boolean;
+  showKalmanCone?: boolean;
+  showKalmanLevel?: boolean;
   focusDate: string | null;
 }
 
@@ -87,18 +110,26 @@ interface HoverReadout {
   spanB?: number;
 }
 
+interface ConeHoverReadout {
+  step: number;
+  point: KalmanConePoint;
+}
+
 export default function TradingChart({
   symbol,
   name,
   currency,
   bars,
   ichimoku,
+  kalmanCone,
   flaggedBars,
   returnMode,
   showIchimoku,
   showCloud,
   showTenkanKijun,
   showChikou,
+  showKalmanCone = true,
+  showKalmanLevel = false,
   focusDate,
 }: TradingChartProps) {
   const isDark = usePrefersDark();
@@ -111,15 +142,34 @@ export default function TradingChart({
   const tenkanSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const kijunSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
   const chikouSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const coneSeriesRef = useRef<ISeriesApi<
+    "Custom",
+    Time,
+    KalmanConeData | WhitespaceData<Time>,
+    KalmanConeOptions,
+    DeepPartial<KalmanConeOptions & SeriesOptionsCommon>
+  > | null>(null);
+  const coneMedianRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const kalmanLevelRef = useRef<ISeriesApi<"Line"> | null>(null);
   const markersApiRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
 
   const [hover, setHover] = useState<HoverReadout | null>(null);
+  const [coneHover, setConeHover] = useState<ConeHoverReadout | null>(null);
 
   const barByTime = useMemo(() => {
     const map = new Map<string, CandleBar>();
     for (const b of bars) map.set(b.time, b);
     return map;
   }, [bars]);
+
+  const coneByTime = useMemo(() => {
+    const map = new Map<string, ConeHoverReadout>();
+    if (!kalmanCone) return map;
+    kalmanCone.cone.forEach((pt, idx) => {
+      map.set(pt.time, { step: idx, point: pt });
+    });
+    return map;
+  }, [kalmanCone]);
 
   const ichimokuByTime = useMemo(() => {
     const map = new Map<
@@ -211,6 +261,41 @@ export default function TradingChart({
       );
     }
 
+    // 1b. Kalman-Net Forward Volatility Projection Cone (under candlesticks, above Kumo)
+    if (showKalmanCone && kalmanCone && kalmanCone.cone.length > 1) {
+      const coneSeries = chart.addCustomSeries(new KalmanConeSeries(), {
+        ...getConeThemeOptions(dark),
+        priceLineVisible: false,
+        lastValueVisible: false,
+        priceFormat,
+      });
+      coneSeries.setData(
+        kalmanCone.cone.map((pt) => ({
+          time: pt.time as Time,
+          median: pt.median,
+          upper1s: pt.upper_1s,
+          lower1s: pt.lower_1s,
+          upper2s: pt.upper_2s,
+          lower2s: pt.lower_2s,
+        }))
+      );
+      coneSeriesRef.current = coneSeries;
+
+      const coneMedian = chart.addSeries(LineSeries, {
+        color: dark ? "#38bdf8" : "#0284c7",
+        lineWidth: 2,
+        lineStyle: LineStyle.Dashed,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: true,
+        priceFormat,
+      });
+      coneMedian.setData(
+        kalmanCone.cone.map((pt) => ({ time: pt.time as Time, value: pt.median }))
+      );
+      coneMedianRef.current = coneMedian;
+    }
+
     // 2. Volume Histogram on bottom overlay (omitted for synthetic ratios with 0 volume)
     if (hasVolume) {
       const volumeSeries = chart.addSeries(HistogramSeries, {
@@ -295,6 +380,21 @@ export default function TradingChart({
       chikouSeriesRef.current = chikouSeries;
     }
 
+    if (showKalmanLevel && kalmanCone && kalmanCone.historical_level.length > 0) {
+      const lvlSeries = chart.addSeries(LineSeries, {
+        color: dark ? "rgba(125, 211, 252, 0.72)" : "rgba(3, 105, 161, 0.70)",
+        lineWidth: 1,
+        lineStyle: LineStyle.Solid,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        priceFormat,
+      });
+      lvlSeries.setData(
+        kalmanCone.historical_level.map((p) => ({ time: p.time as Time, value: p.value }))
+      );
+      kalmanLevelRef.current = lvlSeries;
+    }
+
     // 5. Markers plugin (v5 createSeriesMarkers)
     const markersApi = createSeriesMarkers(candleSeries, []);
     markersApiRef.current = markersApi;
@@ -304,14 +404,17 @@ export default function TradingChart({
     chart.subscribeCrosshairMove((param) => {
       if (!param.time) {
         setHover(null);
+        setConeHover(null);
         return;
       }
       const key = String(param.time);
       const bar = barByTime.get(key);
       if (!bar) {
         setHover(null);
+        setConeHover(showKalmanCone ? (coneByTime.get(key) ?? null) : null);
         return;
       }
+      setConeHover(null);
       const ichi = ichimokuByTime.get(key);
       setHover({
         time: bar.time,
@@ -352,17 +455,24 @@ export default function TradingChart({
       tenkanSeriesRef.current = null;
       kijunSeriesRef.current = null;
       chikouSeriesRef.current = null;
+      coneSeriesRef.current = null;
+      coneMedianRef.current = null;
+      kalmanLevelRef.current = null;
       chartRef.current = null;
       chart.remove();
     };
   }, [
     bars,
     ichimoku,
+    kalmanCone,
     showIchimoku,
     showCloud,
     showTenkanKijun,
     showChikou,
+    showKalmanCone,
+    showKalmanLevel,
     barByTime,
+    coneByTime,
     ichimokuByTime,
     returnMode,
     chartPrecision,
@@ -377,6 +487,11 @@ export default function TradingChart({
     tenkanSeriesRef.current?.applyOptions({ color: isDark ? "#38bdf8" : "#0284c7" });
     kijunSeriesRef.current?.applyOptions({ color: isDark ? "#f97316" : "#ea580c" });
     chikouSeriesRef.current?.applyOptions({ color: isDark ? "#c084fc" : "#9333ea" });
+    coneSeriesRef.current?.applyOptions(getConeThemeOptions(isDark));
+    coneMedianRef.current?.applyOptions({ color: isDark ? "#38bdf8" : "#0284c7" });
+    kalmanLevelRef.current?.applyOptions({
+      color: isDark ? "rgba(125, 211, 252, 0.72)" : "rgba(3, 105, 161, 0.70)",
+    });
   }, [isDark]);
 
   // Dynamically update up-bar percentile markers without tearing down the chart
@@ -431,44 +546,66 @@ export default function TradingChart({
           {name} <span className="text-slate-500 dark:text-slate-400 font-normal">({symbol})</span>
         </span>
         {currency && <span className="text-slate-500">{currency}</span>}
-        {active && (
+        {coneHover ? (
           <>
-            <span className="text-slate-500 dark:text-slate-400">{active.time}</span>
-            <span>
-              O <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.open, chartPrecision)}</strong>
+            <span className="text-sky-600 dark:text-sky-400 font-medium">
+              Kalman +{coneHover.step} · {coneHover.point.time}
             </span>
             <span>
-              H <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.high, chartPrecision)}</strong>
+              Med{" "}
+              <strong className="text-slate-900 dark:text-slate-200">
+                {formatPrice(coneHover.point.median, chartPrecision)}
+              </strong>
             </span>
-            <span>
-              L <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.low, chartPrecision)}</strong>
+            <span className="text-sky-700 dark:text-sky-300">
+              ±1σ [{formatPrice(coneHover.point.lower_1s, chartPrecision)}–
+              {formatPrice(coneHover.point.upper_1s, chartPrecision)}]
             </span>
-            <span>
-              C <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.close, chartPrecision)}</strong>
+            <span className="text-slate-500 dark:text-slate-400">
+              ±2σ [{formatPrice(coneHover.point.lower_2s, chartPrecision)}–
+              {formatPrice(coneHover.point.upper_2s, chartPrecision)}]
             </span>
-            {active.pct !== null && (
-              <span
-                className={
-                  active.pct >= 0
-                    ? "font-medium text-emerald-600 dark:text-emerald-400"
-                    : "font-medium text-rose-600 dark:text-rose-400"
-                }
-              >
-                {active.pct >= 0 ? "+" : ""}
-                {active.pct.toFixed(2)}%
-              </span>
-            )}
-            {showIchimoku && active.tenkan !== undefined && (
-              <span className="text-sky-600 dark:text-sky-400">
-                T:{formatPrice(active.tenkan, chartPrecision)}
-              </span>
-            )}
-            {showIchimoku && active.kijun !== undefined && (
-              <span className="text-orange-600 dark:text-orange-400">
-                K:{formatPrice(active.kijun, chartPrecision)}
-              </span>
-            )}
           </>
+        ) : (
+          active && (
+            <>
+              <span className="text-slate-500 dark:text-slate-400">{active.time}</span>
+              <span>
+                O <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.open, chartPrecision)}</strong>
+              </span>
+              <span>
+                H <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.high, chartPrecision)}</strong>
+              </span>
+              <span>
+                L <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.low, chartPrecision)}</strong>
+              </span>
+              <span>
+                C <strong className="text-slate-900 dark:text-slate-200">{formatPrice(active.close, chartPrecision)}</strong>
+              </span>
+              {active.pct !== null && (
+                <span
+                  className={
+                    active.pct >= 0
+                      ? "font-medium text-emerald-600 dark:text-emerald-400"
+                      : "font-medium text-rose-600 dark:text-rose-400"
+                  }
+                >
+                  {active.pct >= 0 ? "+" : ""}
+                  {active.pct.toFixed(2)}%
+                </span>
+              )}
+              {showIchimoku && active.tenkan !== undefined && (
+                <span className="text-sky-600 dark:text-sky-400">
+                  T:{formatPrice(active.tenkan, chartPrecision)}
+                </span>
+              )}
+              {showIchimoku && active.kijun !== undefined && (
+                <span className="text-orange-600 dark:text-orange-400">
+                  K:{formatPrice(active.kijun, chartPrecision)}
+                </span>
+              )}
+            </>
+          )
         )}
       </div>
 
@@ -497,6 +634,12 @@ export default function TradingChart({
           <span className="flex items-center gap-1">
             <span className="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500/40 border border-emerald-500/60 dark:border-emerald-400/60" />
             Kumo
+          </span>
+        )}
+        {showKalmanCone && kalmanCone && kalmanCone.cone.length > 1 && (
+          <span className="flex items-center gap-1">
+            <span className="inline-block h-2.5 w-2.5 rounded-sm bg-sky-500/25 border border-sky-500/60" />
+            Kalman ±1σ/±2σ
           </span>
         )}
       </div>

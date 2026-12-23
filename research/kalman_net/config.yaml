@@ -1,0 +1,78 @@
+# Differentiable Kalman-Net Research Configuration
+
+data:
+  db_path: "../../data/nashboard.db"
+  min_stock_history: 252
+  aux_symbols:
+    - "SPY"
+    - "^GSPC"
+    - "^VIX"
+    - "^VIX3M"
+    - "^VVIX"
+    - "XLC"
+    - "XLK"
+
+model:
+  primary_h: 21
+  horizons: [5, 21, 63]
+  L: 21
+  W: 126
+  M: 21
+  K: 3
+  ewma_hls: [5, 20, 60]
+  phi_bounds: [0.90, 0.995]
+  scale_clip: [-2.0, 2.0]
+  jitter: 1.0e-9
+  single_hidden: 32
+  multi_hidden: 64
+
+training:
+  window_len: 160
+  burn_in: 24
+  stride: 64
+  lr: 2.5e-3
+  weight_decay: 1.0e-4
+  grad_clip: 1.0
+  max_epochs: 14
+  patience: 3
+  batch_size_single: 128
+  batches_per_epoch_single: 6
+  batch_size_multi: 64
+  seeds_primary: [42, 43, 44]
+  seeds_ablation: [42]
+
+loss_weights:
+  single:
+    w_nll: 1.0
+    w_var: 1.0
+    w_trend: 0.5
+    w_tp: 0.3
+    w_smooth: 0.1
+    w_reg: 0.01
+  multi:
+    w_nll: 1.0
+    w_cov: 0.5
+    w_pv: 1.0
+    w_disp: 0.5
+    w_trend: 0.5
+    w_smooth: 0.1
+    w_reg: 0.01
+
+walk_forward:
+  val_bars: 252
+  single_start_date: "2008-01-01"
+  single_refit_bars: 252
+  spy_start_date: "2021-01-01"
+  spy_refit_bars: 63
+  multi_start_date: "2008-01-01"
+  multi_refit_bars: 63
+
+options:
+  delta_target: 0.30
+  r_free: 0.04
+  dte_days: [21, 5]
+  skew_put_30d_pts: 2.5
+  skew_call_30d_pts: -1.5
+  slippage_pct_grid: [0.0, 0.01, 0.02, 0.03]
+  bootstrap_blocks: 21
+  bootstrap_reps: 2000

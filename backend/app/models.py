@@ -247,6 +247,27 @@ class IchimokuPayload(BaseModel):
     cloud: list[CloudPoint]
 
 
+class KalmanConePoint(BaseModel):
+    time: str
+    median: float
+    upper_1s: float
+    lower_1s: float
+    upper_2s: float
+    lower_2s: float
+
+
+class KalmanConePayload(BaseModel):
+    model_name: str
+    horizon_bars: int
+    damping_phi: float
+    pred_vol_5bar_ann_pct: float | None = None
+    pred_vol_21bar_ann_pct: float | None = None
+    trend_z: float | None = None
+    turning_point_prob: float | None = None
+    historical_level: list[TimeValuePoint] = []
+    cone: list[KalmanConePoint] = []
+
+
 class FlaggedUpBar(BaseModel):
     time: str
     return_pct: float
@@ -276,6 +297,7 @@ class IndexHistoryResponse(BaseModel):
     bars: list[CandleBar]
     ichimoku: IchimokuPayload
     up_bars: UpBarStats
+    kalman_cone: KalmanConePayload | None = None
 
 
 # --- Volatility ---
@@ -508,7 +530,41 @@ class SectorRotationItem(BaseModel):
     trailing_return_pct: float
     trailing_vol_pct: float
     rank_change_1m: int | None = None
+    pred_vol_21d_pct: float | None = None
+    implied_beta: float | None = None
+    target_weight_pct: float | None = None
+    cash_weight_pct: float | None = None
     top_drivers: list[SectorRotationDriver] = []
+
+
+class SectorRotationKalmanRisk(BaseModel):
+    model_name: str
+    horizon_days: int = 21
+    as_of_date: str
+    pred_dispersion_ann_pct: float
+    dispersion_percentile_3y: float
+    dispersion_min_3y_pct: float
+    dispersion_max_3y_pct: float
+    dispersion_regime: Literal["compressed", "normal", "wide"]
+    avg_pairwise_corr: float
+    lo_top3_pred_vol_ann_pct: float
+    ls_top3_pred_vol_ann_pct: float
+    ew_market_pred_vol_ann_pct: float
+    lo_top3_implied_beta: float
+    ls_top3_implied_beta: float
+    disp_scale_multiplier: float
+    disp_cash_multiplier: float
+    scaled_lo_top3_pred_vol_ann_pct: float
+    scaled_ls_top3_pred_vol_ann_pct: float
+    scaled_lo_top3_implied_beta: float
+    scaled_ls_top3_implied_beta: float
+    base_leg_weight_pct: float
+    scaled_leg_weight_pct: float
+    cash_leg_weight_pct: float
+    sector_pred_vol_ann_pct: dict[str, float] = {}
+    sector_implied_beta: dict[str, float] = {}
+    sector_target_weight_pct: dict[str, float] = {}
+    sector_cash_weight_pct: dict[str, float] = {}
 
 
 class SectorRotationBacktestPoint(BaseModel):
@@ -525,14 +581,23 @@ class SectorRotationValidationStats(BaseModel):
     mean_rank_ic: float
     ic_t_stat: float
     ls_top3_net_sharpe: float
+    ls_top3_net_sortino: float | None = None
     ls_top3_ann_ret_pct: float
     ls_top3_max_dd_pct: float
     ls_sharpe_recent: float | None = None
+    ls_sortino_recent: float | None = None
     lo_top3_info_ratio: float
+    lo_top3_sortino: float | None = None
     lo_top3_ann_ret_pct: float
     ew_bench_ann_ret_pct: float
     price_only_ls_sharpe: float
     flow_only_ls_sharpe: float
+    compare_ls_sharpe: float | None = None
+    compare_ls_sortino: float | None = None
+    compare_lo_sortino: float | None = None
+    compare_max_dd_pct: float | None = None
+    compare_ls_sharpe_recent: float | None = None
+    compare_ls_sortino_recent: float | None = None
 
 
 class Sp500SectorRotationResponse(BaseModel):
@@ -547,5 +612,8 @@ class Sp500SectorRotationResponse(BaseModel):
     sectors: list[SectorRotationItem] = []
     validation: SectorRotationValidationStats | None = None
     backtest_curve: list[SectorRotationBacktestPoint] = []
+    validation_sized: SectorRotationValidationStats | None = None
+    backtest_curve_sized: list[SectorRotationBacktestPoint] = []
+    kalman_risk: SectorRotationKalmanRisk | None = None
     sync_status: Sp500SyncStatus
 

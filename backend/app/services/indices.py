@@ -18,6 +18,7 @@ from app.models import (
     TimeValuePoint,
     UpBarStats,
 )
+from app.services.kalman_cone import compute_kalman_cone
 from app.services.market_store import (
     get_incremental_bars,
     normalize_period,
@@ -313,6 +314,7 @@ def _build_history_response(
     eff_kijun = max(2, kijun)
     eff_senkou_b = max(2, senkou_b)
     eff_displacement = max(1, displacement)
+    cutoff_time: str | None = None
     if display_start_iso is not None and not display_bars:
         ichimoku = compute_ichimoku(
             raw_bars=[],
@@ -345,6 +347,15 @@ def _build_history_response(
                 senkou_b_line=[p for p in ichimoku.senkou_b_line if p.time >= cutoff_time],
                 cloud=[p for p in ichimoku.cloud if p.time >= cutoff_time],
             )
+    kalman_cone = None
+    if display_bars:
+        future_times = _generate_future_dates(raw_bars[-1]["time"], eff_displacement, interval)
+        kalman_cone = compute_kalman_cone(
+            raw_bars=raw_bars,
+            future_times=future_times,
+            interval=interval,
+            cutoff_time=cutoff_time,
+        )
     return IndexHistoryResponse(
         symbol=symbol,
         name=name,
@@ -355,6 +366,7 @@ def _build_history_response(
         bars=candle_bars,
         ichimoku=ichimoku,
         up_bars=up_bars,
+        kalman_cone=kalman_cone,
     )
 
 
