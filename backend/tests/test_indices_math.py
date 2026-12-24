@@ -48,10 +48,13 @@ def test_compute_up_bars_percentile_modes():
     # The +10.0 spike on bar index 40 must be the top flagged up bar
     assert stats_c2c.flagged_bars[0].time == bars[40]["time"]
 
-    # Open-to-close mode also catches bar 40 cleanly
+    # Open-to-close mode also catches bar 40 cleanly and is the default
     _, stats_o2c = compute_up_bars(bars, percentile=90.0, return_mode="open_to_close")
     assert stats_o2c.flagged_bars[0].time == bars[40]["time"]
     assert stats_o2c.flagged_count >= stats_c2c.flagged_count
+
+    _, stats_default = compute_up_bars(bars)
+    assert stats_default.return_mode == "open_to_close"
 
 
 def test_compute_ichimoku_displacements_and_cloud():

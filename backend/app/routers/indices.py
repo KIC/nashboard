@@ -23,7 +23,7 @@ class HistoryQueryParams:
         period: str = Query(default="1y"),
         interval: str = Query(default="1d"),
         percentile: float = Query(default=95.0, ge=0.0, le=100.0),
-        return_mode: Literal["close_to_close", "open_to_close"] = Query(default="close_to_close"),
+        return_mode: Literal["close_to_close", "open_to_close"] = Query(default="open_to_close"),
         tenkan: int = Query(default=9, ge=2, le=100),
         kijun: int = Query(default=26, ge=2, le=200),
         senkou_b: int = Query(default=52, ge=2, le=300),

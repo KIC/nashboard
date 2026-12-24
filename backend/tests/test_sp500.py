@@ -414,7 +414,8 @@ def test_router_security_and_endpoints(tmp_path: Path):
                 assert sec_hist["currency"] == "USD"
                 assert len(sec_hist["bars"]) == 3
                 assert len(sec_hist["ichimoku"]["tenkan_sen"]) >= 2
-                assert sec_hist["up_bars"]["total_up_bars"] == 2
+                assert sec_hist["up_bars"]["return_mode"] == "open_to_close"
+                assert sec_hist["up_bars"]["total_up_bars"] == 3
             finally:
                 sp500_service.get_incremental_bars = orig_inc
         finally:

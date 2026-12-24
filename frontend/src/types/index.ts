@@ -251,6 +251,7 @@ export interface KalmanConePayload {
   trend_z: number | null;
   turning_point_prob: number | null;
   historical_level: TimeValuePoint[];
+  historical_vol_ann_pct?: TimeValuePoint[];
   cone: KalmanConePoint[];
 }
 

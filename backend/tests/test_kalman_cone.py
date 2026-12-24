@@ -59,6 +59,10 @@ def test_kalman_cone_anchor_ordering_and_monotonic_width():
 
     assert res.pred_vol_5bar_ann_pct is not None and res.pred_vol_5bar_ann_pct > 0
     assert res.pred_vol_21bar_ann_pct is not None and res.pred_vol_21bar_ann_pct > 0
+    assert len(res.historical_vol_ann_pct) == len(bars)
+    assert res.historical_vol_ann_pct[-1].time == bars[-1]["time"]
+    assert res.historical_vol_ann_pct[-1].value == res.pred_vol_21bar_ann_pct
+    assert all(p.value > 0 for p in res.historical_vol_ann_pct)
     assert res.turning_point_prob is not None and 0.0 <= res.turning_point_prob <= 1.0
 
 
