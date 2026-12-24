@@ -108,6 +108,7 @@ interface HoverReadout {
   kijun?: number;
   spanA?: number;
   spanB?: number;
+  ev?: number;
 }
 
 interface ConeHoverReadout {
@@ -168,6 +169,15 @@ export default function TradingChart({
     kalmanCone.cone.forEach((pt, idx) => {
       map.set(pt.time, { step: idx, point: pt });
     });
+    return map;
+  }, [kalmanCone]);
+
+  const evByTime = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!kalmanCone) return map;
+    for (const p of kalmanCone.historical_vol_ann_pct ?? []) {
+      map.set(p.time, p.value);
+    }
     return map;
   }, [kalmanCone]);
 
@@ -431,6 +441,7 @@ export default function TradingChart({
         kijun: ichi?.kijun,
         spanA: ichi?.spanA,
         spanB: ichi?.spanB,
+        ev: evByTime.get(key),
       });
     });
 
@@ -473,6 +484,7 @@ export default function TradingChart({
     showKalmanLevel,
     barByTime,
     coneByTime,
+    evByTime,
     ichimokuByTime,
     returnMode,
     chartPrecision,
@@ -535,6 +547,7 @@ export default function TradingChart({
             : latestBar.open_to_close_pct,
         volume: latestBar.volume,
         ...(ichimokuByTime.get(latestBar.time) ?? {}),
+        ev: evByTime.get(latestBar.time) ?? kalmanCone?.pred_vol_21bar_ann_pct ?? undefined,
       }
     : null);
 
@@ -602,6 +615,11 @@ export default function TradingChart({
               {showIchimoku && active.kijun !== undefined && (
                 <span className="text-orange-600 dark:text-orange-400">
                   K:{formatPrice(active.kijun, chartPrecision)}
+                </span>
+              )}
+              {active.ev !== undefined && (
+                <span className="text-teal-600 dark:text-teal-400">
+                  EV:{active.ev.toFixed(1)}%
                 </span>
               )}
             </>

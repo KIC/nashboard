@@ -265,6 +265,7 @@ class KalmanConePayload(BaseModel):
     trend_z: float | None = None
     turning_point_prob: float | None = None
     historical_level: list[TimeValuePoint] = []
+    historical_vol_ann_pct: list[TimeValuePoint] = []
     cone: list[KalmanConePoint] = []
 
 

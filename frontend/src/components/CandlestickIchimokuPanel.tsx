@@ -103,7 +103,7 @@ export default function CandlestickIchimokuPanel({
   // Up-bar percentile controls
   const [percentile, setPercentile] = useState<number>(95);
   const [returnMode, setReturnMode] = useState<"close_to_close" | "open_to_close">(
-    "close_to_close"
+    "open_to_close"
   );
   const [focusDate, setFocusDate] = useState<string | null>(null);
 

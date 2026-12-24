@@ -389,17 +389,21 @@ def compute_kalman_cone(
     v20_last = max(float(v20[-1]), 1e-10)
 
     ann_factor = 52.0 if interval == "1wk" else 252.0
+    v21_series = np.maximum(np.exp(np.clip(p21["logvar"], -25.0, 5.0)) / 21.0, 1e-10)
+    ev21_ann_pct_series = np.sqrt(v21_series * ann_factor) * 100.0
     pred_vol_5_ann = round(float(np.sqrt(v5 * ann_factor) * 100.0), 2)
-    pred_vol_21_ann = round(float(np.sqrt(v21 * ann_factor) * 100.0), 2)
+    pred_vol_21_ann = round(float(ev21_ann_pct_series[-1]), 2)
     trend_z_last = round(float(p21["trend_z"][-1]), 3)
     tp_prob = round(float(1.0 / (1.0 + np.exp(-float(np.clip(p21["tp_logit"][-1], -20.0, 20.0))))), 3)
 
-    # Historical filtered level
+    # Historical filtered level & annualized expected volatility (IV-comparable %)
     hist_levels: list[TimeValuePoint] = []
-    for t_str, lv in zip(times, p21["level"], strict=False):
+    hist_vols: list[TimeValuePoint] = []
+    for t_str, lv, ev_pct in zip(times, p21["level"], ev21_ann_pct_series, strict=False):
         if cutoff_time is not None and t_str < cutoff_time:
             continue
         hist_levels.append(TimeValuePoint(time=t_str, value=round(float(np.exp(lv)), 6)))
+        hist_vols.append(TimeValuePoint(time=t_str, value=round(float(ev_pct), 2)))
 
     # Forward projection cone anchored at final bar close
     p0 = float(close[-1])
@@ -469,5 +473,6 @@ def compute_kalman_cone(
         trend_z=trend_z_last,
         turning_point_prob=tp_prob,
         historical_level=hist_levels,
+        historical_vol_ann_pct=hist_vols,
         cone=cone,
     )

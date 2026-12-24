@@ -59,7 +59,7 @@ VALID_INTERVALS = {"1d", "1wk"}
 def compute_up_bars(
     raw_bars: list[dict[str, Any]],
     percentile: float = 95.0,
-    return_mode: Literal["close_to_close", "open_to_close"] = "close_to_close",
+    return_mode: Literal["close_to_close", "open_to_close"] = "open_to_close",
     initial_prev_close: float | None = None,
 ) -> tuple[list[CandleBar], UpBarStats]:
     """Compute bar returns, up-bar percentile threshold, and flagged biggest up bars."""
@@ -396,7 +396,7 @@ async def get_index_history(
     period: str = "1y",
     interval: str = "1d",
     percentile: float = 95.0,
-    return_mode: Literal["close_to_close", "open_to_close"] = "close_to_close",
+    return_mode: Literal["close_to_close", "open_to_close"] = "open_to_close",
     tenkan: int = 9,
     kijun: int = 26,
     senkou_b: int = 52,
@@ -520,7 +520,7 @@ async def get_ratio_history(
     period: str = "1y",
     interval: str = "1d",
     percentile: float = 95.0,
-    return_mode: Literal["close_to_close", "open_to_close"] = "close_to_close",
+    return_mode: Literal["close_to_close", "open_to_close"] = "open_to_close",
     tenkan: int = 9,
     kijun: int = 26,
     senkou_b: int = 52,
