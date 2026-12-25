@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   BarChart3,
+  Briefcase,
   CandlestickChart,
   Cookie,
   Eye,
@@ -17,6 +18,7 @@ import HeatmapTab from "./components/HeatmapTab";
 import IndicesTab from "./components/IndicesTab";
 import LegalModal, { type LegalSection } from "./components/LegalModal";
 import { LoadingSpinner } from "./components/LoadingState";
+import ModelPortfolioTab from "./components/ModelPortfolioTab";
 import NewsListTab from "./components/NewsListTab";
 import Sp500Tab from "./components/Sp500Tab";
 import VolatilityTab from "./components/VolatilityTab";
@@ -42,6 +44,7 @@ type TabId =
   | "sp500"
   | "indices"
   | "volatility"
+  | "model-portfolio"
   | "conspiracy";
 
 const TABS: Array<{ id: TabId; label: string; icon: typeof Newspaper }> = [
@@ -50,6 +53,7 @@ const TABS: Array<{ id: TabId; label: string; icon: typeof Newspaper }> = [
   { id: "sp500", label: "S&P 500 Flow", icon: BarChart3 },
   { id: "indices", label: "Indices", icon: CandlestickChart },
   { id: "volatility", label: "Volatility", icon: Activity },
+  { id: "model-portfolio", label: "Model Portfolio", icon: Briefcase },
   { id: "conspiracy", label: "Conspiratorial", icon: Eye },
 ];
 
@@ -332,6 +336,7 @@ export default function App() {
         {activeTab === "sp500" && <Sp500Tab />}
         {activeTab === "indices" && <IndicesTab />}
         {activeTab === "volatility" && <VolatilityTab />}
+        {activeTab === "model-portfolio" && <ModelPortfolioTab />}
         {activeTab === "conspiracy" && <ConspiracyTab />}
       </div>
 
