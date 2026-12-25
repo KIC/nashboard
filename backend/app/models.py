@@ -853,6 +853,7 @@ class ModelPortfolioActiveTrailingStops(BaseModel):
     stop_cooldown_days_remaining: int = 0
     dd_budget_pct: float = 14.5
     dd_brake_trigger_pct: float = 12.76
+    dd_brake_release_pct: float | None = 8.70
     dd_cooldown_days: int = 4
     dd_brake_active: bool = False
     current_rolling_dd_pct: float = 0.0

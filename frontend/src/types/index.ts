@@ -849,6 +849,7 @@ export interface ModelPortfolioActiveTrailingStops {
   stop_cooldown_days_remaining: number;
   dd_budget_pct: number;
   dd_brake_trigger_pct: number;
+  dd_brake_release_pct: number | null;
   dd_cooldown_days: number;
   dd_brake_active: boolean;
   current_rolling_dd_pct: number;

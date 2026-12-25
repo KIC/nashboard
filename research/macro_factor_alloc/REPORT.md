@@ -252,3 +252,29 @@ Tested **30** calendar, sigma-move, weight-drift, asset-flip, hybrid, and stop-l
   - Exported via [`src/export_model_portfolio.py`](src/export_model_portfolio.py) to `backend/app/assets/model_portfolio_bundle.json.gz` (`175.5 KB` gzip, zero PyTorch/SciPy at runtime), mounted in The Nashboard as the **Model Portfolio** tab right before **Conspiratorial** with live SQLite freshness checks across `27` upstream feeds.
 - **Selection-Bias Caveat**: Treat `1.628` Sortino / `-20.2%` MaxDD as an upper bound after 8 research stages; expect `~1.0–1.3` Sortino and `-20% to -26%` DD live.
 
+## 10. Stage 9: DD-Brake Cash-Lock Release Study (`RSP + PE_50 + Trail10%`)
+
+Prompted by `2026` staying in `100%` Cash for `224/246` trading days (`91.1%`) after the `2026-01-30` leveraged `GLD` drop (`-15.46%` equity DD vs `-12.76%` brake), tested **28** strictly causal DD-brake release rules ([`src/stage9_dd_brake_release.py`](src/stage9_dd_brake_release.py) → [`results/stage9_dd_brake_release.csv`](results/stage9_dd_brake_release.csv)):
+
+| Variant | Sortino `08–26` | Δ vs Base | `p` | Sharpe | CAGR | MaxDD | `08–16` | `17–26` | `10 bps` | Turn | Cash % | MaxLock | `2026` Cash | `2026` YTD |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`HYST_88_to_65`** | **1.687** | **+0.059** | 0.0865 | **1.130** | **20.06%** | -20.67% | 1.456 | **1.869** | **1.587** | 20.15× | 35.9% | 243d | 92.3% | **+17.4%** |
+| **`HYST_88_to_60`** | **1.685** | **+0.057** | 0.0885 | **1.129** | **20.03%** | **-20.00%** | **1.466** | 1.857 | 1.586 | **19.95×** | 36.1% | 249d | 92.3% | **+17.4%** |
+| `HYST_88_to_70` | 1.679 | +0.051 | 0.1145 | 1.125 | 19.96% | -20.67% | 1.449 | 1.858 | 1.579 | 20.16× | 35.8% | 243d | 92.3% | +17.4% |
+| `HYST_88_to_50` | 1.655 | +0.027 | 0.2420 | 1.110 | 19.63% | -20.00% | 1.420 | 1.840 | 1.556 | 19.88× | 36.6% | 249d | 92.3% | +17.4% |
+| `BASE_252d_Hard88` | 1.628 | 0.000 | — | 1.094 | 19.38% | -20.17% | 1.383 | 1.824 | 1.526 | 20.65× | 33.5% | 237d | 91.5% | +17.0% |
+| `WIN_189d` | 1.619 | -0.009 | 0.5280 | 1.094 | 20.38% | -25.03% | 1.446 | 1.766 | 1.511 | 23.18× | 25.8% | 189d | 83.7% | +9.9% |
+| `FLOOR_10pct` | 1.575 | -0.053 | 0.9305 | 1.062 | 18.79% | -23.51% | 1.269 | 1.819 | 1.472 | 20.96× | 14.7% | 63d | 32.5% | +16.3% |
+| `LOCK_126d_Reset_s0.50` | 1.569 | -0.059 | 0.7805 | 1.060 | 19.01% | -24.54% | 1.319 | 1.774 | 1.464 | 21.88× | 28.1% | 176d | 78.5% | +11.3% |
+| `BUDGET_18pct` | 1.526 | -0.102 | 0.9470 | 1.036 | 19.10% | -24.48% | 1.245 | 1.751 | 1.427 | 21.43× | 22.9% | 213d | 32.5% | +14.1% |
+| `LOCK_63d_Reset_s0.50` | 1.459 | -0.169 | 0.9125 | 0.996 | 18.41% | -27.09% | 1.305 | 1.589 | 1.352 | 23.57× | 21.3% | 113d | 57.7% | +10.5% |
+| `WIN_126d` | 1.354 | -0.274 | 0.9800 | 0.932 | 17.66% | -38.44% | 1.063 | 1.604 | 1.246 | 24.96× | 21.1% | 126d | 63.0% | +12.9% |
+| `WIN_63d` | 1.308 | -0.320 | 0.9790 | 0.905 | 18.06% | -36.19% | 1.130 | 1.463 | 1.197 | 27.27× | 15.0% | 63d | 37.4% | +3.7% |
+| `NO_DD_BRAKE_PureTrail10` | 1.244 | -0.384 | 0.9765 | 0.867 | 19.41% | -47.20% | 1.038 | 1.425 | 1.154 | 25.75× | 12.9% | 63d | 32.5% | +5.1% |
+
+- **Key Takeaways**:
+  - **Every early-release mechanism degraded both Sortino and MaxDD** (shorter DD windows, max-lock resets, minimum risk floors, calm-regime early release, wider budgets). Removing the 252d DD Brake entirely collapsed Sortino to `1.244` and blew out MaxDD to **`-47.2%`**.
+  - **The opposite worked — adding hysteresis** (`stop` at `88%` of budget = `-12.76%`, stay out until DD heals below **`60%–70%`** = `-8.70%` to `-10.15%`). Smooth plateau across `50%–70%`, beating baseline in both `08–16`, `17–26`, `10 bps` stress, turnover, and `2026` YTD (`+17.4%`), though bootstrap significance is borderline (`p = 0.087–0.089`).
+  - **Promoted to Production**: Replaced `BASE_252d_Hard88` with **`HYST_88_to_60`** (`stage9-rsp-pe50-trail10-hyst60-v1`, `backend/app/assets/model_portfolio_bundle.json.gz`, `174.3 KB` gz): `Sortino = 1.685`, `Sharpe = 1.129`, `CAGR = 20.03%`, `MaxDD = -20.00%`, `DD-brake exits = 4` (down from `10`).
+
+

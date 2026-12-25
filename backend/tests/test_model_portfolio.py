@@ -52,12 +52,14 @@ def test_build_model_portfolio_fresh_and_stale(tmp_path: Path):
     assert len(fresh.history) > 4000
     assert len(fresh.events) > 100
     assert fresh.stop_loss_events_count == 10
-    assert fresh.dd_brake_events_count == 10
+    assert fresh.dd_brake_events_count == 4
     assert len(fresh.stop_exits) == 10
     assert fresh.active_trailing_stops is not None
     assert fresh.active_trailing_stops.stop_loss_pct == 10.0
+    assert fresh.active_trailing_stops.dd_brake_release_pct == 8.7
     assert fresh.active_trailing_stops.dd_brake_active is True
     assert len(fresh.active_trailing_stops.reference_levels) == 3
+    assert fresh.metrics_2008_2026.sortino >= 1.65
     assert round(sum(fresh.current_weights_pct.values()), 1) == 100.0
 
     by_id = {s.source_id: s for s in fresh.data_sources}
@@ -86,7 +88,7 @@ def test_model_portfolio_api_and_admin_lockdown(tmp_path: Path, monkeypatch):
     resp = client.get("/api/model-portfolio/overview")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["model_version"] == "stage8-rsp-pe50-trail10-v1"
+    assert body["model_version"] == "stage9-rsp-pe50-trail10-hyst60-v1"
     assert "history" in body and len(body["history"]) > 4000
     assert "events" in body and len(body["events"]) > 100
     assert "data_sources" in body and len(body["data_sources"]) >= 20

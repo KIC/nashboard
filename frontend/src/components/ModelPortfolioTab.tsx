@@ -667,6 +667,15 @@ function ModelPortfolioChart({
         <line
           x1={PAD_L}
           x2={W - PAD_R}
+          y1={computed.yDd(-8.7)}
+          y2={computed.yDd(-8.7)}
+          stroke="#10b981"
+          strokeOpacity="0.45"
+          strokeDasharray="3 3"
+        />
+        <line
+          x1={PAD_L}
+          x2={W - PAD_R}
           y1={computed.yDd(-12.76)}
           y2={computed.yDd(-12.76)}
           stroke="#f43f5e"
@@ -713,7 +722,7 @@ function ModelPortfolioChart({
           fontSize="9.5"
           fill={textColor}
         >
-          DRAWDOWN (ROSE = -12.76% DD BRAKE · AMBER = -15%)
+          DRAWDOWN (ROSE = -12.76% STOP · GREEN = -8.70% RELEASE · AMBER = -15%)
         </text>
 
         {/* X axis ticks */}
@@ -1163,7 +1172,11 @@ export default function ModelPortfolioTab() {
                       }`}
                     >
                       DD Brake: {ts.dd_brake_active ? "ACTIVE" : "Standby"} (
-                      -{ts.dd_brake_trigger_pct.toFixed(2)}%)
+                      -{ts.dd_brake_trigger_pct.toFixed(2)}%
+                      {ts.dd_brake_release_pct !== null
+                        ? ` / rel -${ts.dd_brake_release_pct.toFixed(2)}%`
+                        : ""}
+                      )
                     </span>
                     <span
                       className={`inline-flex items-center rounded-full border px-2.5 py-1 font-semibold ${
@@ -1713,7 +1726,8 @@ export default function ModelPortfolioTab() {
               Track the <strong>highest regular-session close</strong> since entry and exit to
               Cash if close falls <strong>≥ 10.0%</strong> below that peak (wait{" "}
               <strong>10 trading days</strong>). Exit to Cash if rolling 252d DD hits{" "}
-              <strong>-12.76%</strong> (4d cooldown).
+              <strong>-12.76%</strong>, and stay in Cash until drawdown heals above{" "}
+              <strong>-8.70%</strong> (hysteresis band prevents dead-cat flicker).
             </p>
           </li>
           <li className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] p-3 space-y-1">
@@ -1753,6 +1767,9 @@ export default function ModelPortfolioTab() {
                 and tight stops (<strong>-5% / -7%</strong>) all whipsaw and raise turnover.
                 Only the wide <strong>-10% trailing stop (10d cooldown)</strong> fired cleanly
                 (10 crash events in 19 years), lifting Sortino by +0.064 (p=0.002 vs monthly base).
+                Stage 9 added DD-brake hysteresis (<strong>stop -12.76% / release -8.70%</strong>),
+                cutting DD-brake whipsaws from 10 to 4 and lifting Sortino to{" "}
+                <strong>1.685</strong> (MaxDD <strong>-20.0%</strong>).
               </>
             ),
           },
@@ -1761,8 +1778,8 @@ export default function ModelPortfolioTab() {
             body: (
               <>
                 Although every step is strictly causal (lag=1d, PIT macro lags, 5 bps cost +
-                100 bps margin spread), selecting winning features and rules over 8 stages on
-                2008–2026 creates selection bias. Treat <strong>1.63 Sortino / -20.2% DD</strong>{" "}
+                100 bps margin spread), selecting winning features and rules over 9 stages on
+                2008–2026 creates selection bias. Treat <strong>1.69 Sortino / -20.0% DD</strong>{" "}
                 as an upper bound; realistic live expectations are{" "}
                 <strong>~1.0–1.3 Sortino</strong> and <strong>-20% to -26% MaxDD</strong>.
               </>

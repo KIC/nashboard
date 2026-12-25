@@ -29,6 +29,7 @@ from backtest import RISK_ASSETS, compute_metrics
 from stage7_entropy_sectors_rsp import _read_tr_ret, run_custom_backtest
 from stage7b_perm_entropy_exact import rolling_price_perm_entropy
 from stage8_event_rebal_stoploss import simulate_event_rebal
+from stage9_dd_brake_release import simulate_dd_release
 
 ROOT = SRC_DIR.parents[0]
 REPO_ROOT = ROOT.parents[1]
@@ -151,11 +152,12 @@ def main() -> int:
     p_s6 = s6["preds"]["Blend_Champ+MoESoft"]
     ssm_dsv = s6["ssm_dsv"]
 
-    # Production Champion: RSP + PE_50 + Trailing 10% Stop (cd=10d) + Monthly 21d + Daily Risk Gate
-    rb_champ = simulate_event_rebal(
+    # Production Champion (Stage 9): RSP + PE_50 + Trailing 10% Stop (cd=10d) + DD Brake Hysteresis (88% -> 60%)
+    rb_champ = simulate_dd_release(
         p_s6, ssm_dsv, rets_rsp_core, cash_ret, X_full, pe50_map,
-        base_interval=21, pe_span=0.30, stop_loss_pct=0.10, stop_cooldown=10,
-        return_events=True,
+        dd_window=252, dd_budget=0.145, dd_stop_frac=0.88, dd_release_frac=0.60,
+        dd_cooldown=4, base_interval=21, pe_span=0.30, stop_loss_pct=0.10,
+        stop_cooldown=10, return_events=True,
     )
     # Comparison: Monthly without stop-loss & pure SPY/RSP/60-40/EW-3 benchmarks
     rb_nostop = simulate_event_rebal(
@@ -211,11 +213,12 @@ def main() -> int:
             "pred_downside_vol_pct": round(dsv_val, 1),
         })
 
-    # Rolling 252d portfolio DD & exact Stage 8 risk-guardrail config
+    # Rolling 252d portfolio DD & exact Stage 9 risk-guardrail config (HYST_88_to_60)
     STOP_LOSS_PCT = 10.0
     STOP_COOLDOWN_DAYS = 10
     DD_BUDGET_PCT = 14.5
     DD_BRAKE_TRIGGER_PCT = round(0.88 * DD_BUDGET_PCT, 2)  # 12.76%
+    DD_BRAKE_RELEASE_PCT = round(0.60 * DD_BUDGET_PCT, 2)  # 8.70%
     DD_COOLDOWN_DAYS = 4
 
     eq_ser = rb_champ["equity"]
@@ -320,6 +323,15 @@ def main() -> int:
             "drawdown_pct_at_exit": dd_e,
         })
 
+    # Track true DD brake active state from hysteresis (stop >= 12.76%, release < 8.70%)
+    dd_brake_active_now = False
+    for dd_val in (eq_ser / eq_ser.rolling(252, min_periods=1).max() - 1.0).reindex(idx).to_numpy():
+        cur_d = -float(dd_val) * 100.0
+        if cur_d >= DD_BRAKE_TRIGGER_PCT:
+            dd_brake_active_now = True
+        elif dd_brake_active_now and cur_d < DD_BRAKE_RELEASE_PCT:
+            dd_brake_active_now = False
+
     ref_levels = []
     for diag in asset_diag:
         sym = diag["symbol"]
@@ -327,8 +339,8 @@ def main() -> int:
         ref_stop = round(cpx * (1.0 - STOP_LOSS_PCT / 100.0), 2)
         if active_asset == sym and stop_px is not None:
             note = f"ACTIVE stop at ${stop_px:.2f} (peak ${peak_px:.2f})"
-        elif cur_dd_pct <= -DD_BRAKE_TRIGGER_PCT:
-            note = "Blocked by DD Brake (cash defense)"
+        elif dd_brake_active_now:
+            note = f"Blocked by DD Brake (releases > -{DD_BRAKE_RELEASE_PCT:.2f}%)"
         elif diag["model_score"] <= 0.08:
             note = "Below entry threshold (score ≤ +0.08)"
         else:
@@ -358,8 +370,9 @@ def main() -> int:
         "stop_cooldown_days_remaining": stop_cd_rem,
         "dd_budget_pct": DD_BUDGET_PCT,
         "dd_brake_trigger_pct": DD_BRAKE_TRIGGER_PCT,
+        "dd_brake_release_pct": DD_BRAKE_RELEASE_PCT,
         "dd_cooldown_days": DD_COOLDOWN_DAYS,
-        "dd_brake_active": abs(cur_dd_pct) >= DD_BRAKE_TRIGGER_PCT,
+        "dd_brake_active": dd_brake_active_now,
         "current_rolling_dd_pct": cur_dd_pct,
         "last_stop_exit": stop_exits_detail[-1] if stop_exits_detail else None,
         "last_dd_brake_exit": dd_brake_events[-1] if dd_brake_events else None,
@@ -413,20 +426,20 @@ def main() -> int:
             "pct_levered": round(m.get("pct_levered", 0.0) * 100.0, 1),
         }
 
-    w_sig_c = rb_champ["weights"].shift(-1).fillna(0.0)
+    w_sig_c = rb_champ["weights_df"]
     rb_c_15 = run_custom_backtest(w_sig_c.loc["2015-01-02":], rets_rsp_core[["RSP", "GLD", "TLT"]], cash_ret, rets_rsp_core["SPY_ORIG"], 5.0, 100.0)
     rb_c_0816 = run_custom_backtest(w_sig_c.loc["2008-01-02":"2016-12-31"], rets_rsp_core[["RSP", "GLD", "TLT"]], cash_ret, rets_rsp_core["SPY_ORIG"], 5.0, 100.0)
     rb_c_1726 = run_custom_backtest(w_sig_c.loc["2017-01-01":"2026-12-23"], rets_rsp_core[["RSP", "GLD", "TLT"]], cash_ret, rets_rsp_core["SPY_ORIG"], 5.0, 100.0)
 
     bundle = {
         "model_name": "RSP + PE_50 Macro Model Portfolio",
-        "model_version": "stage8-rsp-pe50-trail10-v1",
+        "model_version": "stage9-rsp-pe50-trail10-hyst60-v1",
         "universe": ["RSP", "GLD", "TLT", "Cash"],
         "as_of_date": as_of_iso,
         "valid_from_date": as_of_iso,
         "last_scheduled_rebalance": last_sched,
         "next_scheduled_rebalance": next_sched,
-        "rebalance_rule": "Monthly (21 trading days) + daily risk/DD brake + -10% trailing stop-loss (10d cooldown)",
+        "rebalance_rule": "Monthly (21d) + -10% trailing stop (10d cd) + DD brake hysteresis (-12.76% stop / -8.70% release)",
         "execution_assumptions": "Strict lag=1d, 5 bps one-way ETF cost, 100 bps/yr margin borrow spread over 3M T-bill rate (DTB3), max 2.0x gross leverage",
         "current_weights_pct": {k: round(v * 100.0, 1) for k, v in cur_weights.items()},
         "current_gross_leverage": round(cur_risk, 3),
