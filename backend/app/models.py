@@ -735,3 +735,176 @@ class ConspiracyHistoryResponse(BaseModel):
     superseded_theories: list[ConspiracyTheoryCard] = []
     series: list[ConspiracyStreamSeries] = []
 
+
+class ModelPortfolioAssetDiagnostic(BaseModel):
+    symbol: str
+    target_weight_pct: float
+    model_score: float
+    pe50_raw: float
+    pe50_pct_2y: float
+    pe50_regime: Literal["ordered", "neutral", "random"]
+    pe50_multiplier: float
+    pred_downside_vol_pct: float
+
+
+class ModelPortfolioMetrics(BaseModel):
+    sortino: float
+    sharpe: float
+    cagr_pct: float
+    ann_vol_pct: float
+    max_dd_pct: float
+    calmar: float
+    upside_capture: float | None = None
+    downside_capture: float | None = None
+    top10_up_capture: float | None = None
+    ann_turnover: float
+    avg_gross: float = 1.0
+    pct_levered: float = 0.0
+
+
+class ModelPortfolioStage8Row(BaseModel):
+    variant: str
+    SRt_08_26: float
+    Shp: float
+    CAGR: float
+    MaxDD: float
+    SRt_08_16: float
+    SRt_17_26: float
+    SRt_15_26: float
+    SRt_10bps: float
+    Turn: float
+    Reb_yr: float
+    DnCap: float
+
+
+class ModelPortfolioDataSourceStatus(BaseModel):
+    source_id: str
+    label: str
+    group: str
+    last_date: str
+    live_db_date: str | None = None
+    age_days: int
+    max_age_days: int
+    is_stale: bool
+    source_origin: Literal["bundle_snapshot", "db_live"] = "bundle_snapshot"
+    status: Literal["fresh", "stale"] = "fresh"
+
+
+class ModelPortfolioEvent(BaseModel):
+    date: str
+    trigger: str
+    category: Literal["scheduled", "stop_loss", "dd_brake", "risk_adj", "event"]
+    prev_asset: str
+    next_asset: str
+    prev_w: dict[str, float]
+    next_w: dict[str, float]
+    turnover_pct: float
+
+
+class ModelPortfolioHistoryPoint(BaseModel):
+    day: str
+    equity: float
+    drawdown_pct: float
+    eq_rsp: float
+    eq_spy: float
+    eq_6040: float
+    eq_ew3: float
+    eq_nostop: float
+    w_rsp: float
+    w_gld: float
+    w_tlt: float
+    w_cash: float
+    pe50_rsp: float | None = None
+    pe50_rsp_pct: float | None = None
+
+
+class ModelPortfolioStopExit(BaseModel):
+    date: str
+    asset: str
+    trigger: str
+    exit_price: float | None = None
+    prev_weight_pct: float
+    equity_at_exit: float
+    drawdown_pct_at_exit: float
+
+
+class ModelPortfolioStopReferenceLevel(BaseModel):
+    symbol: str
+    current_price: float
+    ref_stop_price: float
+    model_score: float
+    pe50_pct_2y: float
+    status_note: str
+
+
+class ModelPortfolioActiveTrailingStops(BaseModel):
+    has_active_position: bool
+    active_asset: str | None = None
+    active_weight_pct: float = 0.0
+    entry_date: str | None = None
+    entry_price: float | None = None
+    peak_price: float | None = None
+    current_price: float | None = None
+    stop_price: float | None = None
+    drawdown_from_peak_pct: float | None = None
+    distance_to_stop_pct: float | None = None
+    stop_loss_pct: float = 10.0
+    stop_cooldown_days: int = 10
+    stop_cooldown_days_remaining: int = 0
+    dd_budget_pct: float = 14.5
+    dd_brake_trigger_pct: float = 12.76
+    dd_cooldown_days: int = 4
+    dd_brake_active: bool = False
+    current_rolling_dd_pct: float = 0.0
+    last_stop_exit: ModelPortfolioStopExit | None = None
+    last_dd_brake_exit: ModelPortfolioEvent | None = None
+    reference_levels: list[ModelPortfolioStopReferenceLevel] = []
+
+
+class ModelPortfolioResponse(BaseModel):
+    model_name: str
+    model_version: str
+    universe: list[str]
+    as_of_date: str
+    valid_from_date: str
+    as_of_age_days: int
+    last_scheduled_rebalance: str
+    next_scheduled_rebalance: str
+    rebalance_rule: str
+    execution_assumptions: str
+    current_weights_pct: dict[str, float]
+    current_gross_leverage: float
+    current_borrowed_pct: float
+    current_rolling_dd_pct: float
+    current_regime_label: str
+    last_event: ModelPortfolioEvent | None = None
+    asset_diagnostics: list[ModelPortfolioAssetDiagnostic]
+    metrics_2008_2026: ModelPortfolioMetrics
+    metrics_2015_2026: ModelPortfolioMetrics
+    metrics_2008_2016: ModelPortfolioMetrics
+    metrics_2017_2026: ModelPortfolioMetrics
+    benchmarks_2008_2026: dict[str, ModelPortfolioMetrics]
+    stage8_event_study: list[ModelPortfolioStage8Row]
+    total_rebalance_events: int
+    stop_loss_events_count: int
+    dd_brake_events_count: int = 0
+    active_trailing_stops: ModelPortfolioActiveTrailingStops | None = None
+    stop_exits: list[ModelPortfolioStopExit] = []
+    has_stale_data: bool
+    stale_count: int
+    staleness_severity: Literal["fresh", "warning", "critical"]
+    stale_warnings: list[str]
+    checked_at: str
+    data_sources: list[ModelPortfolioDataSourceStatus]
+    history: list[ModelPortfolioHistoryPoint]
+    events: list[ModelPortfolioEvent]
+
+
+class ModelPortfolioRefreshResponse(BaseModel):
+    status: str
+    as_of_date: str
+    has_stale_data: bool
+    stale_count: int
+    checked_at: str
+
+

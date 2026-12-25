@@ -722,3 +722,176 @@ export interface ConspiracyHistoryResponse {
   superseded_theories: ConspiracyTheoryCard[];
   series: ConspiracyStreamSeries[];
 }
+
+// --- Tab: Model Portfolio (RSP + PE_50) ---
+
+export type ModelPortfolioEventCategory =
+  | "scheduled"
+  | "stop_loss"
+  | "dd_brake"
+  | "risk_adj"
+  | "event";
+
+export interface ModelPortfolioAssetDiagnostic {
+  symbol: string;
+  target_weight_pct: number;
+  model_score: number;
+  pe50_raw: number;
+  pe50_pct_2y: number;
+  pe50_regime: "ordered" | "neutral" | "random";
+  pe50_multiplier: number;
+  pred_downside_vol_pct: number;
+}
+
+export interface ModelPortfolioMetrics {
+  sortino: number;
+  sharpe: number;
+  cagr_pct: number;
+  ann_vol_pct: number;
+  max_dd_pct: number;
+  calmar: number;
+  upside_capture: number | null;
+  downside_capture: number | null;
+  top10_up_capture: number | null;
+  ann_turnover: number;
+  avg_gross: number;
+  pct_levered: number;
+}
+
+export interface ModelPortfolioStage8Row {
+  variant: string;
+  SRt_08_26: number;
+  Shp: number;
+  CAGR: number;
+  MaxDD: number;
+  SRt_08_16: number;
+  SRt_17_26: number;
+  SRt_15_26: number;
+  SRt_10bps: number;
+  Turn: number;
+  Reb_yr: number;
+  DnCap: number;
+}
+
+export interface ModelPortfolioDataSourceStatus {
+  source_id: string;
+  label: string;
+  group: string;
+  last_date: string;
+  live_db_date: string | null;
+  age_days: number;
+  max_age_days: number;
+  is_stale: boolean;
+  source_origin: "bundle_snapshot" | "db_live";
+  status: "fresh" | "stale";
+}
+
+export interface ModelPortfolioEvent {
+  date: string;
+  trigger: string;
+  category: ModelPortfolioEventCategory;
+  prev_asset: string;
+  next_asset: string;
+  prev_w: Record<string, number>;
+  next_w: Record<string, number>;
+  turnover_pct: number;
+}
+
+export interface ModelPortfolioHistoryPoint {
+  day: string;
+  equity: number;
+  drawdown_pct: number;
+  eq_rsp: number;
+  eq_spy: number;
+  eq_6040: number;
+  eq_ew3: number;
+  eq_nostop: number;
+  w_rsp: number;
+  w_gld: number;
+  w_tlt: number;
+  w_cash: number;
+  pe50_rsp: number | null;
+  pe50_rsp_pct: number | null;
+}
+
+export interface ModelPortfolioStopExit {
+  date: string;
+  asset: string;
+  trigger: string;
+  exit_price: number | null;
+  prev_weight_pct: number;
+  equity_at_exit: number;
+  drawdown_pct_at_exit: number;
+}
+
+export interface ModelPortfolioStopReferenceLevel {
+  symbol: string;
+  current_price: number;
+  ref_stop_price: number;
+  model_score: number;
+  pe50_pct_2y: number;
+  status_note: string;
+}
+
+export interface ModelPortfolioActiveTrailingStops {
+  has_active_position: boolean;
+  active_asset: string | null;
+  active_weight_pct: number;
+  entry_date: string | null;
+  entry_price: number | null;
+  peak_price: number | null;
+  current_price: number | null;
+  stop_price: number | null;
+  drawdown_from_peak_pct: number | null;
+  distance_to_stop_pct: number | null;
+  stop_loss_pct: number;
+  stop_cooldown_days: number;
+  stop_cooldown_days_remaining: number;
+  dd_budget_pct: number;
+  dd_brake_trigger_pct: number;
+  dd_cooldown_days: number;
+  dd_brake_active: boolean;
+  current_rolling_dd_pct: number;
+  last_stop_exit: ModelPortfolioStopExit | null;
+  last_dd_brake_exit: ModelPortfolioEvent | null;
+  reference_levels: ModelPortfolioStopReferenceLevel[];
+}
+
+export interface ModelPortfolioResponse {
+  model_name: string;
+  model_version: string;
+  universe: string[];
+  as_of_date: string;
+  valid_from_date: string;
+  as_of_age_days: number;
+  last_scheduled_rebalance: string;
+  next_scheduled_rebalance: string;
+  rebalance_rule: string;
+  execution_assumptions: string;
+  current_weights_pct: Record<string, number>;
+  current_gross_leverage: number;
+  current_borrowed_pct: number;
+  current_rolling_dd_pct: number;
+  current_regime_label: string;
+  last_event: ModelPortfolioEvent | null;
+  asset_diagnostics: ModelPortfolioAssetDiagnostic[];
+  metrics_2008_2026: ModelPortfolioMetrics;
+  metrics_2015_2026: ModelPortfolioMetrics;
+  metrics_2008_2016: ModelPortfolioMetrics;
+  metrics_2017_2026: ModelPortfolioMetrics;
+  benchmarks_2008_2026: Record<string, ModelPortfolioMetrics>;
+  stage8_event_study: ModelPortfolioStage8Row[];
+  total_rebalance_events: number;
+  stop_loss_events_count: number;
+  dd_brake_events_count: number;
+  active_trailing_stops: ModelPortfolioActiveTrailingStops | null;
+  stop_exits: ModelPortfolioStopExit[];
+  has_stale_data: boolean;
+  stale_count: number;
+  staleness_severity: "fresh" | "warning" | "critical";
+  stale_warnings: string[];
+  checked_at: string;
+  data_sources: ModelPortfolioDataSourceStatus[];
+  history: ModelPortfolioHistoryPoint[];
+  events: ModelPortfolioEvent[];
+}

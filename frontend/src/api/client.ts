@@ -13,6 +13,7 @@ import type {
   IndexHistoryResponse,
   IndexQuote,
   LegalConfigResponse,
+  ModelPortfolioResponse,
   NewsConfigResponse,
   OutletInfo,
   RatioQuote,
@@ -246,4 +247,8 @@ export const api = {
   },
   getConspiracyHistory: () =>
     requestJson<ConspiracyHistoryResponse>("/api/conspiracy/history"),
+
+  // Tab: Model Portfolio (read-only exported RSP + PE_50 model + live DB staleness checks)
+  getModelPortfolioOverview: () =>
+    requestJson<ModelPortfolioResponse>("/api/model-portfolio/overview"),
 };

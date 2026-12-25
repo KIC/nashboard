@@ -1,0 +1,475 @@
+"""Export the RSP + PE_50 + Trailing-10%-Stop Model Portfolio bundle for Nashboard production.
+
+Produces a compact gzipped JSON asset at `backend/app/assets/model_portfolio_bundle.json.gz`
+with zero PyTorch/SciPy dependency at runtime. Includes:
+- Current target weights (RSP, GLD, TLT, Cash), valid-as-of date & next scheduled rebalance
+- Current signal diagnostics (scores, PE_50 raw & 2Y percentile, downside vol, rolling DD)
+- Full daily historical equity curve, benchmarks, weights, and PE_50 (2008-2026)
+- Complete rebalancing events log with trigger category (scheduled/stop_loss/dd_brake/risk_adj)
+- Per-source data freshness manifest for live stale-data warnings in the backend
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import math
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+SRC_DIR = Path(__file__).resolve().parent
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from backtest import RISK_ASSETS, compute_metrics
+from stage7_entropy_sectors_rsp import _read_tr_ret, run_custom_backtest
+from stage7b_perm_entropy_exact import rolling_price_perm_entropy
+from stage8_event_rebal_stoploss import simulate_event_rebal
+
+ROOT = SRC_DIR.parents[0]
+REPO_ROOT = ROOT.parents[1]
+DATA_DIR = ROOT / "data"
+RES_DIR = ROOT / "results"
+OUT_PATH = REPO_ROOT / "backend" / "app" / "assets" / "model_portfolio_bundle.json.gz"
+
+
+def _categorize_trigger(trigger: str) -> str:
+    t = trigger.lower()
+    if "stop" in t or "plunge" in t:
+        return "stop_loss" if "trailstop" in t or "plunge" in t else "dd_brake"
+    if "ddbrake" in t:
+        return "dd_brake"
+    if "scheduled" in t or "initial" in t:
+        return "scheduled"
+    if "sigma" in t or "drift" in t or "flip" in t:
+        return "event"
+    return "risk_adj"
+
+
+def _next_business_day_offset(anchor_iso: str, n_bdays: int) -> str:
+    dt = pd.Timestamp(anchor_iso) + pd.offsets.BDay(n_bdays)
+    return dt.strftime("%Y-%m-%d")
+
+
+def _build_source_manifest(ds: dict[str, Any]) -> list[dict[str, Any]]:
+    """Record exact latest observation date of every upstream feed used by the model."""
+    manifest: list[dict[str, Any]] = []
+    manifest_json_path = DATA_DIR / "manifest.json"
+    fred_meta = {}
+    cboe_meta = {}
+    misc_meta = {}
+    if manifest_json_path.exists():
+        m = json.loads(manifest_json_path.read_text())
+        fred_meta = m.get("fred", {})
+        cboe_meta = m.get("cboe_indices", {})
+        misc_meta = m.get("misc", {})
+
+    # Core tradable ETFs
+    for sym, label in [("RSP", "Equal-Weight S&P 500 (RSP)"), ("GLD", "Gold ETF (GLD)"), ("TLT", "20+Y Treasury ETF (TLT)"), ("SPY", "S&P 500 ETF (SPY)")]:
+        p = DATA_DIR / "yf" / f"tr_{sym}.csv"
+        if p.exists():
+            df = pd.read_csv(p, index_col=0, parse_dates=True)
+            last = df.index[-1].strftime("%Y-%m-%d")
+            manifest.append({"source_id": f"yf_{sym}", "label": label, "group": "Market ETFs", "last_date": last, "max_age_days": 5, "live_db_symbol": sym if sym in ("SPY", "GLD", "TLT") else None})
+
+    # Volatility / Options / Flow / Kalman
+    for cid, label, max_age, db_sym in [
+        ("VIX", "CBOE VIX Index", 5, "^VIX"),
+        ("VIX3M", "CBOE VIX3M Term Structure", 5, "^VIX3M"),
+        ("VVIX", "CBOE VVIX (Vol of VIX)", 5, "^VVIX"),
+        ("SKEW", "CBOE SKEW Index", 5, None),
+        ("COR1M", "CBOE Implied Correlation (COR1M)", 5, None),
+    ]:
+        end = cboe_meta.get(cid, {}).get("end")
+        if end:
+            iso = pd.to_datetime(end).strftime("%Y-%m-%d")
+            manifest.append({"source_id": f"cboe_{cid}", "label": label, "group": "Vol Surface", "last_date": iso, "max_age_days": max_age, "live_db_symbol": db_sym})
+
+    dix_end = misc_meta.get("dix_gex", {}).get("end")
+    if dix_end:
+        manifest.append({"source_id": "squeezemetrics_gex", "label": "SqueezeMetrics DIX & GEX", "group": "Options / GEX", "last_date": dix_end, "max_age_days": 6, "live_db_symbol": None})
+
+    # DB-backed series
+    for pkl_name, sid, label, group, max_age in [
+        ("flow.pkl", "db_sp500_flow", "S&P 500 Clean Money Flow (DB)", "Nashboard DB", 5),
+        ("vx.pkl", "db_vx_futures", "CBOE VX Futures M1-M6 (DB)", "Nashboard DB", 5),
+        ("kalman.pkl", "db_kalman_multi", "Kalman-Net Multi-DCC OOS", "Nashboard DB", 7),
+    ]:
+        pp = DATA_DIR / "db_cache" / pkl_name
+        if pp.exists():
+            d = pd.read_pickle(pp).dropna(how="all")
+            if len(d):
+                manifest.append({"source_id": sid, "label": label, "group": group, "last_date": d.index[-1].strftime("%Y-%m-%d"), "max_age_days": max_age, "live_db_symbol": None})
+
+    # Key FRED macro series (daily / weekly / monthly / quarterly)
+    for sid, label, max_age in [
+        ("T10Y2Y", "Yield Curve 10Y-2Y (FRED)", 5),
+        ("DFII10", "10Y Real Yield TIPS (FRED)", 5),
+        ("BAMLH0A0HYM2", "High Yield OAS (FRED)", 6),
+        ("RRPONTSYD", "Overnight RRP Facility (FRED)", 6),
+        ("SOFR", "SOFR Overnight Rate (FRED)", 6),
+        ("DTB3", "3M T-Bill Cash Rate (FRED)", 6),
+        ("WALCL", "Fed Balance Sheet H.4.1 (FRED)", 14),
+        ("NFCI", "Chicago Fed NFCI (FRED)", 14),
+        ("ICSA", "Initial Jobless Claims (FRED)", 14),
+        ("GACDFSA066MSFRBPHI", "Philly Fed Mfg PMI Proxy (FRED)", 45),
+        ("GACDISA066MSFRBNY", "Empire State Mfg Proxy (FRED)", 45),
+        ("CPIAUCSL", "CPI Inflation (FRED)", 75),
+        ("CP", "Corporate Profits (FRED, Qtrly)", 200),
+    ]:
+        end = fred_meta.get(sid, {}).get("end")
+        if end:
+            manifest.append({"source_id": f"fred_{sid}", "label": label, "group": "Macro (FRED)", "last_date": end, "max_age_days": max_age, "live_db_symbol": None})
+
+    sh_end = misc_meta.get("shiller_csv", {}).get("end")
+    if sh_end:
+        manifest.append({"source_id": "shiller_eps", "label": "Shiller S&P 500 Earnings & CAPE", "group": "Macro (FRED)", "last_date": sh_end, "max_age_days": 90, "live_db_symbol": None})
+
+    return manifest
+
+
+def main() -> int:
+    ds = pd.read_pickle(DATA_DIR / "feature_dataset.pkl")
+    s6 = pd.read_pickle(DATA_DIR / "stage6_outputs.pkl")
+    rets, cash_ret, X_full = ds["returns"], ds["cash_ret"], ds["features"]
+    grid = rets.index
+    rsp_ret = _read_tr_ret("RSP", grid)
+    rets_rsp_core = pd.DataFrame({
+        "RSP": rsp_ret, "GLD": rets["GLD"], "TLT": rets["TLT"], "SPY_ORIG": rets["SPY"],
+    }, index=grid)
+
+    pe50_map = pd.DataFrame({
+        "RSP": rolling_price_perm_entropy((1.0 + rsp_ret.fillna(0.0)).cumprod(), 50, 3),
+        "GLD": rolling_price_perm_entropy(ds["prices"]["GLD"], 50, 3),
+        "TLT": rolling_price_perm_entropy(ds["prices"]["TLT"], 50, 3),
+    }, index=grid)
+
+    p_s6 = s6["preds"]["Blend_Champ+MoESoft"]
+    ssm_dsv = s6["ssm_dsv"]
+
+    # Production Champion: RSP + PE_50 + Trailing 10% Stop (cd=10d) + Monthly 21d + Daily Risk Gate
+    rb_champ = simulate_event_rebal(
+        p_s6, ssm_dsv, rets_rsp_core, cash_ret, X_full, pe50_map,
+        base_interval=21, pe_span=0.30, stop_loss_pct=0.10, stop_cooldown=10,
+        return_events=True,
+    )
+    # Comparison: Monthly without stop-loss & pure SPY/RSP/60-40/EW-3 benchmarks
+    rb_nostop = simulate_event_rebal(
+        p_s6, ssm_dsv, rets_rsp_core, cash_ret, X_full, pe50_map,
+        base_interval=21, pe_span=0.30, stop_loss_pct=None, return_events=False,
+    )
+    idx = rb_champ["weights"].index
+    rb_rsp_bh = run_custom_backtest(pd.DataFrame({"RSP": 1.0}, index=idx), rets_rsp_core[["RSP"]], cash_ret, rets_rsp_core["SPY_ORIG"], 5.0, 100.0)
+    rb_spy_bh = run_custom_backtest(pd.DataFrame({"SPY": 1.0}, index=idx), rets[["SPY"]], cash_ret, rets["SPY"], 5.0, 100.0)
+    w6040 = pd.DataFrame(np.nan, index=idx, columns=["SPY", "TLT"])
+    w6040.loc[idx[::21]] = [0.6, 0.4]
+    rb_6040 = run_custom_backtest(w6040.ffill().fillna(0.0), rets[["SPY", "TLT"]], cash_ret, rets["SPY"], 5.0, 100.0)
+    rb_ew3 = run_custom_backtest(pd.DataFrame({"RSP": 1/3, "GLD": 1/3, "TLT": 1/3}, index=idx), rets_rsp_core[["RSP", "GLD", "TLT"]], cash_ret, rets["SPY"], 5.0, 100.0)
+
+    # Current snapshot metrics (as of last trading day in bundle)
+    as_of_dt = idx[-1]
+    as_of_iso = as_of_dt.strftime("%Y-%m-%d")
+    last_w = rb_champ["weights"].iloc[-1]
+    cur_risk = float(last_w.sum())
+    cur_weights = {
+        "RSP": round(float(last_w["RSP"]), 4),
+        "GLD": round(float(last_w["GLD"]), 4),
+        "TLT": round(float(last_w["TLT"]), 4),
+        "Cash": round(float(1.0 - cur_risk), 4),
+    }
+    # Next scheduled monthly rebalance on the actual 21-trading-day cadence (t % 21 == 0)
+    last_t = len(idx) - 1
+    rem = last_t % 21
+    last_sched = idx[last_t - rem].strftime("%Y-%m-%d")
+    days_until_next = 21 - rem
+    next_sched = _next_business_day_offset(as_of_iso, days_until_next)
+
+    # Asset diagnostics as of as_of_dt
+    sc_sm = p_s6.reindex(grid).ewm(span=10, min_periods=1).mean().rename(columns={"SPY": "RSP"})
+    sv_m = ssm_dsv.reindex(grid).rename(columns={"SPY": "RSP"})
+    asset_diag = []
+    for a in ["RSP", "GLD", "TLT"]:
+        pe_s = pe50_map[a].dropna()
+        pe_val = float(pe_s.loc[:as_of_dt].iloc[-1])
+        pe_pct = float(pe50_map[a].rolling(504, min_periods=63).rank(pct=True).loc[:as_of_dt].dropna().iloc[-1]) * 100.0
+        pe_regime = "ordered" if pe_pct < 33.3 else ("random" if pe_pct > 66.7 else "neutral")
+        score_val = float(sc_sm.loc[as_of_dt, a])
+        dsv_val = float(sv_m.loc[as_of_dt, a]) * 100.0
+        mult = float(np.clip(1.30 - 0.60 * (pe_pct / 100.0), 0.70, 1.30))
+        asset_diag.append({
+            "symbol": a,
+            "target_weight_pct": round(cur_weights[a] * 100.0, 1),
+            "model_score": round(score_val, 3),
+            "pe50_raw": round(pe_val, 3),
+            "pe50_pct_2y": round(pe_pct, 1),
+            "pe50_regime": pe_regime,
+            "pe50_multiplier": round(mult, 2),
+            "pred_downside_vol_pct": round(dsv_val, 1),
+        })
+
+    # Rolling 252d portfolio DD & exact Stage 8 risk-guardrail config
+    STOP_LOSS_PCT = 10.0
+    STOP_COOLDOWN_DAYS = 10
+    DD_BUDGET_PCT = 14.5
+    DD_BRAKE_TRIGGER_PCT = round(0.88 * DD_BUDGET_PCT, 2)  # 12.76%
+    DD_COOLDOWN_DAYS = 4
+
+    eq_ser = rb_champ["equity"]
+    cur_dd_pct = round(float(eq_ser.iloc[-1] / eq_ser.iloc[-252:].max() - 1.0) * 100.0, 2)
+
+    # Real close prices for actionable trailing-stop reference levels
+    rsp_raw_df = pd.read_csv(DATA_DIR / "yf" / "tr_RSP.csv", index_col=0, parse_dates=True)
+    real_prices = pd.DataFrame({
+        "RSP": rsp_raw_df["Close"].reindex(grid).ffill(),
+        "GLD": ds["prices"]["GLD"].reindex(grid).ffill(),
+        "TLT": ds["prices"]["TLT"].reindex(grid).ffill(),
+    }, index=grid)
+
+    # Active position trailing-stop state
+    w_df = rb_champ["weights"]
+    active_asset = max(["RSP", "GLD", "TLT"], key=lambda k: cur_weights[k]) if cur_risk >= 0.05 else None
+    entry_date_iso: str | None = None
+    entry_px: float | None = None
+    peak_px: float | None = None
+    cur_px: float | None = None
+    stop_px: float | None = None
+    pos_dd_from_peak: float | None = None
+    dist_to_stop: float | None = None
+    if active_asset is not None:
+        held_mask = (w_df[active_asset] > 0.05).to_numpy()
+        # Find start of the contiguous holding streak ending at last bar
+        streak_start = len(held_mask) - 1
+        while streak_start > 0 and held_mask[streak_start - 1]:
+            streak_start -= 1
+        entry_dt = idx[streak_start]
+        entry_date_iso = entry_dt.strftime("%Y-%m-%d")
+        px_slice = real_prices[active_asset].loc[entry_dt:as_of_dt].dropna()
+        if len(px_slice):
+            entry_px = round(float(px_slice.iloc[0]), 2)
+            peak_px = round(float(px_slice.max()), 2)
+            cur_px = round(float(px_slice.iloc[-1]), 2)
+            stop_px = round(peak_px * (1.0 - STOP_LOSS_PCT / 100.0), 2)
+            pos_dd_from_peak = round((cur_px / peak_px - 1.0) * 100.0, 2)
+            dist_to_stop = round((cur_px / stop_px - 1.0) * 100.0, 2)
+
+    # Full daily history array (compact rounded floats!)
+    pe_rsp_pct = (pe50_map["RSP"].rolling(504, min_periods=63).rank(pct=True) * 100.0).reindex(idx)
+    eq_c = eq_ser.reindex(idx)
+    pk_c = eq_c.cummax()
+    dd_c = (eq_c / pk_c - 1.0) * 100.0
+    history = []
+    for i, dt in enumerate(idx):
+        history.append({
+            "day": dt.strftime("%Y-%m-%d"),
+            "equity": round(float(eq_c.iloc[i]), 4),
+            "drawdown_pct": round(float(dd_c.iloc[i]), 2),
+            "eq_rsp": round(float(rb_rsp_bh["equity"].iloc[i]), 4),
+            "eq_spy": round(float(rb_spy_bh["equity"].iloc[i]), 4),
+            "eq_6040": round(float(rb_6040["equity"].iloc[i]), 4),
+            "eq_ew3": round(float(rb_ew3["equity"].iloc[i]), 4),
+            "eq_nostop": round(float(rb_nostop["equity"].iloc[i]), 4),
+            "w_rsp": round(float(rb_champ["weights"]["RSP"].iloc[i]), 3),
+            "w_gld": round(float(rb_champ["weights"]["GLD"].iloc[i]), 3),
+            "w_tlt": round(float(rb_champ["weights"]["TLT"].iloc[i]), 3),
+            "w_cash": round(float(1.0 - rb_champ["weights"].iloc[i].sum()), 3),
+            "pe50_rsp": round(float(pe50_map["RSP"].reindex(idx).iloc[i]), 3) if pd.notna(pe50_map["RSP"].reindex(idx).iloc[i]) else None,
+            "pe50_rsp_pct": round(float(pe_rsp_pct.iloc[i]), 1) if pd.notna(pe_rsp_pct.iloc[i]) else None,
+        })
+
+    # Enrich rebalance events with category
+    events_clean = []
+    for e in rb_champ["events"]:
+        events_clean.append({
+            "date": e["date"],
+            "trigger": e["trigger"],
+            "category": _categorize_trigger(e["trigger"]),
+            "prev_asset": e["prev_asset"],
+            "next_asset": e["next_asset"],
+            "prev_w": {k: round(v * 100.0, 1) for k, v in e["prev_w"].items()},
+            "next_w": {k: round(v * 100.0, 1) for k, v in e["next_w"].items()},
+            "turnover_pct": round(e["turnover"] * 100.0, 1),
+        })
+
+    # Compute remaining stop-loss cooldown trading days & stop/dd-brake exits log
+    stop_events = [e for e in events_clean if e["category"] == "stop_loss"]
+    dd_brake_events = [e for e in events_clean if e["category"] == "dd_brake"]
+    stop_cd_rem = 0
+    if stop_events:
+        last_stop_dt = pd.Timestamp(stop_events[-1]["date"])
+        bars_since = int(idx.get_indexer([as_of_dt])[0] - idx.searchsorted(last_stop_dt, side="left"))
+        stop_cd_rem = max(0, STOP_COOLDOWN_DAYS - bars_since)
+
+    stop_exits_detail = []
+    for e in stop_events:
+        dt_e = pd.Timestamp(e["date"])
+        sym_e = e["prev_asset"]
+        px_e = round(float(real_prices[sym_e].loc[:dt_e].iloc[-1]), 2) if sym_e in real_prices.columns else None
+        eq_e = round(float(eq_c.loc[:dt_e].iloc[-1]), 3)
+        dd_e = round(float(dd_c.loc[:dt_e].iloc[-1]), 2)
+        stop_exits_detail.append({
+            "date": e["date"],
+            "asset": sym_e,
+            "trigger": e["trigger"],
+            "exit_price": px_e,
+            "prev_weight_pct": round(float(e["prev_w"].get(sym_e, 0.0)), 1),
+            "equity_at_exit": eq_e,
+            "drawdown_pct_at_exit": dd_e,
+        })
+
+    ref_levels = []
+    for diag in asset_diag:
+        sym = diag["symbol"]
+        cpx = round(float(real_prices[sym].loc[:as_of_dt].iloc[-1]), 2)
+        ref_stop = round(cpx * (1.0 - STOP_LOSS_PCT / 100.0), 2)
+        if active_asset == sym and stop_px is not None:
+            note = f"ACTIVE stop at ${stop_px:.2f} (peak ${peak_px:.2f})"
+        elif cur_dd_pct <= -DD_BRAKE_TRIGGER_PCT:
+            note = "Blocked by DD Brake (cash defense)"
+        elif diag["model_score"] <= 0.08:
+            note = "Below entry threshold (score ≤ +0.08)"
+        else:
+            note = f"If entered at close, -10% stop = ${ref_stop:.2f}"
+        ref_levels.append({
+            "symbol": sym,
+            "current_price": cpx,
+            "ref_stop_price": ref_stop,
+            "model_score": diag["model_score"],
+            "pe50_pct_2y": diag["pe50_pct_2y"],
+            "status_note": note,
+        })
+
+    active_trailing_stops = {
+        "has_active_position": active_asset is not None,
+        "active_asset": active_asset,
+        "active_weight_pct": round(cur_weights[active_asset] * 100.0, 1) if active_asset else 0.0,
+        "entry_date": entry_date_iso,
+        "entry_price": entry_px,
+        "peak_price": peak_px,
+        "current_price": cur_px,
+        "stop_price": stop_px,
+        "drawdown_from_peak_pct": pos_dd_from_peak,
+        "distance_to_stop_pct": dist_to_stop,
+        "stop_loss_pct": STOP_LOSS_PCT,
+        "stop_cooldown_days": STOP_COOLDOWN_DAYS,
+        "stop_cooldown_days_remaining": stop_cd_rem,
+        "dd_budget_pct": DD_BUDGET_PCT,
+        "dd_brake_trigger_pct": DD_BRAKE_TRIGGER_PCT,
+        "dd_cooldown_days": DD_COOLDOWN_DAYS,
+        "dd_brake_active": abs(cur_dd_pct) >= DD_BRAKE_TRIGGER_PCT,
+        "current_rolling_dd_pct": cur_dd_pct,
+        "last_stop_exit": stop_exits_detail[-1] if stop_exits_detail else None,
+        "last_dd_brake_exit": dd_brake_events[-1] if dd_brake_events else None,
+        "reference_levels": ref_levels,
+    }
+
+    # Stage 8 comparison table (curated representative slice covering winners, baseline & rejected triggers)
+    s8_csv = RES_DIR / "stage8_event_rebal_stoploss.csv"
+    keep_variants = [
+        "STOP_Trail10%_cd10",
+        "STOP_Trail10%_cd20",
+        "HYB_Mo+Sigma2.0",
+        "STOP_Trail12%_cd10",
+        "BASE_Monthly_21d",
+        "EVT_Sigma2.0_Pure",
+        "STOP_5dPlunge-8%_cd5",
+        "STOP_Trail7%_cd10",
+        "CAL_Biweekly_10d",
+        "EVT_Drift0.70_Pure",
+        "CAL_Weekly_5d",
+        "EVT_Drift0.35_Pure",
+        "EVT_Sigma1.2_Pure",
+        "STOP_Trail5%_cd10",
+        "EVT_Flip_Pure",
+    ]
+    if s8_csv.exists():
+        s8_df = pd.read_csv(s8_csv)
+        stage8_summary = (
+            s8_df[s8_df["variant"].isin(keep_variants)]
+            .sort_values("SRt_08_26", ascending=False)
+            .to_dict(orient="records")
+        )
+    else:
+        stage8_summary = []
+
+    # Metrics summary (2008-2026 & 2015-2026)
+    def _m_pack(rb: dict[str, Any]) -> dict[str, Any]:
+        m = rb["metrics"]
+        return {
+            "sortino": m["sortino"],
+            "sharpe": m["sharpe"],
+            "cagr_pct": round(m["cagr"] * 100.0, 2),
+            "ann_vol_pct": round(m["ann_vol"] * 100.0, 2),
+            "max_dd_pct": round(m["max_dd"] * 100.0, 2),
+            "calmar": m["calmar"],
+            "upside_capture": m.get("upside_capture"),
+            "downside_capture": m.get("downside_capture"),
+            "top10_up_capture": m.get("top10pct_up_capture"),
+            "ann_turnover": m["ann_turnover"],
+            "avg_gross": m.get("avg_gross", 1.0),
+            "pct_levered": round(m.get("pct_levered", 0.0) * 100.0, 1),
+        }
+
+    w_sig_c = rb_champ["weights"].shift(-1).fillna(0.0)
+    rb_c_15 = run_custom_backtest(w_sig_c.loc["2015-01-02":], rets_rsp_core[["RSP", "GLD", "TLT"]], cash_ret, rets_rsp_core["SPY_ORIG"], 5.0, 100.0)
+    rb_c_0816 = run_custom_backtest(w_sig_c.loc["2008-01-02":"2016-12-31"], rets_rsp_core[["RSP", "GLD", "TLT"]], cash_ret, rets_rsp_core["SPY_ORIG"], 5.0, 100.0)
+    rb_c_1726 = run_custom_backtest(w_sig_c.loc["2017-01-01":"2026-12-23"], rets_rsp_core[["RSP", "GLD", "TLT"]], cash_ret, rets_rsp_core["SPY_ORIG"], 5.0, 100.0)
+
+    bundle = {
+        "model_name": "RSP + PE_50 Macro Model Portfolio",
+        "model_version": "stage8-rsp-pe50-trail10-v1",
+        "universe": ["RSP", "GLD", "TLT", "Cash"],
+        "as_of_date": as_of_iso,
+        "valid_from_date": as_of_iso,
+        "last_scheduled_rebalance": last_sched,
+        "next_scheduled_rebalance": next_sched,
+        "rebalance_rule": "Monthly (21 trading days) + daily risk/DD brake + -10% trailing stop-loss (10d cooldown)",
+        "execution_assumptions": "Strict lag=1d, 5 bps one-way ETF cost, 100 bps/yr margin borrow spread over 3M T-bill rate (DTB3), max 2.0x gross leverage",
+        "current_weights_pct": {k: round(v * 100.0, 1) for k, v in cur_weights.items()},
+        "current_gross_leverage": round(cur_risk, 3),
+        "current_borrowed_pct": round(max(cur_risk - 1.0, 0.0) * 100.0, 1),
+        "current_rolling_dd_pct": cur_dd_pct,
+        "current_regime_label": (
+            "Defensive Cash" if cur_risk < 0.05
+            else f"Long {max(['RSP','GLD','TLT'], key=lambda k: cur_weights[k])} ({cur_risk:.2f}x)"
+        ),
+        "last_event": events_clean[-1] if events_clean else None,
+        "asset_diagnostics": asset_diag,
+        "metrics_2008_2026": _m_pack(rb_champ),
+        "metrics_2015_2026": _m_pack(rb_c_15),
+        "metrics_2008_2016": _m_pack(rb_c_0816),
+        "metrics_2017_2026": _m_pack(rb_c_1726),
+        "benchmarks_2008_2026": {
+            "monthly_no_stop": _m_pack(rb_nostop),
+            "rsp_bh": _m_pack(rb_rsp_bh),
+            "spy_bh": _m_pack(rb_spy_bh),
+            "b60_40": _m_pack(rb_6040),
+            "ew_3": _m_pack(rb_ew3),
+        },
+        "stage8_event_study": stage8_summary,
+        "total_rebalance_events": len(events_clean),
+        "stop_loss_events_count": len(stop_events),
+        "dd_brake_events_count": len(dd_brake_events),
+        "active_trailing_stops": active_trailing_stops,
+        "stop_exits": stop_exits_detail,
+        "data_sources": _build_source_manifest(ds),
+        "history": history,
+        "events": events_clean,
+    }
+
+    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    raw_bytes = json.dumps(bundle, separators=(",", ":")).encode("utf-8")
+    with gzip.open(OUT_PATH, "wb", compresslevel=6) as f:
+        f.write(raw_bytes)
+    print(f"[EXPORT] Wrote {OUT_PATH} ({OUT_PATH.stat().st_size/1024:.1f} KB gz, {len(raw_bytes)/1024:.1f} KB raw)")
+    print(f"  as_of_date={as_of_iso}, next_sched={next_sched}, events={len(events_clean)}, stops={bundle['stop_loss_events_count']}")
+    print(f"  current_weights_pct={bundle['current_weights_pct']}")
+    print(f"  metrics_2008_2026: Sortino={bundle['metrics_2008_2026']['sortino']}, Shp={bundle['metrics_2008_2026']['sharpe']}, CAGR={bundle['metrics_2008_2026']['cagr_pct']}%, DD={bundle['metrics_2008_2026']['max_dd_pct']}%")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -24,7 +24,15 @@ from app.config import (
 )
 from app.db import init_db
 from app.models import AnalyticsConfigResponse, HealthResponse, LegalConfigResponse
-from app.routers import conspiracy, heatmap, indices, news, sp500, volatility
+from app.routers import (
+    conspiracy,
+    heatmap,
+    indices,
+    model_portfolio,
+    news,
+    sp500,
+    volatility,
+)
 from app.services.conspiracy import (
     generate_conspiracy_edition,
     latest_conspiracy_created_at,
@@ -389,6 +397,7 @@ app.include_router(heatmap.router)
 app.include_router(sp500.router)
 app.include_router(indices.router)
 app.include_router(volatility.router)
+app.include_router(model_portfolio.router)
 
 
 def _mount_static_spa(application: FastAPI) -> None:

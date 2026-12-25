@@ -41,8 +41,9 @@ nashboard/
 │   │   ├── assets/
 │   │   │   ├── kalman_single_weights.npz  # Exported float64 single-asset GRU Kalman-Net weights (~241 KB, no PyTorch)
 │   │   │   ├── kalman_multi_dcc_weights.npz # Exported float64 multivariate DCC Kalman-Net weights (~443 KB, no PyTorch/SciPy)
-│   │   │   └── kalman_multi_dcc_oos_diag.npz # Strictly purged expanding-window OOS (2008-2026) daily vols & disp scales (~193 KB)
-│   │   ├── routers/                       # news.py, conspiracy.py, heatmap.py, sp500.py, indices.py, volatility.py
+│   │   │   ├── kalman_multi_dcc_oos_diag.npz # Strictly purged expanding-window OOS (2008-2026) daily vols & disp scales (~193 KB)
+│   │   │   └── model_portfolio_bundle.json.gz # Exported Stage 8 RSP + PE_50 + Trail10% stop portfolio bundle (~175 KB, zero PyTorch/SciPy)
+│   │   ├── routers/                       # news.py, conspiracy.py, heatmap.py, sp500.py, indices.py, volatility.py, model_portfolio.py
 │   │   └── services/
 │   │       ├── openrouter.py              # Web-search briefing + conspiracy Stage-2 + two-pass LLM clustering
 │   │       ├── news_list.py               # Briefing prompt rendering (t - lookback_days) & archive
@@ -57,14 +58,15 @@ nashboard/
 │   │       ├── market_store.py            # Incremental SQLite OHLCV bar store + delta sync
 │   │       ├── indices.py                 # 18 world indices, Ichimoku, up-bar percentiles, Kalman cone attach
 │   │       ├── kalman_cone.py             # Pure-NumPy single-asset GRU Kalman-Net forward volatility cone
+│   │       ├── model_portfolio.py         # Pure-stdlib Model Portfolio bundle loader & live SQLite staleness checker
 │   │       └── volatility.py              # SPY/ΔVIX rolling corr + CBOE VX futures contango
-│   └── tests/                             # pytest suite (test_news_prompt, test_conspiracy, test_heatmap_agg, test_sp500, test_sector_rotation, test_kalman_sector_risk, test_indices_math, test_kalman_cone, test_volatility, test_analytics_config)
+│   └── tests/                             # pytest suite (..., test_model_portfolio, test_volatility, test_analytics_config)
 └── frontend/
     ├── AGENTS.md
     ├── package.json, pnpm-lock.yaml, pnpm-workspace.yaml
     ├── public/                            # favicon.svg, favicon.ico, favicon-32x32.png, apple-touch-icon.png
     └── src/
-        ├── App.tsx                        # Responsive 6-tab navigation (mobile hamburger), header health status, footer & GA4/cookie wiring
+        ├── App.tsx                        # Responsive 7-tab navigation (mobile hamburger), header health status, footer & GA4/cookie wiring
         ├── api/client.ts                  # Typed REST client
         ├── hooks/useTheme.ts              # OS/browser prefers-color-scheme listener hook
         ├── types/index.ts                 # Shared TS interfaces mirroring backend/app/models.py
@@ -96,7 +98,8 @@ nashboard/
             ├── ichimokuSeries.ts          # Custom ICustomSeriesPaneView cloud renderer
             ├── kalmanConeSeries.ts        # Custom ICustomSeriesPaneView ±1σ/±2σ volatility cone renderer
             ├── VolatilityTab.tsx          # Tab 5: 5 KPI cards, unified panel controls, curve strip
-            └── VolatilityCharts.tsx       # Single 3-pane chart (Correlation + Contango + VVIX) & full crosshair
+            ├── VolatilityCharts.tsx       # Single 3-pane chart (Correlation + Contango + VVIX) & full crosshair
+            └── ModelPortfolioTab.tsx      # Tab 6: Stale-data banner, target weights, interactive SVG curve w/ rebalance markers & Stage 8 study
 ```
 
 ## API Surface
@@ -134,6 +137,8 @@ nashboard/
 | `GET /api/indices/ratios` | Public | Quotes for configured ratios from `config/ratios.yaml` |
 | `GET /api/indices/ratios/{ratio_id}/history` | Public (`404` if not in `config/ratios.yaml`) | Synthetic OHLC ratio bars, Ichimoku lines/cloud, up-bar percentile markers |
 | `GET /api/volatility/overview` | Public | SPY/VIX daily corr buffer, CBOE VX M1/M2 contango history, VIX3M spread, M1–M6 curve |
+| `GET /api/model-portfolio/overview` | Public | Exported `RSP + PE_50 + Trail10%` current weights, diagnostics, 2008–2026 history, rebalance events, Stage 8 study & live SQLite staleness checks |
+| `POST /api/model-portfolio/refresh` | `X-Admin-Token` (`403` default) | Reload exported Model Portfolio bundle cache and re-evaluate live freshness |
 
 ## SQLite Schema (`data/nashboard.db`, WAL mode)
 
