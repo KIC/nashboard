@@ -26,7 +26,9 @@ nashboard/
 ├── data/                                  # Gitignored host SQLite storage (nashboard.db + WAL)
 ├── memory/                                # Git-tracked hierarchical Markdown knowledge base
 ├── research/
-│   └── sp500_flow/                        # Self-contained S&P 500 dollar-volume flow forecasting study (REPORT.md, src/, results/, figures/)
+│   ├── sp500_flow/                        # Self-contained S&P 500 dollar-volume flow forecasting study (REPORT.md, src/, results/, figures/)
+│   ├── kalman_net/                        # Differentiable single-asset & multivariate DCC Kalman-Net study
+│   └── macro_factor_alloc/                # Sparse Sortino macro-factor allocator study (SPY/GLD/TLT/Cash, Granger, GEX/DIX, flow & Kalman)
 ├── backend/
 │   ├── AGENTS.md
 │   ├── pyproject.toml & uv.lock
