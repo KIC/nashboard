@@ -6,7 +6,7 @@
 3. **S&P 500 Flow** — Scheduled S&P 500 Finviz-style Treemap + Streamgraph sized by relative dollar volume vs market cap (`config/sp500.yaml`).
 4. **Indices** — 18 Yahoo Finance world indices + YAML-configurable Ratios (`config/ratios.yaml`) with TradingView `lightweight-charts` v5 candlesticks, custom Ichimoku Kumo cloud, and up-bar percentile markers.
 5. **Volatility** — Rolling SPY-return vs ΔVIX Pearson correlation + historical CBOE VX futures (`M2 - M1`) Contango/Backwardation charts.
-6. **Model Portfolio** — Exported `RSP` / `GLD` / `TLT` / `Cash` macro-factor + `PE_50` + trailing `-10%` stop + DD-brake hysteresis (`-12.76% / -8.70%`) portfolio with rebalance event markers and live SQLite stale-data warnings.
+6. **Model Portfolio** — Exported `RSP` / `GLD` / `TLT` / `XLE` (Cash-only fallback) / `Cash` macro-factor + `PE_50` + trailing `-10%` stop + DD-brake hysteresis (`-12.76% / -8.70%`) portfolio with rebalance event markers and live SQLite stale-data warnings.
 7. **Conspiratorial** — Weekly OSINT sci-fi worldbuilding macro-synthesis & top-5 competing theories cross-check Streamgraph (`prompts/conspiracy.prompt`, `config/conspiracy.yaml`).
 
 ## Non-Negotiable Rules & Constraints

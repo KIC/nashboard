@@ -29,7 +29,11 @@ from backtest import RISK_ASSETS, compute_metrics
 from stage7_entropy_sectors_rsp import _read_tr_ret, run_custom_backtest
 from stage7b_perm_entropy_exact import rolling_price_perm_entropy
 from stage8_event_rebal_stoploss import simulate_event_rebal
-from stage9_dd_brake_release import simulate_dd_release
+from stage10_stagflation_sleeves import (
+    _build_candidate_signals,
+    _read_tr_px,
+    simulate_multi_asset_hyst60,
+)
 
 ROOT = SRC_DIR.parents[0]
 REPO_ROOT = ROOT.parents[1]
@@ -69,8 +73,8 @@ def _build_source_manifest(ds: dict[str, Any]) -> list[dict[str, Any]]:
         cboe_meta = m.get("cboe_indices", {})
         misc_meta = m.get("misc", {})
 
-    # Core tradable ETFs
-    for sym, label in [("RSP", "Equal-Weight S&P 500 (RSP)"), ("GLD", "Gold ETF (GLD)"), ("TLT", "20+Y Treasury ETF (TLT)"), ("SPY", "S&P 500 ETF (SPY)")]:
+    # Core tradable ETFs (plus XLE stagflation cash-only fallback sleeve)
+    for sym, label in [("RSP", "Equal-Weight S&P 500 (RSP)"), ("GLD", "Gold ETF (GLD)"), ("TLT", "20+Y Treasury ETF (TLT)"), ("XLE", "Energy Select Sector ETF (XLE Fallback)"), ("SPY", "S&P 500 ETF (SPY)")]:
         p = DATA_DIR / "yf" / f"tr_{sym}.csv"
         if p.exists():
             df = pd.read_csv(p, index_col=0, parse_dates=True)
@@ -139,22 +143,44 @@ def main() -> int:
     rets, cash_ret, X_full = ds["returns"], ds["cash_ret"], ds["features"]
     grid = rets.index
     rsp_ret = _read_tr_ret("RSP", grid)
+    xle_ret = _read_tr_ret("XLE", grid)
+    xle_px = _read_tr_px("XLE", grid)
     rets_rsp_core = pd.DataFrame({
         "RSP": rsp_ret, "GLD": rets["GLD"], "TLT": rets["TLT"], "SPY_ORIG": rets["SPY"],
+    }, index=grid)
+    rets_all = pd.DataFrame({
+        "RSP": rsp_ret, "GLD": rets["GLD"], "TLT": rets["TLT"], "XLE": xle_ret,
     }, index=grid)
 
     pe50_map = pd.DataFrame({
         "RSP": rolling_price_perm_entropy((1.0 + rsp_ret.fillna(0.0)).cumprod(), 50, 3),
         "GLD": rolling_price_perm_entropy(ds["prices"]["GLD"], 50, 3),
         "TLT": rolling_price_perm_entropy(ds["prices"]["TLT"], 50, 3),
+        "XLE": rolling_price_perm_entropy(xle_px, 50, 3),
     }, index=grid)
+
+    # Purged expanding-window MacroRidge signal for XLE cash-only fallback
+    macro_blocks = ["macro_pmi_earn", "rates_liq_credit", "commodities_fx", "vol_contango", "granger"]
+    macro_cols: list[str] = []
+    for bk in macro_blocks:
+        macro_cols.extend(list(ds["blocks"][bk].columns))
+    macro_cols = [c for c in dict.fromkeys(macro_cols) if c in X_full.columns]
+    X_macro = X_full[macro_cols].apply(pd.to_numeric, errors="coerce")
+    xle_macro_score, _ = _build_candidate_signals("XLE", xle_ret, xle_px, cash_ret, X_macro, grid)
+    dn_xle = np.minimum(xle_ret.fillna(0.0) - cash_ret.fillna(0.0), 0.0)
+    xle_dsv = (dn_xle.ewm(span=63, min_periods=21).std() * math.sqrt(252.0) * math.sqrt(2.0)).clip(lower=0.035)
 
     p_s6 = s6["preds"]["Blend_Champ+MoESoft"]
     ssm_dsv = s6["ssm_dsv"]
+    scores_all = p_s6.rename(columns={"SPY": "RSP"}).reindex(grid).copy()
+    scores_all["XLE"] = xle_macro_score
+    dsv_all = ssm_dsv.rename(columns={"SPY": "RSP"}).reindex(grid).copy()
+    dsv_all["XLE"] = xle_dsv
 
-    # Production Champion (Stage 9): RSP + PE_50 + Trailing 10% Stop (cd=10d) + DD Brake Hysteresis (88% -> 60%)
-    rb_champ = simulate_dd_release(
-        p_s6, ssm_dsv, rets_rsp_core, cash_ret, X_full, pe50_map,
+    # Production Champion (Stage 10): RSP/GLD/TLT + XLE Cash Fallback (<=1.5x) + PE_50 + Trail10% + HYST_88_to_60
+    rb_champ = simulate_multi_asset_hyst60(
+        scores_all, dsv_all, rets_all, cash_ret, X_full, pe50_map, rets["SPY"],
+        extra_cols=["XLE"], mode="cash_fallback",
         dd_window=252, dd_budget=0.145, dd_stop_frac=0.88, dd_release_frac=0.60,
         dd_cooldown=4, base_interval=21, pe_span=0.30, stop_loss_pct=0.10,
         stop_cooldown=10, return_events=True,
@@ -173,14 +199,16 @@ def main() -> int:
     rb_ew3 = run_custom_backtest(pd.DataFrame({"RSP": 1/3, "GLD": 1/3, "TLT": 1/3}, index=idx), rets_rsp_core[["RSP", "GLD", "TLT"]], cash_ret, rets["SPY"], 5.0, 100.0)
 
     # Current snapshot metrics (as of last trading day in bundle)
+    risk_cols = ["RSP", "GLD", "TLT", "XLE"]
     as_of_dt = idx[-1]
     as_of_iso = as_of_dt.strftime("%Y-%m-%d")
     last_w = rb_champ["weights"].iloc[-1]
-    cur_risk = float(last_w.sum())
+    cur_risk = float(last_w[risk_cols].sum())
     cur_weights = {
         "RSP": round(float(last_w["RSP"]), 4),
         "GLD": round(float(last_w["GLD"]), 4),
         "TLT": round(float(last_w["TLT"]), 4),
+        "XLE": round(float(last_w["XLE"]), 4),
         "Cash": round(float(1.0 - cur_risk), 4),
     }
     # Next scheduled monthly rebalance on the actual 21-trading-day cadence (t % 21 == 0)
@@ -191,10 +219,10 @@ def main() -> int:
     next_sched = _next_business_day_offset(as_of_iso, days_until_next)
 
     # Asset diagnostics as of as_of_dt
-    sc_sm = p_s6.reindex(grid).ewm(span=10, min_periods=1).mean().rename(columns={"SPY": "RSP"})
-    sv_m = ssm_dsv.reindex(grid).rename(columns={"SPY": "RSP"})
+    sc_sm = scores_all[risk_cols].ewm(span=10, min_periods=1).mean()
+    sv_m = dsv_all[risk_cols]
     asset_diag = []
-    for a in ["RSP", "GLD", "TLT"]:
+    for a in risk_cols:
         pe_s = pe50_map[a].dropna()
         pe_val = float(pe_s.loc[:as_of_dt].iloc[-1])
         pe_pct = float(pe50_map[a].rolling(504, min_periods=63).rank(pct=True).loc[:as_of_dt].dropna().iloc[-1]) * 100.0
@@ -213,7 +241,7 @@ def main() -> int:
             "pred_downside_vol_pct": round(dsv_val, 1),
         })
 
-    # Rolling 252d portfolio DD & exact Stage 9 risk-guardrail config (HYST_88_to_60)
+    # Rolling 252d portfolio DD & exact Stage 10 risk-guardrail config (HYST_88_to_60 + XLE fallback)
     STOP_LOSS_PCT = 10.0
     STOP_COOLDOWN_DAYS = 10
     DD_BUDGET_PCT = 14.5
@@ -230,11 +258,12 @@ def main() -> int:
         "RSP": rsp_raw_df["Close"].reindex(grid).ffill(),
         "GLD": ds["prices"]["GLD"].reindex(grid).ffill(),
         "TLT": ds["prices"]["TLT"].reindex(grid).ffill(),
+        "XLE": xle_px.reindex(grid).ffill(),
     }, index=grid)
 
     # Active position trailing-stop state
     w_df = rb_champ["weights"]
-    active_asset = max(["RSP", "GLD", "TLT"], key=lambda k: cur_weights[k]) if cur_risk >= 0.05 else None
+    active_asset = max(risk_cols, key=lambda k: cur_weights[k]) if cur_risk >= 0.05 else None
     entry_date_iso: str | None = None
     entry_px: float | None = None
     peak_px: float | None = None
@@ -278,7 +307,8 @@ def main() -> int:
             "w_rsp": round(float(rb_champ["weights"]["RSP"].iloc[i]), 3),
             "w_gld": round(float(rb_champ["weights"]["GLD"].iloc[i]), 3),
             "w_tlt": round(float(rb_champ["weights"]["TLT"].iloc[i]), 3),
-            "w_cash": round(float(1.0 - rb_champ["weights"].iloc[i].sum()), 3),
+            "w_xle": round(float(rb_champ["weights"]["XLE"].iloc[i]), 3),
+            "w_cash": round(float(1.0 - rb_champ["weights"][risk_cols].iloc[i].sum()), 3),
             "pe50_rsp": round(float(pe50_map["RSP"].reindex(idx).iloc[i]), 3) if pd.notna(pe50_map["RSP"].reindex(idx).iloc[i]) else None,
             "pe50_rsp_pct": round(float(pe_rsp_pct.iloc[i]), 1) if pd.notna(pe_rsp_pct.iloc[i]) else None,
         })
@@ -340,9 +370,12 @@ def main() -> int:
         if active_asset == sym and stop_px is not None:
             note = f"ACTIVE stop at ${stop_px:.2f} (peak ${peak_px:.2f})"
         elif dd_brake_active_now:
-            note = f"Blocked by DD Brake (releases > -{DD_BRAKE_RELEASE_PCT:.2f}%)"
+            prefix = "Cash fallback · " if sym == "XLE" else ""
+            note = f"{prefix}Blocked by DD Brake (releases > -{DD_BRAKE_RELEASE_PCT:.2f}%)"
         elif diag["model_score"] <= 0.08:
             note = "Below entry threshold (score ≤ +0.08)"
+        elif sym == "XLE":
+            note = f"Cash-only fallback (≤1.5×) · -10% stop = ${ref_stop:.2f}"
         else:
             note = f"If entered at close, -10% stop = ${ref_stop:.2f}"
         ref_levels.append({
@@ -427,27 +460,27 @@ def main() -> int:
         }
 
     w_sig_c = rb_champ["weights_df"]
-    rb_c_15 = run_custom_backtest(w_sig_c.loc["2015-01-02":], rets_rsp_core[["RSP", "GLD", "TLT"]], cash_ret, rets_rsp_core["SPY_ORIG"], 5.0, 100.0)
-    rb_c_0816 = run_custom_backtest(w_sig_c.loc["2008-01-02":"2016-12-31"], rets_rsp_core[["RSP", "GLD", "TLT"]], cash_ret, rets_rsp_core["SPY_ORIG"], 5.0, 100.0)
-    rb_c_1726 = run_custom_backtest(w_sig_c.loc["2017-01-01":"2026-12-23"], rets_rsp_core[["RSP", "GLD", "TLT"]], cash_ret, rets_rsp_core["SPY_ORIG"], 5.0, 100.0)
+    rb_c_15 = run_custom_backtest(w_sig_c.loc["2015-01-02":], rets_all[risk_cols], cash_ret, rets["SPY"], 5.0, 100.0)
+    rb_c_0816 = run_custom_backtest(w_sig_c.loc["2008-01-02":"2016-12-31"], rets_all[risk_cols], cash_ret, rets["SPY"], 5.0, 100.0)
+    rb_c_1726 = run_custom_backtest(w_sig_c.loc["2017-01-01":"2026-12-23"], rets_all[risk_cols], cash_ret, rets["SPY"], 5.0, 100.0)
 
     bundle = {
-        "model_name": "RSP + PE_50 Macro Model Portfolio",
-        "model_version": "stage9-rsp-pe50-trail10-hyst60-v1",
-        "universe": ["RSP", "GLD", "TLT", "Cash"],
+        "model_name": "RSP + PE_50 Macro Model Portfolio (+XLE Fallback)",
+        "model_version": "stage10-rsp-pe50-trail10-hyst60-xle-v1",
+        "universe": ["RSP", "GLD", "TLT", "XLE", "Cash"],
         "as_of_date": as_of_iso,
         "valid_from_date": as_of_iso,
         "last_scheduled_rebalance": last_sched,
         "next_scheduled_rebalance": next_sched,
-        "rebalance_rule": "Monthly (21d) + -10% trailing stop (10d cd) + DD brake hysteresis (-12.76% stop / -8.70% release)",
-        "execution_assumptions": "Strict lag=1d, 5 bps one-way ETF cost, 100 bps/yr margin borrow spread over 3M T-bill rate (DTB3), max 2.0x gross leverage",
+        "rebalance_rule": "Monthly (21d) + -10% trail stop (10d cd) + DD brake (-12.76% / -8.70%) + XLE cash fallback (≤1.5×)",
+        "execution_assumptions": "Strict lag=1d, 5 bps one-way ETF cost, 100 bps/yr margin borrow spread over 3M T-bill rate (DTB3), max 2.0x core / 1.5x XLE fallback",
         "current_weights_pct": {k: round(v * 100.0, 1) for k, v in cur_weights.items()},
         "current_gross_leverage": round(cur_risk, 3),
         "current_borrowed_pct": round(max(cur_risk - 1.0, 0.0) * 100.0, 1),
         "current_rolling_dd_pct": cur_dd_pct,
         "current_regime_label": (
             "Defensive Cash" if cur_risk < 0.05
-            else f"Long {max(['RSP','GLD','TLT'], key=lambda k: cur_weights[k])} ({cur_risk:.2f}x)"
+            else f"Long {max(risk_cols, key=lambda k: cur_weights[k])} ({cur_risk:.2f}x)"
         ),
         "last_event": events_clean[-1] if events_clean else None,
         "asset_diagnostics": asset_diag,

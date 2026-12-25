@@ -277,4 +277,27 @@ Prompted by `2026` staying in `100%` Cash for `224/246` trading days (`91.1%`) a
   - **The opposite worked — adding hysteresis** (`stop` at `88%` of budget = `-12.76%`, stay out until DD heals below **`60%–70%`** = `-8.70%` to `-10.15%`). Smooth plateau across `50%–70%`, beating baseline in both `08–16`, `17–26`, `10 bps` stress, turnover, and `2026` YTD (`+17.4%`), though bootstrap significance is borderline (`p = 0.087–0.089`).
   - **Promoted to Production**: Replaced `BASE_252d_Hard88` with **`HYST_88_to_60`** (`stage9-rsp-pe50-trail10-hyst60-v1`, `backend/app/assets/model_portfolio_bundle.json.gz`, `174.3 KB` gz): `Sortino = 1.685`, `Sharpe = 1.129`, `CAGR = 20.03%`, `MaxDD = -20.00%`, `DD-brake exits = 4` (down from `10`).
 
+## 11. Stage 10: Stagflation & Rate-Hike Shock Sleeves (`UUP`, `DBC`, `XLE`, `TIP`)
+
+Tested cached `2006/2007–2026` ETFs (`UUP`, `DBC`, `XLE`, `TIP`) with strictly causal 21d-purged expanding-window **`MacroRidge`** (`alpha=200` on PIT macro/rates/commodities/vol/granger blocks) and parameter-free **`CausalTrend`** (`63d/126d/252d` vol-scaled excess return) across `FullCompete`, `CashFallback` (only when `RSP/GLD/TLT` are all below entry threshold), and `StagflationGate` on top of **`HYST_88_to_60`** ([`src/stage10_stagflation_sleeves.py`](src/stage10_stagflation_sleeves.py) → [`results/stage10_stagflation_sleeves.csv`](results/stage10_stagflation_sleeves.csv)):
+
+| Variant | Sortino `08–26` | Δ vs Base | `p` | Sharpe | CAGR | MaxDD | `08–16` | `17–26` | `10 bps` | Turn | Extra % | `2008` | `2022` | `2026` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`MR_CashFB_+XLE`** | **1.708** | **+0.023** | 0.3255 | **1.145** | **20.33%** | **-20.00%** | 1.464 | **1.902** | **1.608** | 20.21× | 2.6% | +19.1% | **+11.0%** | +17.4% |
+| `TR_CashFB_+UUP` | 1.685 | 0.000 | 0.5230 | 1.129 | 20.13% | -20.00% | 1.508 | 1.822 | 1.583 | 20.65× | 2.2% | +19.1% | +0.7% | +17.4% |
+| `BASE_HYST60_4A` | 1.685 | 0.000 | — | 1.129 | 20.03% | -20.00% | 1.466 | 1.857 | 1.586 | 19.95× | 0.0% | +19.1% | +4.3% | +17.4% |
+| `TR_CashFB_+XLE` | 1.668 | -0.017 | 0.6250 | 1.120 | 19.84% | -20.00% | 1.365 | 1.907 | 1.567 | 20.47× | 2.4% | +19.1% | +11.1% | +17.4% |
+| `MR_Full_+XLE` | 1.666 | -0.019 | 0.5655 | 1.105 | 18.88% | -20.22% | 1.153 | **2.099** | 1.559 | 20.54× | 6.1% | +19.1% | +11.0% | **+26.1%** |
+| `MR_Full_+TIP` | 1.659 | -0.026 | 0.8275 | 1.111 | 19.61% | -20.00% | 1.458 | 1.817 | 1.557 | 20.44× | 2.6% | +19.1% | +4.3% | +17.4% |
+| `MR_CashFB_+DBC` | 1.646 | -0.039 | 0.8385 | 1.105 | 19.53% | -20.00% | 1.477 | 1.779 | 1.545 | 20.25× | 1.3% | +19.1% | +5.1% | +17.4% |
+| `MR_CashFB_+UUP` | 1.609 | -0.076 | 0.9590 | 1.082 | 19.12% | -20.00% | 1.338 | 1.823 | 1.508 | 20.56× | 2.2% | +19.1% | +0.7% | +17.4% |
+| `TR_Full_+DBC` | 0.914 | -0.771 | 0.9995 | 0.648 | 10.24% | -35.65% | 0.470 | 1.264 | 0.820 | 18.63× | 7.0% | +0.4% | +4.3% | +17.4% |
+
+- **Key Takeaways**:
+  - Allowing `UUP`, `DBC`, `XLE`, or `TIP` to **directly compete (`FullCompete`)** diluted Sortino (`0.80–1.67`) by displacing winning `RSP/GLD/TLT` slots (e.g., `DBC` hijacked `2008` from `+19.1%` down to `+0.4%`).
+  - Only **`MR_CashFB_+XLE`** (Energy as a **Cash-only fallback** when `RSP/GLD/TLT` are all weak) improved the model cleanly: **`2022` jumped `+4.3% → +11.0%`**, `Sortino 1.685 → 1.708`, `CAGR 20.03% → 20.33%`, **`MaxDD` unchanged at `-20.00%`**, while only holding `XLE` `2.6%` of days. However, **`p = 0.3255`** (not statistically significant — treat as targeted stagflation tail-hedging rather than a broad alpha upgrade).
+  - `UUP` actually cut `2022` (`+4.3% → +0.7%`) due to late-2022 DXY reversal; `TIP` retained duration drag and added zero `2022` protection.
+  - **Promoted to Production**: Replaced `HYST_88_to_60` (`4A`) with **`MR_CashFB_+XLE` + `HYST_88_to_60`** (`stage10-rsp-pe50-trail10-hyst60-xle-v1`, `backend/app/assets/model_portfolio_bundle.json.gz`, `175.9 KB` gz): `Sortino = 1.708`, `Sharpe = 1.145`, `CAGR = 20.33%`, `MaxDD = -20.00%`, `15–26 = 1.686`, `2022 = +11.0%`, `13` trailing-stop exits (`10` core + `3` `XLE`), `4` DD-brake exits.
+
+
 

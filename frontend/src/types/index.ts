@@ -809,6 +809,7 @@ export interface ModelPortfolioHistoryPoint {
   w_rsp: number;
   w_gld: number;
   w_tlt: number;
+  w_xle: number;
   w_cash: number;
   pe50_rsp: number | null;
   pe50_rsp_pct: number | null;

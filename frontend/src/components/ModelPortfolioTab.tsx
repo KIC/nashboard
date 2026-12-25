@@ -70,6 +70,12 @@ const ASSET_META: Record<
     bgBar: "bg-violet-500",
     pill: "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
   },
+  XLE: {
+    label: "Energy ETF",
+    color: "#f97316",
+    bgBar: "bg-orange-500",
+    pill: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300",
+  },
   Cash: {
     label: "3M T-Bills / Cash",
     color: "#64748b",
@@ -115,7 +121,7 @@ const EVENT_CAT_STYLE: Record<
 
 function fmtWeightsShort(w: Record<string, number>): string {
   const parts: string[] = [];
-  for (const k of ["RSP", "GLD", "TLT", "Cash"]) {
+  for (const k of ["RSP", "GLD", "TLT", "XLE", "Cash"]) {
     const v = w[k] ?? 0;
     if (v >= 0.5) parts.push(`${k} ${v.toFixed(0)}%`);
   }
@@ -289,7 +295,7 @@ function ModelPortfolioChart({
     const wtTop = PAD_T + H_EQ + GAP;
     const maxGross = Math.max(
       1.2,
-      ...history.map((d) => Math.max(1.0, d.w_rsp + d.w_gld + d.w_tlt))
+      ...history.map((d) => Math.max(1.0, d.w_rsp + d.w_gld + d.w_tlt + (d.w_xle ?? 0)))
     );
     const wtStep = n > 900 ? Math.ceil(n / 450) : 1;
     const barW = Math.max(1.2, (PLOT_W / n) * wtStep + 0.4);
@@ -616,6 +622,7 @@ function ModelPortfolioChart({
             ["rsp", Math.max(0, d.w_rsp), ASSET_META.RSP.color],
             ["gld", Math.max(0, d.w_gld), ASSET_META.GLD.color],
             ["tlt", Math.max(0, d.w_tlt), ASSET_META.TLT.color],
+            ["xle", Math.max(0, d.w_xle ?? 0), ASSET_META.XLE.color],
           ];
           return (
             <g key={`wt-${i}`}>
@@ -802,6 +809,7 @@ function ModelPortfolioChart({
               RSP: hoverPt.w_rsp * 100,
               GLD: hoverPt.w_gld * 100,
               TLT: hoverPt.w_tlt * 100,
+              XLE: (hoverPt.w_xle ?? 0) * 100,
               Cash: hoverPt.w_cash * 100,
             })}
           </div>
@@ -963,7 +971,7 @@ export default function ModelPortfolioTab() {
               Model Portfolio
             </h1>
             <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-              RSP · GLD · TLT · Cash
+              RSP · GLD · TLT · XLE · Cash
             </span>
             <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
               Trail -10% Stop Active
@@ -1203,7 +1211,7 @@ export default function ModelPortfolioTab() {
                     <th className="py-2 pr-3 font-medium">Asset</th>
                     <th className="py-2 pr-3 font-medium">Target Weight</th>
                     <th className="py-2 pr-3 font-medium text-right">Last Close</th>
-                    <th className="py-2 pr-3 font-medium text-right">Stop (-10%)</th>
+                    <th className="py-2 pr-3 font-medium text-right">Trail Stop (-10%)</th>
                     <th className="py-2 pr-3 font-medium text-right">Model Score</th>
                     <th className="py-2 pr-3 font-medium text-right">PE_50 Raw</th>
                     <th className="py-2 pr-3 font-medium text-right">2Y Pct</th>
@@ -1214,7 +1222,7 @@ export default function ModelPortfolioTab() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {(["RSP", "GLD", "TLT", "Cash"] as const).map((sym) => {
+                  {(["RSP", "GLD", "TLT", "XLE", "Cash"] as const).map((sym) => {
                     const pct = data.current_weights_pct[sym] ?? 0;
                     const meta = ASSET_META[sym];
                     const diag = diagBySym.get(sym);
@@ -1261,12 +1269,12 @@ export default function ModelPortfolioTab() {
                         </td>
                         <td className="py-2.5 pr-3 text-right font-mono whitespace-nowrap">
                           {isHeldStop && ts ? (
-                            <span className="inline-flex items-center rounded-full border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                            <span
+                              className="inline-flex items-center rounded-full border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300"
+                              title="Active -10% trailing stop from highest regular-session close since entry"
+                            >
                               Active ${ts.stop_price!.toFixed(2)}
-                            </span>
-                          ) : ref ? (
-                            <span className="text-slate-600 dark:text-slate-400">
-                              Ref ${ref.ref_stop_price.toFixed(2)}
+                              {ts.peak_price !== null ? ` ($${ts.peak_price.toFixed(2)})` : ""}
                             </span>
                           ) : (
                             <span className="text-slate-400">—</span>
@@ -1558,7 +1566,7 @@ export default function ModelPortfolioTab() {
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 bg-amber-500 inline-block rounded-sm" /> DD Brake Exit ({data.dd_brake_events_count})
           </span>
-          {(["RSP", "GLD", "TLT"] as const).map((k) => (
+          {(["RSP", "GLD", "TLT", "XLE"] as const).map((k) => (
             <span key={k} className="inline-flex items-center gap-1.5">
               <span
                 className="h-2.5 w-2.5 rounded-sm inline-block"
@@ -1694,7 +1702,7 @@ export default function ModelPortfolioTab() {
             </div>
             <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
               Use <strong>RSP</strong> (equal-weight S&amp;P 500), <strong>GLD</strong> (gold),{" "}
-              <strong>TLT</strong> (20+Y Treasuries), and <strong>SGOV / SHV</strong> or broker
+              <strong>TLT</strong> (20+Y Treasuries), <strong>XLE</strong> (Energy fallback when all 3 core ETFs are weak, capped at 1.5×), and <strong>SGOV / SHV</strong> or broker
               money-market cash for the Cash sleeve.
             </p>
           </li>
@@ -1751,7 +1759,7 @@ export default function ModelPortfolioTab() {
               <>
                 Combines Ridge/ElasticNet/PLS macro factor scores with a 3-expert Soft-MoE
                 and Mamba-Lite downside-volatility blend across{" "}
-                <strong>RSP, GLD, TLT, and Cash</strong>. Exact Bandt-Pompe Normalized
+                <strong>RSP, GLD, TLT, XLE (Cash-only fallback), and Cash</strong>. Exact Bandt-Pompe Normalized
                 Permutation Entropy (m=3, win=50 on closing prices) scales sizing between{" "}
                 <strong>0.70×</strong> (choppy/random) and <strong>1.30×</strong>{" "}
                 (ordered/predictable), capped at 2.0× gross leverage.
@@ -1778,9 +1786,10 @@ export default function ModelPortfolioTab() {
             body: (
               <>
                 Although every step is strictly causal (lag=1d, PIT macro lags, 5 bps cost +
-                100 bps margin spread), selecting winning features and rules over 9 stages on
-                2008–2026 creates selection bias. Treat <strong>1.69 Sortino / -20.0% DD</strong>{" "}
-                as an upper bound; realistic live expectations are{" "}
+                100 bps margin spread), selecting winning features and rules over 10 stages on
+                2008–2026 creates selection bias. Treat <strong>1.71 Sortino / -20.0% DD</strong>{" "}
+                as an upper bound (adding XLE fallback had <code>p=0.33</code> vs 4-asset base,
+                targeted at 2022-style stagflation); realistic live expectations are{" "}
                 <strong>~1.0–1.3 Sortino</strong> and <strong>-20% to -26% MaxDD</strong>.
               </>
             ),
@@ -1792,7 +1801,7 @@ export default function ModelPortfolioTab() {
                 Currently served from an exported pure-JSON bundle with live SQLite freshness
                 checks (zero PyTorch/SciPy in the API container). To automate daily live weights:
                 export frozen <code>.npz</code> Ridge/ENet/PLS/Soft-MoE matrices, add a
-                scheduled daily pure-NumPy updater fetching FRED/CBOE/SqueezeMetrics/RSP/TLT,
+                scheduled daily pure-NumPy updater fetching FRED/CBOE/SqueezeMetrics/RSP/TLT/XLE,
                 persist daily target weights &amp; rebalance events in SQLite, and alert on stale feeds.
               </>
             ),

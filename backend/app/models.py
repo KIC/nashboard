@@ -813,6 +813,7 @@ class ModelPortfolioHistoryPoint(BaseModel):
     w_rsp: float
     w_gld: float
     w_tlt: float
+    w_xle: float = 0.0
     w_cash: float
     pe50_rsp: float | None = None
     pe50_rsp_pct: float | None = None
