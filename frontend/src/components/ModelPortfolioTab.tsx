@@ -22,6 +22,7 @@ import type {
 } from "../types";
 import ChartGuideCard from "./ChartGuideCard";
 import { LoadingSpinner } from "./LoadingState";
+import PeRegimeBadge from "./PeRegimeBadge";
 import SegmentedControl from "./SegmentedControl";
 
 type RangeId = "1Y" | "3Y" | "5Y" | "10Y" | "MAX";
@@ -184,28 +185,6 @@ function MiniPieSlice({
       {frac >= 0.999 && <circle cx={cx} cy={cy} r={r} fill={color} />}
       {slicePath && <path d={slicePath} fill={color} />}
     </svg>
-  );
-}
-
-function PeRegimeBadge({ regime }: { regime: "ordered" | "neutral" | "random" }) {
-  if (regime === "ordered") {
-    return (
-      <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-        Ordered (Low PE)
-      </span>
-    );
-  }
-  if (regime === "random") {
-    return (
-      <span className="inline-flex items-center rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:text-rose-300">
-        Random (High PE)
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-      Neutral
-    </span>
   );
 }
 

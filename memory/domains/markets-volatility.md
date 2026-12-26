@@ -6,10 +6,11 @@
   - Initial seed pulls `5y` (plus `extra_warmup_days` when requested, e.g. `380d` for Volatility) or `max`, and sets `covered_since`.
   - Subsequent restarts / TTL expirations use `needs_recent_delta_sync` (trading-day & weekend freshness gate) and pull **only** `latest_date - 4d` (daily) or `-14d` (weekly) deltas — healing multi-day/week downtime gaps in one contiguous delta without re-fetching full history or unchanged weekend closes.
   - Only backfills earlier dates if requested range predates `covered_since` by >14 days (avoids re-backfilling newly listed tickers).
+- `load_recent_market_bars(db_path, symbol, interval, limit)`: reads the most recent cached bars from SQLite without triggering network downloads (used to compute full 2Y `PE_50` rolling percentiles on short chart windows and weekly views).
 - `sync_recent_quote_bars` / `sync_recent_quote_bars_batch`: keeps 18-index watchlist quotes and configured ratio component quotes fresh via shared `_sync_recent_delta` (4d deltas, symbol deduplication, and bounded concurrency), skipping unnecessary weekend re-fetches once Friday's close is synced.
 
 ## Tab 3: World Indices & Ratios
-- **Files**: `backend/app/services/indices.py`, `backend/app/routers/indices.py`, `config/ratios.yaml`, `frontend/src/components/IndicesTab.tsx`, `TradingChart.tsx`, `ichimokuSeries.ts`, `frontend/src/utils/format.ts`.
+- **Files**: `backend/app/services/indices.py`, `backend/app/services/perm_entropy.py`, `backend/app/routers/indices.py`, `config/ratios.yaml`, `frontend/src/components/IndicesTab.tsx`, `PeRegimeBadge.tsx`, `TradingChart.tsx`, `ichimokuSeries.ts`, `frontend/src/utils/format.ts`.
 - **Features**:
   - 18 whitelisted indices across Americas, Europe, Asia-Pacific (`INDEX_MAP`; unknown symbols → `404`).
   - **Ratios** box directly beneath World Indices, loaded dynamically from `config/ratios.yaml` (`load_ratios_config`, whitelisted per YAML; unconfigured `ratio_id` → `404`), pre-populated with `GDX/GLD`, `SPY/GLD`, `LBR=F/GLD`, `GLD/SLV`.

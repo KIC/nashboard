@@ -274,6 +274,15 @@ export interface UpBarStats {
   flagged_bars: FlaggedUpBar[];
 }
 
+export interface Pe50RegimePayload {
+  pe50_raw: number;
+  pe50_pct_2y: number;
+  pe50_regime: "ordered" | "neutral" | "random";
+  pe50_multiplier: number;
+  as_of_date: string;
+  lookback_bars: number;
+}
+
 export interface IndexHistoryResponse {
   symbol: string;
   name: string;
@@ -285,6 +294,7 @@ export interface IndexHistoryResponse {
   ichimoku: IchimokuPayload;
   up_bars: UpBarStats;
   kalman_cone?: KalmanConePayload | null;
+  pe50?: Pe50RegimePayload | null;
 }
 
 // --- Volatility ---
@@ -521,6 +531,7 @@ export interface SectorRotationItem {
   implied_beta?: number | null;
   target_weight_pct?: number | null;
   cash_weight_pct?: number | null;
+  pe50?: Pe50RegimePayload | null;
   top_drivers: SectorRotationDriver[];
 }
 

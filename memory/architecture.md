@@ -56,8 +56,9 @@ nashboard/
 │   │       ├── kalman_sector_risk.py      # Pure-NumPy multivariate DCC Kalman-Net risk/dispersion telemetry overlay
 │   │       ├── scheduler.py               # Wall-clock reference-time slot & trigger math
 │   │       ├── market_store.py            # Incremental SQLite OHLCV bar store + delta sync
-│   │       ├── indices.py                 # 18 world indices, Ichimoku, up-bar percentiles, Kalman cone attach
+│   │       ├── indices.py                 # 18 world indices, Ichimoku, up-bar percentiles, Kalman cone & PE_50 attach
 │   │       ├── kalman_cone.py             # Pure-NumPy single-asset GRU Kalman-Net forward volatility cone
+│   │       ├── perm_entropy.py            # Exact Bandt-Pompe PE_50 (m=3, win=50) current regime & 2Y percentile
 │   │       ├── model_portfolio.py         # Pure-stdlib Model Portfolio bundle loader & live SQLite staleness checker
 │   │       └── volatility.py              # SPY/ΔVIX rolling corr + CBOE VX futures contango
 │   └── tests/                             # pytest suite (..., test_model_portfolio, test_volatility, test_analytics_config)
@@ -92,7 +93,8 @@ nashboard/
             ├── SegmentedControl.tsx       # Shared segmented button bar
             ├── LoadingState.tsx           # Shared LoadingSpinner & translucent LoadingOverlay components
             ├── ChartGuideCard.tsx         # Shared bottom chart reading guide card
-            ├── CandlestickIchimokuPanel.tsx # Shared candlestick + Ichimoku + up-bar percentile panel
+            ├── CandlestickIchimokuPanel.tsx # Shared candlestick + Ichimoku + up-bar percentile + PE_50 regime badge panel
+            ├── PeRegimeBadge.tsx          # Shared Model Portfolio PE_50 regime pill (Ordered / Neutral / Random)
             ├── IndicesTab.tsx             # Tab 4: Watchlist, chart toolbar, percentile & Ichimoku panes
             ├── TradingChart.tsx           # lightweight-charts v5 candlesticks + Kumo + Kalman cone + v5 markers
             ├── ichimokuSeries.ts          # Custom ICustomSeriesPaneView cloud renderer

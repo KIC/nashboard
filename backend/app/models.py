@@ -288,6 +288,15 @@ class UpBarStats(BaseModel):
     flagged_bars: list[FlaggedUpBar]
 
 
+class Pe50RegimePayload(BaseModel):
+    pe50_raw: float
+    pe50_pct_2y: float
+    pe50_regime: Literal["ordered", "neutral", "random"]
+    pe50_multiplier: float
+    as_of_date: str
+    lookback_bars: int
+
+
 class IndexHistoryResponse(BaseModel):
     symbol: str
     name: str
@@ -299,6 +308,7 @@ class IndexHistoryResponse(BaseModel):
     ichimoku: IchimokuPayload
     up_bars: UpBarStats
     kalman_cone: KalmanConePayload | None = None
+    pe50: Pe50RegimePayload | None = None
 
 
 # --- Volatility ---
@@ -535,6 +545,7 @@ class SectorRotationItem(BaseModel):
     implied_beta: float | None = None
     target_weight_pct: float | None = None
     cash_weight_pct: float | None = None
+    pe50: Pe50RegimePayload | None = None
     top_drivers: list[SectorRotationDriver] = []
 
 

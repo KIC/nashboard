@@ -21,9 +21,11 @@ from app.models import (
 from app.services.kalman_cone import compute_kalman_cone
 from app.services.market_store import (
     get_incremental_bars,
+    load_recent_market_bars,
     normalize_period,
     sync_recent_quote_bars_batch,
 )
+from app.services.perm_entropy import PE_HISTORY_BARS_NEEDED, compute_pe50_regime
 
 logger = logging.getLogger("nashboard.indices")
 
@@ -295,6 +297,7 @@ def _build_history_response(
     senkou_b: int,
     displacement: int,
     display_start_iso: str | None = None,
+    pe50_bars: list[dict[str, Any]] | None = None,
 ) -> IndexHistoryResponse:
     if display_start_iso is not None:
         warmup_bars = [b for b in raw_bars if b["time"] < display_start_iso]
@@ -356,6 +359,12 @@ def _build_history_response(
             interval=interval,
             cutoff_time=cutoff_time,
         )
+    pe50_source = (
+        pe50_bars
+        if pe50_bars is not None
+        else (raw_bars if interval == "1d" else None)
+    )
+    pe50 = compute_pe50_regime(pe50_source) if pe50_source else None
     return IndexHistoryResponse(
         symbol=symbol,
         name=name,
@@ -367,6 +376,7 @@ def _build_history_response(
         ichimoku=ichimoku,
         up_bars=up_bars,
         kalman_cone=kalman_cone,
+        pe50=pe50,
     )
 
 
@@ -418,6 +428,20 @@ async def get_index_history(
         ttl_seconds=settings.index_cache_ttl_seconds,
     )
 
+    pe50_bars: list[dict[str, Any]] | None = None
+    if norm_interval == "1d" and raw_bars and len(raw_bars) >= PE_HISTORY_BARS_NEEDED:
+        pe50_bars = raw_bars
+    else:
+        recent_daily = await asyncio.to_thread(
+            load_recent_market_bars,
+            settings.resolved_db_path,
+            symbol,
+            "1d",
+            600,
+        )
+        if recent_daily and (norm_interval != "1d" or len(recent_daily) >= len(raw_bars or [])):
+            pe50_bars = recent_daily
+
     return _build_history_response(
         raw_bars or [],
         symbol=meta["symbol"],
@@ -432,6 +456,7 @@ async def get_index_history(
         kijun=kijun,
         senkou_b=senkou_b,
         displacement=displacement,
+        pe50_bars=pe50_bars,
     )
 
 
@@ -547,6 +572,31 @@ async def get_ratio_history(
     )
 
     raw_bars = compute_ratio_bars(num_bars or [], den_bars or [], interval=norm_interval)
+    pe50_bars: list[dict[str, Any]] | None = None
+    if norm_interval == "1d" and raw_bars and len(raw_bars) >= PE_HISTORY_BARS_NEEDED:
+        pe50_bars = raw_bars
+    else:
+        num_daily, den_daily = await asyncio.gather(
+            asyncio.to_thread(
+                load_recent_market_bars,
+                settings.resolved_db_path,
+                ratio.numerator,
+                "1d",
+                650,
+            ),
+            asyncio.to_thread(
+                load_recent_market_bars,
+                settings.resolved_db_path,
+                ratio.denominator,
+                "1d",
+                650,
+            ),
+        )
+        if num_daily and den_daily:
+            daily_ratio = compute_ratio_bars(num_daily, den_daily, interval="1d")
+            if daily_ratio and (norm_interval != "1d" or len(daily_ratio) >= len(raw_bars)):
+                pe50_bars = daily_ratio
+
     return _build_history_response(
         raw_bars,
         symbol=ratio.expression,
@@ -561,4 +611,5 @@ async def get_ratio_history(
         kijun=kijun,
         senkou_b=senkou_b,
         displacement=displacement,
+        pe50_bars=pe50_bars,
     )
