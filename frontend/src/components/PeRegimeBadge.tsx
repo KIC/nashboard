@@ -30,8 +30,17 @@ export default function PeRegimeBadge({
         ? "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
         : "border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300";
 
-  const label =
+  const baseLabel =
     regime === "ordered"
+      ? "Ordered"
+      : regime === "random"
+        ? "Random"
+        : "Neutral";
+
+  const showPercentileInBrackets = (showDetail || showPct) && pe50Pct2y !== undefined;
+  const label = showPercentileInBrackets
+    ? `${baseLabel} (P${Math.round(pe50Pct2y)})`
+    : regime === "ordered"
       ? "Ordered (Low PE)"
       : regime === "random"
         ? "Random (High PE)"
@@ -53,9 +62,6 @@ export default function PeRegimeBadge({
     >
       {showDetail && <span className="opacity-75 font-mono">PE_50</span>}
       <span>{label}</span>
-      {(showDetail || showPct) && pe50Pct2y !== undefined && (
-        <span className="opacity-80 font-mono">· P{Math.round(pe50Pct2y)}</span>
-      )}
     </span>
   );
 }

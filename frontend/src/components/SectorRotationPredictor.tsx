@@ -1369,7 +1369,7 @@ export default function SectorRotationPredictor({
                       <th className="px-3 py-2 font-semibold w-16">Rank</th>
                       <th className="px-3 py-2 font-semibold min-w-[180px]">GICS Sector / ETF</th>
                       <th className="px-3 py-2 font-semibold">Signal</th>
-                      <th className="px-3 py-2 font-semibold whitespace-nowrap">PE_50 Regime</th>
+                      <th className="px-3 py-2 font-semibold whitespace-nowrap">Regime</th>
                       {useDispSizing && kRisk && (
                         <th className="px-3 py-2 font-semibold text-right whitespace-nowrap text-emerald-700 dark:text-emerald-300">
                           Target Wt
