@@ -15,6 +15,7 @@ import type {
   Sp500SectorRotationResponse,
 } from "../types";
 import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
+import PeRegimeBadge from "./PeRegimeBadge";
 import SegmentedControl from "./SegmentedControl";
 
 type RotationHorizon = "1m" | "3m" | "6m" | "1y";
@@ -1368,6 +1369,7 @@ export default function SectorRotationPredictor({
                       <th className="px-3 py-2 font-semibold w-16">Rank</th>
                       <th className="px-3 py-2 font-semibold min-w-[180px]">GICS Sector / ETF</th>
                       <th className="px-3 py-2 font-semibold">Signal</th>
+                      <th className="px-3 py-2 font-semibold whitespace-nowrap">PE_50 Regime</th>
                       {useDispSizing && kRisk && (
                         <th className="px-3 py-2 font-semibold text-right whitespace-nowrap text-emerald-700 dark:text-emerald-300">
                           Target Wt
@@ -1384,7 +1386,6 @@ export default function SectorRotationPredictor({
                           Pred 21d Vol / β
                         </th>
                       )}
-                      <th className="px-3 py-2 font-semibold min-w-[200px]">Top Drivers</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/70">
@@ -1423,12 +1424,41 @@ export default function SectorRotationPredictor({
                           </td>
                           <td className="px-3 py-2">
                             <span
-                              className={`inline-block rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium ${signalBadgeClass(
+                              title={
+                                item.top_drivers.length > 0
+                                  ? `${signalLabel(item.signal)} — Top Drivers:\n${item.top_drivers
+                                      .map(
+                                        (d) =>
+                                          `• ${d.label}: ${fmtSigned(
+                                            d.contribution,
+                                            2,
+                                            "%"
+                                          )} (z=${fmtSigned(d.z_score, 2)})`
+                                      )
+                                      .join("\n")}`
+                                  : signalLabel(item.signal)
+                              }
+                              className={`inline-block rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium cursor-help ${signalBadgeClass(
                                 item.signal
                               )}`}
                             >
                               {signalLabel(item.signal)}
                             </span>
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {item.pe50 ? (
+                              <PeRegimeBadge
+                                regime={item.pe50.pe50_regime}
+                                pe50Raw={item.pe50.pe50_raw}
+                                pe50Pct2y={item.pe50.pe50_pct_2y}
+                                pe50Multiplier={item.pe50.pe50_multiplier}
+                                asOfDate={item.pe50.as_of_date}
+                                lookbackBars={item.pe50.lookback_bars}
+                                showPct
+                              />
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
                           </td>
                           {useDispSizing && kRisk && (
                             <td
@@ -1546,28 +1576,6 @@ export default function SectorRotationPredictor({
                               )}
                             </td>
                           )}
-                          <td className="px-3 py-2">
-                            <div className="flex flex-nowrap items-center gap-1 whitespace-nowrap">
-                              {item.top_drivers.slice(0, 2).map((d) => (
-                                <span
-                                  key={d.name}
-                                  title={`${d.label} (z=${fmtSigned(d.z_score, 2)}, contrib=${fmtSigned(
-                                    d.contribution,
-                                    2,
-                                    "%"
-                                  )})`}
-                                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono whitespace-nowrap ${
-                                    d.contribution >= 0
-                                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                      : "bg-rose-500/10 text-rose-700 dark:text-rose-300"
-                                  }`}
-                                >
-                                  <span>{d.label}</span>
-                                  <span>{fmtSigned(d.contribution, 1, "%")}</span>
-                                </span>
-                              ))}
-                            </div>
-                          </td>
                         </tr>
                       );
                     })}

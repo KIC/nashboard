@@ -32,7 +32,15 @@ from app.services.kalman_sector_risk import (
     compute_sector_kalman_risk,
     load_multi_dcc_oos_diag,
 )
+from app.services.market_store import load_recent_market_bars
+from app.services.perm_entropy import (
+    PE_RANK_MIN_PERIODS,
+    PE_WINDOW,
+    compute_pe50_regime,
+)
 from app.services.sp500 import _sync_data_version, get_sp500_sync_status
+
+_PE50_MIN_BARS = PE_WINDOW + PE_RANK_MIN_PERIODS - 1
 
 logger = logging.getLogger("nashboard.sector_rotation")
 
@@ -992,10 +1000,31 @@ def compute_sp500_sector_rotation(
     ntg_key = f"sec_ntg_{h_days}" if f"sec_ntg_{h_days}" in bundle.raw_feats else "sec_ntg_63"
     ret_key = f"sec_px_ret_{h_days}" if f"sec_px_ret_{h_days}" in bundle.raw_feats else "sec_px_ret_63"
 
+    # Compute current PE_50 regime per sector: prefer cached ETF daily bars (matching
+    # the clickable sector ETF chart 1:1), falling back to the synthetic sector close index.
+    def _sector_pe50(sec_name: str, etf_sym: str | None):
+        if etf_sym:
+            etf_daily = load_recent_market_bars(db_path, etf_sym, "1d", 600)
+            if len(etf_daily) >= _PE50_MIN_BARS:
+                res = compute_pe50_regime(etf_daily)
+                if res is not None:
+                    return res
+        if sec_name in bundle.sec_close.columns:
+            ser = bundle.sec_close[sec_name].dropna()
+            if len(ser) >= _PE50_MIN_BARS:
+                tail = ser.iloc[-600:]
+                sec_bars = [
+                    {"time": idx.strftime("%Y-%m-%d"), "close": float(val)}
+                    for idx, val in tail.items()
+                ]
+                return compute_pe50_regime(sec_bars)
+        return None
+
     items: list[SectorRotationItem] = []
     for r_i, s_idx_np in enumerate(order):
         s_idx = int(s_idx_np)
         sec_name = bundle.sectors[s_idx]
+        etf_sym = cfg.sector_etfs.get(sec_name)
         rank_num = r_i + 1
         sig: Literal["overweight", "neutral", "underweight"]
         if rank_num <= top_k:
@@ -1024,7 +1053,7 @@ def compute_sp500_sector_rotation(
             SectorRotationItem(
                 rank=rank_num,
                 sector=sec_name,
-                etf_symbol=cfg.sector_etfs.get(sec_name),
+                etf_symbol=etf_sym,
                 stock_count=bundle.n_stocks_latest.get(sec_name, 0),
                 signal=sig,
                 composite_score=round(float(comp_z[s_idx]), 2),
@@ -1039,6 +1068,7 @@ def compute_sp500_sector_rotation(
                 trailing_return_pct=round(_raw_val(ret_key, sec_name, 100.0), 2),
                 trailing_vol_pct=round(_raw_val("sec_px_vol_63", sec_name, 100.0), 1),
                 rank_change_1m=rank_chg,
+                pe50=_sector_pe50(sec_name, etf_sym),
                 top_drivers=drivers,
             )
         )
@@ -1079,6 +1109,27 @@ def compute_sp500_sector_rotation(
     )
 
 
+def _sector_etf_market_bars_version(
+    db_path: Path,
+    etf_symbols: list[str],
+) -> tuple[tuple[str, str], ...]:
+    if not etf_symbols or not db_path.exists():
+        return ()
+    placeholders = ",".join("?" for _ in etf_symbols)
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT symbol, MAX(bar_date) AS max_date
+            FROM market_bars
+            WHERE interval = '1d' AND symbol IN ({placeholders})
+            GROUP BY symbol
+            ORDER BY symbol ASC
+            """,
+            tuple(etf_symbols),
+        ).fetchall()
+    return tuple((str(r["symbol"]), str(r["max_date"])) for r in rows if r["max_date"])
+
+
 def get_sp500_sector_rotation_payload(
     settings: Settings,
     horizon: str = "3m",
@@ -1088,11 +1139,13 @@ def get_sp500_sector_rotation_payload(
     cfg = load_sp500_config(settings)
     norm_h, _ = normalize_rotation_horizon(horizon)
     sync_status = get_sp500_sync_status(db_path)
+    etf_ver = _sector_etf_market_bars_version(db_path, sorted(set(cfg.sector_etfs.values())))
     key = (
         "sector_rotation",
         str(db_path),
         _sync_data_version(sync_status),
         tuple(sorted(cfg.sector_etfs.items())),
+        etf_ver,
         norm_h,
     )
     cached = _SECTOR_ROTATION_HTTP_CACHE.get(key)

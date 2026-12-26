@@ -147,6 +147,9 @@ def test_partial_trailing_bar_excluded_and_api_endpoint(tmp_path: Path):
         assert np.isfinite(s.flow_score)
         assert np.isfinite(s.price_score)
         assert len(s.top_drivers) > 0
+        assert s.pe50 is not None
+        assert s.pe50.pe50_regime in {"ordered", "neutral", "random"}
+        assert s.pe50.lookback_bars == 504
 
     assert res.validation is not None
     assert res.validation.oos_years > 0

@@ -545,6 +545,7 @@ class SectorRotationItem(BaseModel):
     implied_beta: float | None = None
     target_weight_pct: float | None = None
     cash_weight_pct: float | None = None
+    pe50: Pe50RegimePayload | None = None
     top_drivers: list[SectorRotationDriver] = []
 
 

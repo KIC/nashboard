@@ -9,6 +9,8 @@ interface PeRegimeBadgeProps {
   lookbackBars?: number;
   /** When true, appends compact `PE_50` percentile readout and prefixes "PE_50". */
   showDetail?: boolean;
+  /** When true, appends `· P<pct>` without the "PE_50" prefix (for tables with a PE_50 column). */
+  showPct?: boolean;
 }
 
 export default function PeRegimeBadge({
@@ -19,6 +21,7 @@ export default function PeRegimeBadge({
   asOfDate,
   lookbackBars,
   showDetail = false,
+  showPct = false,
 }: PeRegimeBadgeProps) {
   const styles =
     regime === "ordered"
@@ -50,7 +53,7 @@ export default function PeRegimeBadge({
     >
       {showDetail && <span className="opacity-75 font-mono">PE_50</span>}
       <span>{label}</span>
-      {showDetail && pe50Pct2y !== undefined && (
+      {(showDetail || showPct) && pe50Pct2y !== undefined && (
         <span className="opacity-80 font-mono">· P{Math.round(pe50Pct2y)}</span>
       )}
     </span>

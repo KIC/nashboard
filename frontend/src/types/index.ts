@@ -531,6 +531,7 @@ export interface SectorRotationItem {
   implied_beta?: number | null;
   target_weight_pct?: number | null;
   cash_weight_pct?: number | null;
+  pe50?: Pe50RegimePayload | null;
   top_drivers: SectorRotationDriver[];
 }
 
