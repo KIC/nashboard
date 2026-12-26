@@ -317,6 +317,16 @@ def _load_recent_bars(
     return [_row_to_bar(r) for r in reversed(rows)]
 
 
+def load_recent_market_bars(
+    db_path: Path,
+    symbol: str,
+    interval: str = "1d",
+    limit: int = 600,
+) -> list[dict[str, Any]]:
+    """Load the most recent `limit` cached OHLCV bars from SQLite without network calls."""
+    return _load_recent_bars(db_path, symbol, interval, limit)
+
+
 def load_market_bars(
     db_path: Path,
     symbol: str,

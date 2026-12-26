@@ -4,6 +4,7 @@ import type { HistoryQueryParams } from "../api/client";
 import type { CandleBar, FlaggedUpBar, IndexHistoryResponse } from "../types";
 import { formatPrice, getBarsPricePrecision } from "../utils/format";
 import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
+import PeRegimeBadge from "./PeRegimeBadge";
 import SegmentedControl from "./SegmentedControl";
 import TradingChart from "./TradingChart";
 
@@ -217,6 +218,18 @@ export default function CandlestickIchimokuPanel({
             />
             Kalman Cone
           </button>
+
+          {history?.pe50 && (
+            <PeRegimeBadge
+              regime={history.pe50.pe50_regime}
+              pe50Raw={history.pe50.pe50_raw}
+              pe50Pct2y={history.pe50.pe50_pct_2y}
+              pe50Multiplier={history.pe50.pe50_multiplier}
+              asOfDate={history.pe50.as_of_date}
+              lookbackBars={history.pe50.lookback_bars}
+              showDetail
+            />
+          )}
         </div>
 
         <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
