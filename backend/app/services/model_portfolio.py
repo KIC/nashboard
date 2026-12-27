@@ -203,6 +203,7 @@ def build_model_portfolio_response(
         current_regime_label=raw["current_regime_label"],
         last_event=raw.get("last_event"),
         asset_diagnostics=raw["asset_diagnostics"],
+        allocation_gate=raw.get("allocation_gate"),
         metrics_2008_2026=raw["metrics_2008_2026"],
         metrics_2015_2026=raw["metrics_2015_2026"],
         metrics_2008_2016=raw["metrics_2008_2016"],

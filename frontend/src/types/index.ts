@@ -870,6 +870,23 @@ export interface ModelPortfolioActiveTrailingStops {
   reference_levels: ModelPortfolioStopReferenceLevel[];
 }
 
+export interface ModelPortfolioAllocationGate {
+  rule_name: string;
+  active_mode: "SINGLE" | "TOP2";
+  reason: string;
+  pair_symbols: string[];
+  pair_corr_126: number;
+  pair_corr_threshold: number;
+  pair_corr_triggered: boolean;
+  cpi_yoy_pct: number;
+  cpi_yoy_threshold_pct: number;
+  cpi_accel_6m_pct: number;
+  cpi_gate_triggered: boolean;
+  score_power: number;
+  single_mode_pct: number;
+  top2_mode_pct: number;
+}
+
 export interface ModelPortfolioResponse {
   model_name: string;
   model_version: string;
@@ -888,6 +905,7 @@ export interface ModelPortfolioResponse {
   current_regime_label: string;
   last_event: ModelPortfolioEvent | null;
   asset_diagnostics: ModelPortfolioAssetDiagnostic[];
+  allocation_gate?: ModelPortfolioAllocationGate | null;
   metrics_2008_2026: ModelPortfolioMetrics;
   metrics_2015_2026: ModelPortfolioMetrics;
   metrics_2008_2016: ModelPortfolioMetrics;

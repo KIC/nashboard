@@ -34,6 +34,7 @@ from stage10_stagflation_sleeves import (
     _read_tr_px,
     simulate_multi_asset_hyst60,
 )
+from stage12_single_vs_top2_gate import simulate_gated_top2
 
 ROOT = SRC_DIR.parents[0]
 REPO_ROOT = ROOT.parents[1]
@@ -177,10 +178,30 @@ def main() -> int:
     dsv_all = ssm_dsv.rename(columns={"SPY": "RSP"}).reindex(grid).copy()
     dsv_all["XLE"] = xle_dsv
 
-    # Production Champion (Stage 10): RSP/GLD/TLT + XLE Cash Fallback (<=1.5x) + PE_50 + Trail10% + HYST_88_to_60
-    rb_champ = simulate_multi_asset_hyst60(
+    # Stage 10 baseline reference (Single L0<=1)
+    rb_s10 = simulate_multi_asset_hyst60(
         scores_all, dsv_all, rets_all, cash_ret, X_full, pe50_map, rets["SPY"],
         extra_cols=["XLE"], mode="cash_fallback",
+        dd_window=252, dd_budget=0.145, dd_stop_frac=0.88, dd_release_frac=0.60,
+        dd_cooldown=4, base_interval=21, pe_span=0.30, stop_loss_pct=0.10,
+        stop_cooldown=10, return_events=False,
+    )
+
+    # Production Champion (Stage 12): Pair126_0.10+CPI3Acc Gated Top-2 on top of Stage 10 stack
+    PAIR_CORR_WIN = 126
+    PAIR_CORR_THR = 0.10
+    CPI_YOY_THR = 0.03
+    SCORE_POWER = 2.0
+    idx08 = rets_all.loc["2008-01-02":].index
+    cpi_yoy_ser = X_full["cpi_yoy"].reindex(idx08)
+    cpi_acc_ser = X_full["cpi_accel_6m"].reindex(idx08)
+    cpi3_acc_mask = ((cpi_yoy_ser > CPI_YOY_THR) & (cpi_acc_ser > 0.0)).fillna(False).to_numpy()
+
+    rb_champ = simulate_gated_top2(
+        scores_all, dsv_all, rets_all, cash_ret, X_full, pe50_map, rets["SPY"],
+        core_cols=["RSP", "GLD", "TLT"], extra_cols=["XLE"],
+        pair_corr_thr=PAIR_CORR_THR, pair_corr_win=PAIR_CORR_WIN,
+        gate_single_mask=cpi3_acc_mask, score_power=SCORE_POWER, use_div_boost=True,
         dd_window=252, dd_budget=0.145, dd_stop_frac=0.88, dd_release_frac=0.60,
         dd_cooldown=4, base_interval=21, pe_span=0.30, stop_loss_pct=0.10,
         stop_cooldown=10, return_events=True,
@@ -261,9 +282,48 @@ def main() -> int:
         "XLE": xle_px.reindex(grid).ffill(),
     }, index=grid)
 
+    # Active allocation-gate status as of as_of_dt (for next/current rebalance)
+    core_cols = ["RSP", "GLD", "TLT"]
+    core_ranked = sorted(core_cols, key=lambda s: float(sc_sm.loc[as_of_dt, s]), reverse=True)
+    pair_top2 = core_ranked[:2]
+    pair_i0 = risk_cols.index(pair_top2[0])
+    pair_i1 = risk_cols.index(pair_top2[1])
+    last_pair_corr = round(float(rb_champ["corr_np"][-1, pair_i0, pair_i1]), 3)
+    last_cpi_yoy = float(cpi_yoy_ser.loc[as_of_dt]) if pd.notna(cpi_yoy_ser.loc[as_of_dt]) else 0.0
+    last_cpi_acc = float(cpi_acc_ser.loc[as_of_dt]) if pd.notna(cpi_acc_ser.loc[as_of_dt]) else 0.0
+    pair_corr_trig = last_pair_corr > PAIR_CORR_THR
+    cpi_gate_trig = (last_cpi_yoy > CPI_YOY_THR) and (last_cpi_acc > 0.0)
+    gate_mode_now = "SINGLE" if (pair_corr_trig or cpi_gate_trig) else "TOP2"
+    if pair_corr_trig and cpi_gate_trig:
+        gate_reason = f"{pair_top2[0]}/{pair_top2[1]} 126d corr {last_pair_corr:+.2f} > +{PAIR_CORR_THR:.2f} & CPI {last_cpi_yoy*100:.1f}% rising"
+    elif pair_corr_trig:
+        gate_reason = f"{pair_top2[0]}/{pair_top2[1]} 126d corr {last_pair_corr:+.2f} > +{PAIR_CORR_THR:.2f}"
+    elif cpi_gate_trig:
+        gate_reason = f"CPI YoY {last_cpi_yoy*100:.1f}% > {CPI_YOY_THR*100:.1f}% & 6m accel {last_cpi_acc*100:+.1f}%"
+    else:
+        gate_reason = f"{pair_top2[0]}/{pair_top2[1]} 126d corr {last_pair_corr:+.2f} ≤ +{PAIR_CORR_THR:.2f} & CPI not accelerating"
+    single_mode_pct = float(rb_champ["forced_single_pct"])
+    allocation_gate = {
+        "rule_name": "Pair126_0.10+CPI3Acc",
+        "active_mode": gate_mode_now,
+        "reason": gate_reason,
+        "pair_symbols": pair_top2,
+        "pair_corr_126": last_pair_corr,
+        "pair_corr_threshold": PAIR_CORR_THR,
+        "pair_corr_triggered": pair_corr_trig,
+        "cpi_yoy_pct": round(last_cpi_yoy * 100.0, 2),
+        "cpi_yoy_threshold_pct": round(CPI_YOY_THR * 100.0, 1),
+        "cpi_accel_6m_pct": round(last_cpi_acc * 100.0, 2),
+        "cpi_gate_triggered": cpi_gate_trig,
+        "score_power": SCORE_POWER,
+        "single_mode_pct": round(single_mode_pct, 1),
+        "top2_mode_pct": round(100.0 - single_mode_pct, 1),
+    }
+
     # Active position trailing-stop state
     w_df = rb_champ["weights"]
-    active_asset = max(risk_cols, key=lambda k: cur_weights[k]) if cur_risk >= 0.05 else None
+    held_now = [k for k in risk_cols if cur_weights[k] >= 5.0 / 100.0]
+    active_asset = "+".join(sorted(held_now, key=lambda k: cur_weights[k], reverse=True)) if held_now else None
     entry_date_iso: str | None = None
     entry_px: float | None = None
     peak_px: float | None = None
@@ -271,15 +331,16 @@ def main() -> int:
     stop_px: float | None = None
     pos_dd_from_peak: float | None = None
     dist_to_stop: float | None = None
-    if active_asset is not None:
-        held_mask = (w_df[active_asset] > 0.05).to_numpy()
+    if held_now:
+        primary_asset = sorted(held_now, key=lambda k: cur_weights[k], reverse=True)[0]
+        held_mask = (w_df[primary_asset] > 0.05).to_numpy()
         # Find start of the contiguous holding streak ending at last bar
         streak_start = len(held_mask) - 1
         while streak_start > 0 and held_mask[streak_start - 1]:
             streak_start -= 1
         entry_dt = idx[streak_start]
         entry_date_iso = entry_dt.strftime("%Y-%m-%d")
-        px_slice = real_prices[active_asset].loc[entry_dt:as_of_dt].dropna()
+        px_slice = real_prices[primary_asset].loc[entry_dt:as_of_dt].dropna()
         if len(px_slice):
             entry_px = round(float(px_slice.iloc[0]), 2)
             peak_px = round(float(px_slice.max()), 2)
@@ -367,8 +428,14 @@ def main() -> int:
         sym = diag["symbol"]
         cpx = round(float(real_prices[sym].loc[:as_of_dt].iloc[-1]), 2)
         ref_stop = round(cpx * (1.0 - STOP_LOSS_PCT / 100.0), 2)
-        if active_asset == sym and stop_px is not None:
-            note = f"ACTIVE stop at ${stop_px:.2f} (peak ${peak_px:.2f})"
+        if sym in held_now:
+            held_mask = (w_df[sym] > 0.05).to_numpy()
+            st_i = len(held_mask) - 1
+            while st_i > 0 and held_mask[st_i - 1]:
+                st_i -= 1
+            pk_s = float(real_prices[sym].loc[idx[st_i]:as_of_dt].dropna().max())
+            sp_s = round(pk_s * (1.0 - STOP_LOSS_PCT / 100.0), 2)
+            note = f"ACTIVE stop at ${sp_s:.2f} (peak ${pk_s:.2f})"
         elif dd_brake_active_now:
             prefix = "Cash fallback · " if sym == "XLE" else ""
             note = f"{prefix}Blocked by DD Brake (releases > -{DD_BRAKE_RELEASE_PCT:.2f}%)"
@@ -390,7 +457,7 @@ def main() -> int:
     active_trailing_stops = {
         "has_active_position": active_asset is not None,
         "active_asset": active_asset,
-        "active_weight_pct": round(cur_weights[active_asset] * 100.0, 1) if active_asset else 0.0,
+        "active_weight_pct": round(sum(cur_weights[k] for k in held_now) * 100.0, 1) if held_now else 0.0,
         "entry_date": entry_date_iso,
         "entry_price": entry_px,
         "peak_price": peak_px,
@@ -465,30 +532,32 @@ def main() -> int:
     rb_c_1726 = run_custom_backtest(w_sig_c.loc["2017-01-01":"2026-12-23"], rets_all[risk_cols], cash_ret, rets["SPY"], 5.0, 100.0)
 
     bundle = {
-        "model_name": "RSP + PE_50 Macro Model Portfolio (+XLE Fallback)",
-        "model_version": "stage10-rsp-pe50-trail10-hyst60-xle-v1",
+        "model_name": "RSP + PE_50 Macro Model Portfolio (Stage 12 Gated Top-2)",
+        "model_version": "stage12-rsp-pe50-trail10-hyst60-xle-pair126-cpi3acc-v1",
         "universe": ["RSP", "GLD", "TLT", "XLE", "Cash"],
         "as_of_date": as_of_iso,
         "valid_from_date": as_of_iso,
         "last_scheduled_rebalance": last_sched,
         "next_scheduled_rebalance": next_sched,
-        "rebalance_rule": "Monthly (21d) + -10% trail stop (10d cd) + DD brake (-12.76% / -8.70%) + XLE cash fallback (≤1.5×)",
-        "execution_assumptions": "Strict lag=1d, 5 bps one-way ETF cost, 100 bps/yr margin borrow spread over 3M T-bill rate (DTB3), max 2.0x core / 1.5x XLE fallback",
+        "rebalance_rule": "Monthly (21d) + Gated Top-2 (126d corr ≤ 0.10 & not CPI>3%↑) + -10% trail stop (10d cd) + DD brake (-12.76% / -8.70%) + XLE fallback (≤1.5×)",
+        "execution_assumptions": "Strict lag=1d, 5 bps one-way ETF cost, 100 bps/yr margin borrow spread over 3M T-bill rate (DTB3), max 2.0x gross / 1.5x XLE fallback",
         "current_weights_pct": {k: round(v * 100.0, 1) for k, v in cur_weights.items()},
         "current_gross_leverage": round(cur_risk, 3),
         "current_borrowed_pct": round(max(cur_risk - 1.0, 0.0) * 100.0, 1),
         "current_rolling_dd_pct": cur_dd_pct,
         "current_regime_label": (
             "Defensive Cash" if cur_risk < 0.05
-            else f"Long {max(risk_cols, key=lambda k: cur_weights[k])} ({cur_risk:.2f}x)"
+            else f"Long {active_asset} ({cur_risk:.2f}x)"
         ),
         "last_event": events_clean[-1] if events_clean else None,
         "asset_diagnostics": asset_diag,
+        "allocation_gate": allocation_gate,
         "metrics_2008_2026": _m_pack(rb_champ),
         "metrics_2015_2026": _m_pack(rb_c_15),
         "metrics_2008_2016": _m_pack(rb_c_0816),
         "metrics_2017_2026": _m_pack(rb_c_1726),
         "benchmarks_2008_2026": {
+            "stage10_single": _m_pack(rb_s10),
             "monthly_no_stop": _m_pack(rb_nostop),
             "rsp_bh": _m_pack(rb_rsp_bh),
             "spy_bh": _m_pack(rb_spy_bh),

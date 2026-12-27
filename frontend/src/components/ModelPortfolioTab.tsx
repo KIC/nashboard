@@ -952,6 +952,17 @@ export default function ModelPortfolioTab() {
             <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
               RSP · GLD · TLT · XLE · Cash
             </span>
+            {data.allocation_gate && (
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                  data.allocation_gate.active_mode === "TOP2"
+                    ? "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                    : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                }`}
+              >
+                Gate: {data.allocation_gate.active_mode}
+              </span>
+            )}
             <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
               Trail -10% Stop Active
             </span>
@@ -1123,8 +1134,9 @@ export default function ModelPortfolioTab() {
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                   Valid from <span className="font-mono font-medium">{data.valid_from_date}</span>{" "}
-                  (executed next open). Low PE_50 (ordered) boosts sizing up to 1.30×; high PE_50
-                  (random) cuts to 0.70×. Trailing stop:{" "}
+                  (executed next open). Gated Top-2 holds top 2 positive core ETFs when their 126d
+                  corr ≤ +0.10 and CPI isn&apos;t &gt;3% &amp; rising; otherwise concentrates in #1.
+                  Low PE_50 boosts sizing up to 1.30×; high PE_50 cuts to 0.70×. Trailing stop:{" "}
                   <strong>-{ts ? ts.stop_loss_pct.toFixed(0) : 10}%</strong> from highest close
                   since entry ({ts ? ts.stop_cooldown_days : 10}d cooldown).
                 </p>
@@ -1182,6 +1194,60 @@ export default function ModelPortfolioTab() {
               </div>
             </div>
 
+            {/* Stage 12 Gated Top-2 Status Strip */}
+            {data.allocation_gate && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] px-3 py-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    Stage 12 Gate ({data.allocation_gate.rule_name}):
+                  </span>
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                      data.allocation_gate.active_mode === "TOP2"
+                        ? "border-sky-500/35 bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                        : "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    }`}
+                  >
+                    {data.allocation_gate.active_mode === "TOP2"
+                      ? "TOP-2 DIVERSIFY"
+                      : "SINGLE FOCUS"}
+                  </span>
+                  <span className="font-mono text-slate-600 dark:text-slate-300">
+                    {data.allocation_gate.pair_symbols.join("/")} 126d corr{" "}
+                    <strong
+                      className={
+                        data.allocation_gate.pair_corr_triggered
+                          ? "text-amber-700 dark:text-amber-300"
+                          : "text-emerald-600 dark:text-emerald-400"
+                      }
+                    >
+                      {data.allocation_gate.pair_corr_126 >= 0 ? "+" : ""}
+                      {data.allocation_gate.pair_corr_126.toFixed(3)}
+                    </strong>{" "}
+                    (max +{data.allocation_gate.pair_corr_threshold.toFixed(2)})
+                  </span>
+                  <span className="font-mono text-slate-600 dark:text-slate-300">
+                    CPI{" "}
+                    <strong
+                      className={
+                        data.allocation_gate.cpi_gate_triggered
+                          ? "text-amber-700 dark:text-amber-300"
+                          : "text-emerald-600 dark:text-emerald-400"
+                      }
+                    >
+                      {data.allocation_gate.cpi_yoy_pct.toFixed(1)}%
+                    </strong>{" "}
+                    (6m accel {data.allocation_gate.cpi_accel_6m_pct >= 0 ? "+" : ""}
+                    {data.allocation_gate.cpi_accel_6m_pct.toFixed(1)}%)
+                  </span>
+                </div>
+                <span className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                  History: {data.allocation_gate.single_mode_pct.toFixed(1)}% SINGLE /{" "}
+                  {data.allocation_gate.top2_mode_pct.toFixed(1)}% TOP-2
+                </span>
+              </div>
+            )}
+
             {/* Unified table */}
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
@@ -1209,9 +1275,15 @@ export default function ModelPortfolioTab() {
                     const isHeldStop = Boolean(
                       ts &&
                         ts.has_active_position &&
-                        ts.active_asset === sym &&
-                        ts.stop_price !== null
+                        pct >= 5.0 &&
+                        sym !== "Cash" &&
+                        (ref?.status_note.startsWith("ACTIVE stop") ||
+                          ts.active_asset === sym)
                     );
+                    const rowStopMatch = ref?.status_note.match(/\$([0-9.]+)/);
+                    const rowPeakMatch = ref?.status_note.match(/peak \$([0-9.]+)/);
+                    const rowStopPx = rowStopMatch ? Number(rowStopMatch[1]) : ts?.stop_price ?? null;
+                    const rowPeakPx = rowPeakMatch ? Number(rowPeakMatch[1]) : ts?.peak_price ?? null;
 
                     return (
                       <tr
@@ -1247,13 +1319,13 @@ export default function ModelPortfolioTab() {
                           {ref ? `$${ref.current_price.toFixed(2)}` : "—"}
                         </td>
                         <td className="py-2.5 pr-3 text-right font-mono whitespace-nowrap">
-                          {isHeldStop && ts ? (
+                          {isHeldStop && rowStopPx !== null ? (
                             <span
                               className="inline-flex items-center rounded-full border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300"
                               title="Active -10% trailing stop from highest regular-session close since entry"
                             >
-                              Active ${ts.stop_price!.toFixed(2)}
-                              {ts.peak_price !== null ? ` ($${ts.peak_price.toFixed(2)})` : ""}
+                              Active ${rowStopPx.toFixed(2)}
+                              {rowPeakPx !== null ? ` ($${rowPeakPx.toFixed(2)})` : ""}
                             </span>
                           ) : (
                             <span className="text-slate-400">—</span>
@@ -1537,7 +1609,7 @@ export default function ModelPortfolioTab() {
         {/* Asset Legend */}
         <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-0.5 w-4 bg-emerald-500 inline-block" /> Model Portfolio (RSP + PE_50 + Trail10% Stop)
+            <span className="h-0.5 w-4 bg-emerald-500 inline-block" /> Model Portfolio (Stage 12 Gated Top-2)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rotate-45 bg-rose-500 inline-block" /> Trailing -10% Stop Exit ({data.stop_loss_events_count})
@@ -1697,12 +1769,14 @@ export default function ModelPortfolioTab() {
           </li>
           <li className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] p-3 space-y-1">
             <div className="font-semibold text-slate-900 dark:text-slate-100">
-              3. Monthly Cadence
+              3. Monthly + Gated Top-2
             </div>
             <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-              Re-check target weights every <strong>21 trading days</strong> (next slot:{" "}
+              Re-check every <strong>21 trading days</strong> (next:{" "}
               <span className="font-mono font-semibold">{data.next_scheduled_rebalance}</span>).
-              Ignore tiny daily weight drifts under <strong>8%</strong> to avoid churn.
+              Hold <strong>Top-2</strong> (score²-weighted, corr-scaled) only when 126d corr{" "}
+              <strong>≤ +0.10</strong> and CPI isn&apos;t <strong>&gt;3% &amp; rising</strong>;
+              otherwise hold <strong>#1 only</strong>. Ignore drifts under <strong>8%</strong>.
             </p>
           </li>
           <li className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] p-3 space-y-1">
@@ -1746,17 +1820,19 @@ export default function ModelPortfolioTab() {
             ),
           },
           {
-            title: "Why Trailing -10% Stop Beat 1.2σ & Drift Triggers",
+            title: "Stage 12 Gated Top-2 (`Pair126_0.10+CPI3Acc`)",
             body: (
               <>
-                On macro swing signals, <strong>1.2σ moves (1.24 Sortino)</strong>,{" "}
-                <strong>weight-drift (1.30–1.37)</strong>, <strong>asset-flip (1.20)</strong>,
-                and tight stops (<strong>-5% / -7%</strong>) all whipsaw and raise turnover.
-                Only the wide <strong>-10% trailing stop (10d cooldown)</strong> fired cleanly
-                (10 crash events in 19 years), lifting Sortino by +0.064 (p=0.002 vs monthly base).
-                Stage 9 added DD-brake hysteresis (<strong>stop -12.76% / release -8.70%</strong>),
-                cutting DD-brake whipsaws from 10 to 4 and lifting Sortino to{" "}
-                <strong>1.685</strong> (MaxDD <strong>-20.0%</strong>).
+                On top of the Stage 10 stack (<strong>RSP/GLD/TLT + XLE Cash-only fallback</strong>,
+                PE_50, <strong>-10%</strong> trailing stop, DD brake{" "}
+                <strong>-12.76% / -8.70%</strong>), Stage 12 shares risk across the{" "}
+                <strong>top 2 positive core ETFs</strong> (weighted by <code>(score − 0.08)²</code>,
+                correlation-adjusted vol target) whenever their <strong>126d EWMA correlation ≤ +0.10</strong>{" "}
+                and inflation isn&apos;t both <strong>&gt;3% YoY &amp; accelerating</strong> (6m change &gt; 0).
+                Otherwise it stays concentrated in <strong>#1</strong> (<strong>60.5% SINGLE / 39.5% TOP-2</strong>{" "}
+                historically), lifting Sortino from <strong>1.708 → 1.949</strong> (<code>p=0.015</code>),
+                cutting MaxDD (<strong>-20.0% → -17.6%</strong>), and keeping{" "}
+                <strong>2022 (+11.0%)</strong> &amp; <strong>2026 (+16.6%)</strong> positive.
               </>
             ),
           },
@@ -1764,12 +1840,13 @@ export default function ModelPortfolioTab() {
             title: "Honest Backtest Caveat (Not Financial Advice)",
             body: (
               <>
-                Although every step is strictly causal (lag=1d, PIT macro lags, 5 bps cost +
-                100 bps margin spread), selecting winning features and rules over 10 stages on
-                2008–2026 creates selection bias. Treat <strong>1.71 Sortino / -20.0% DD</strong>{" "}
-                as an upper bound (adding XLE fallback had <code>p=0.33</code> vs 4-asset base,
-                targeted at 2022-style stagflation); realistic live expectations are{" "}
-                <strong>~1.0–1.3 Sortino</strong> and <strong>-20% to -26% MaxDD</strong>.
+                Every step is strictly causal (lag=1d, PIT macro lags, 5 bps cost + 100 bps margin
+                spread), but selecting rules across 12 stages on 2008–2026 creates selection bias.
+                In <strong>SINGLE</strong> mode the portfolio still carries full single-asset gap
+                risk (<code>-15.46%</code> worst day on Jan 30, 2026 vs <code>-8.03%</code> always-Top-2),
+                and adding 21d extra CPI lag trims Sortino (<code>1.949 → 1.890</code>). Treat{" "}
+                <strong>~1.0–1.4 Sortino</strong> and <strong>-20% to -26% MaxDD</strong> as realistic
+                live expectations.
               </>
             ),
           },

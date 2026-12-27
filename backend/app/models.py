@@ -758,6 +758,23 @@ class ModelPortfolioAssetDiagnostic(BaseModel):
     pred_downside_vol_pct: float
 
 
+class ModelPortfolioAllocationGate(BaseModel):
+    rule_name: str
+    active_mode: Literal["SINGLE", "TOP2"]
+    reason: str
+    pair_symbols: list[str]
+    pair_corr_126: float
+    pair_corr_threshold: float
+    pair_corr_triggered: bool
+    cpi_yoy_pct: float
+    cpi_yoy_threshold_pct: float
+    cpi_accel_6m_pct: float
+    cpi_gate_triggered: bool
+    score_power: float
+    single_mode_pct: float
+    top2_mode_pct: float
+
+
 class ModelPortfolioMetrics(BaseModel):
     sortino: float
     sharpe: float
@@ -892,6 +909,7 @@ class ModelPortfolioResponse(BaseModel):
     current_regime_label: str
     last_event: ModelPortfolioEvent | None = None
     asset_diagnostics: list[ModelPortfolioAssetDiagnostic]
+    allocation_gate: ModelPortfolioAllocationGate | None = None
     metrics_2008_2026: ModelPortfolioMetrics
     metrics_2015_2026: ModelPortfolioMetrics
     metrics_2008_2016: ModelPortfolioMetrics
