@@ -1721,7 +1721,7 @@ export default function ModelPortfolioTab() {
         {/* Asset Legend */}
         <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-0.5 w-4 bg-emerald-500 inline-block" /> Model Portfolio (Stage 12 Gated Top-2)
+            <span className="h-0.5 w-4 bg-emerald-500 inline-block" /> Model Portfolio (Stage 13 Gated Top-2 + DSV Floor)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rotate-45 bg-rose-500 inline-block" /> Trailing -10% Stop Exit ({data.stop_loss_events_count})
@@ -2170,7 +2170,7 @@ export default function ModelPortfolioTab() {
             ),
           },
           {
-            title: "Stage 12 Gated Top-2 (`Pair126_0.10+CPI3Acc`)",
+            title: "Stage 12–13: Gated Top-2 + 0.75× DSV Floor",
             body: (
               <>
                 On top of the Stage 10 stack (<strong>RSP/GLD/TLT + XLE Cash-only fallback</strong>,
@@ -2179,10 +2179,11 @@ export default function ModelPortfolioTab() {
                 <strong>top 2 positive core ETFs</strong> (weighted by <code>(score − 0.08)²</code>,
                 correlation-adjusted vol target) whenever their <strong>126d EWMA correlation ≤ +0.10</strong>{" "}
                 and inflation isn&apos;t both <strong>&gt;3% YoY &amp; accelerating</strong> (6m change &gt; 0).
-                Otherwise it stays concentrated in <strong>#1</strong> (<strong>60.5% SINGLE / 39.5% TOP-2</strong>{" "}
-                historically), lifting Sortino from <strong>1.708 → 1.949</strong> (<code>p=0.015</code>),
-                cutting MaxDD (<strong>-20.0% → -17.6%</strong>), and keeping{" "}
-                <strong>2022 (+11.0%)</strong> &amp; <strong>2026 (+16.6%)</strong> positive.
+                Stage 13 adds a zero-refit downside-vol seatbelt:{" "}
+                <code>dsv = max(pred_dsv, 0.75 × max(rdsv_21, rdsv_63))</code>, lifting Sortino
+                to <strong>1.975</strong> (<code>1.295</code> Sharpe, MaxDD{" "}
+                <strong>-17.4%</strong>, <strong>2022 +20.5%</strong>,{" "}
+                <strong>2026 +12.9%</strong>) while cutting turnover to <strong>19.2×</strong>.
               </>
             ),
           },
@@ -2191,10 +2192,10 @@ export default function ModelPortfolioTab() {
             body: (
               <>
                 Every step is strictly causal (lag=1d, PIT macro lags, 5 bps cost + 100 bps margin
-                spread), but selecting rules across 12 stages on 2008–2026 creates selection bias.
-                In <strong>SINGLE</strong> mode the portfolio still carries full single-asset gap
-                risk (<code>-15.46%</code> worst day on Jan 30, 2026 vs <code>-8.03%</code> always-Top-2),
-                and adding 21d extra CPI lag trims Sortino (<code>1.949 → 1.890</code>). Treat{" "}
+                spread), but selecting rules across 13 stages on 2008–2026 creates selection bias.
+                In <strong>SINGLE</strong> mode the portfolio still carries single-asset gap risk
+                (<code>-14.71%</code> worst day on Jan 30, 2026 vs <code>-8.03%</code> always-Top-2),
+                and adding 21d extra CPI lag trims Sortino slightly. Treat{" "}
                 <strong>~1.0–1.4 Sortino</strong> and <strong>-20% to -26% MaxDD</strong> as realistic
                 live expectations.
               </>
@@ -2208,11 +2209,11 @@ export default function ModelPortfolioTab() {
                 (leading signal check — healthy <code>&gt; +0.01</code>; watch if flat; review
                 if negative for 1–2Y), <strong>DSV Calib</strong> (realized ÷ predicted
                 downside vol — healthy <code>0.65×–1.35×</code>; above <code>1.35×</code>{" "}
-                means the risk model under-estimates vol, e.g. GLD <code>1.83×</code>),{" "}
+                means the risk model under-estimates vol),{" "}
                 <strong>|z| &gt; 3</strong> (% of macro features in 5Y extremes —{" "}
                 <code>&lt; 5%</code> normal), and <strong>2Y Sortino / Shadow P&amp;L</strong>{" "}
-                (compare Stage 12 vs Stage 10 &amp; EW-3). Offline ML weights refit quarterly
-                (~63d); avoid re-tuning policy thresholds after a single bad month.
+                (compare live vs Stage 10 &amp; EW-3). Offline ML weights refit quarterly
+                (~63d); the 0.75× DSV floor needs no refit.
               </>
             ),
           },

@@ -378,19 +378,28 @@ def main() -> int:
     ssm_dsv = s6["ssm_dsv"]
     scores_all = p_s6.rename(columns={"SPY": "RSP"}).reindex(grid).copy()
     scores_all["XLE"] = xle_macro_score
-    dsv_all = ssm_dsv.rename(columns={"SPY": "RSP"}).reindex(grid).copy()
-    dsv_all["XLE"] = xle_dsv
+    dsv_raw = ssm_dsv.rename(columns={"SPY": "RSP"}).reindex(grid).copy()
+    dsv_raw["XLE"] = xle_dsv
 
-    # Stage 10 baseline reference (Single L0<=1)
+    # Stage 13 safety floor: never assume downside vol < 0.75 * max(EWMA21, EWMA63) realized DSV
+    DSV_FLOOR_MULT = 0.75
+    dsv_all = dsv_raw.copy()
+    for sym in ["RSP", "GLD", "TLT", "XLE"]:
+        dn_s = np.minimum(rets_all[sym].fillna(0.0) - cash_ret.fillna(0.0), 0.0)
+        rdsv_21 = (dn_s.ewm(span=21, min_periods=10).std() * math.sqrt(252.0) * math.sqrt(2.0)).clip(lower=0.035)
+        rdsv_63 = (dn_s.ewm(span=63, min_periods=21).std() * math.sqrt(252.0) * math.sqrt(2.0)).clip(lower=0.035)
+        dsv_all[sym] = np.maximum(dsv_raw[sym], DSV_FLOOR_MULT * np.maximum(rdsv_21, rdsv_63))
+
+    # Stage 10 baseline reference (Single L0<=1, raw DSV)
     rb_s10 = simulate_multi_asset_hyst60(
-        scores_all, dsv_all, rets_all, cash_ret, X_full, pe50_map, rets["SPY"],
+        scores_all, dsv_raw, rets_all, cash_ret, X_full, pe50_map, rets["SPY"],
         extra_cols=["XLE"], mode="cash_fallback",
         dd_window=252, dd_budget=0.145, dd_stop_frac=0.88, dd_release_frac=0.60,
         dd_cooldown=4, base_interval=21, pe_span=0.30, stop_loss_pct=0.10,
         stop_cooldown=10, return_events=False,
     )
 
-    # Production Champion (Stage 12): Pair126_0.10+CPI3Acc Gated Top-2 on top of Stage 10 stack
+    # Production Champion (Stage 13): Stage 12 Pair126_0.10+CPI3Acc + 0.75x realized DSV safety floor
     PAIR_CORR_WIN = 126
     PAIR_CORR_THR = 0.10
     CPI_YOY_THR = 0.03
@@ -740,14 +749,14 @@ def main() -> int:
     )
 
     bundle = {
-        "model_name": "RSP + PE_50 Macro Model Portfolio (Stage 12 Gated Top-2)",
-        "model_version": "stage12-rsp-pe50-trail10-hyst60-xle-pair126-cpi3acc-v1",
+        "model_name": "RSP + PE_50 Macro Model Portfolio (Stage 13 Gated Top-2 + DSV Floor)",
+        "model_version": "stage13-rsp-pe50-trail10-hyst60-xle-pair126-cpi3acc-dsv75-v1",
         "universe": ["RSP", "GLD", "TLT", "XLE", "Cash"],
         "as_of_date": as_of_iso,
         "valid_from_date": as_of_iso,
         "last_scheduled_rebalance": last_sched,
         "next_scheduled_rebalance": next_sched,
-        "rebalance_rule": "Monthly (21d) + Gated Top-2 (126d corr ≤ 0.10 & not CPI>3%↑) + -10% trail stop (10d cd) + DD brake (-12.76% / -8.70%) + XLE fallback (≤1.5×)",
+        "rebalance_rule": "Monthly (21d) + Gated Top-2 (126d corr ≤ 0.10 & not CPI>3%↑) + 0.75× DSV floor + -10% trail stop (10d cd) + DD brake (-12.76% / -8.70%) + XLE fallback (≤1.5×)",
         "execution_assumptions": "Strict lag=1d, 5 bps one-way ETF cost, 100 bps/yr margin borrow spread over 3M T-bill rate (DTB3), max 2.0x gross / 1.5x XLE fallback",
         "current_weights_pct": {k: round(v * 100.0, 1) for k, v in cur_weights.items()},
         "current_gross_leverage": round(cur_risk, 3),

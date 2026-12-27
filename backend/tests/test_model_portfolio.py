@@ -71,8 +71,8 @@ def test_build_model_portfolio_fresh_and_stale(tmp_path: Path):
     assert fresh.active_trailing_stops.dd_brake_active is True
     assert len(fresh.active_trailing_stops.reference_levels) == 4
     assert len(fresh.asset_diagnostics) == 4
-    assert fresh.metrics_2008_2026.sortino >= 1.90
-    assert fresh.metrics_2008_2026.max_dd_pct >= -18.5
+    assert fresh.metrics_2008_2026.sortino >= 1.95
+    assert fresh.metrics_2008_2026.max_dd_pct >= -18.0
     assert "stage10_single" in fresh.benchmarks_2008_2026
     assert round(sum(fresh.current_weights_pct.values()), 1) == 100.0
 
@@ -102,7 +102,7 @@ def test_model_portfolio_api_and_admin_lockdown(tmp_path: Path, monkeypatch):
     resp = client.get("/api/model-portfolio/overview")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["model_version"] == "stage12-rsp-pe50-trail10-hyst60-xle-pair126-cpi3acc-v1"
+    assert body["model_version"] == "stage13-rsp-pe50-trail10-hyst60-xle-pair126-cpi3acc-dsv75-v1"
     assert body["allocation_gate"]["rule_name"] == "Pair126_0.10+CPI3Acc"
     assert "drift_monitor" in body and len(body["drift_monitor"]["signals"]) == 4
     assert "history" in body and len(body["history"]) > 4000
