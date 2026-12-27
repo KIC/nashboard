@@ -2101,7 +2101,7 @@ export default function ModelPortfolioTab() {
                       </div>
                       <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
                         <div className="rounded border border-slate-200 dark:border-slate-800 px-2 py-1.5">
-                          <div className="text-[10px] text-slate-500 font-sans">Stage 12 (Live)</div>
+                          <div className="text-[10px] text-slate-500 font-sans">Stage 13 (Live)</div>
                           <div className="font-bold text-emerald-600 dark:text-emerald-400">
                             {fmtSignedPct(dm.shadow_252d.stage12_ret_pct, 1)}
                           </div>

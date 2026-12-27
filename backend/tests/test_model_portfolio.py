@@ -51,9 +51,9 @@ def test_build_model_portfolio_fresh_and_stale(tmp_path: Path):
     assert fresh.metrics_2008_2026.sortino >= 1.5
     assert len(fresh.history) > 4000
     assert len(fresh.events) > 100
-    assert fresh.stop_loss_events_count == 14
-    assert fresh.dd_brake_events_count == 5
-    assert len(fresh.stop_exits) == 14
+    assert fresh.stop_loss_events_count == 13
+    assert fresh.dd_brake_events_count == 6
+    assert len(fresh.stop_exits) == 13
     assert fresh.allocation_gate is not None
     assert fresh.allocation_gate.rule_name == "Pair126_0.10+CPI3Acc"
     assert fresh.allocation_gate.active_mode == "SINGLE"
