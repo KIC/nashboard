@@ -78,6 +78,7 @@ See `.env.example` for template keys (never commit or inspect `.env` in logs):
 
 ## Persistence & Backups (`./data:/app/data`)
 - `./data/nashboard.db` (+ `-wal` / `-shm`) is bind-mounted on the host. Back up safely using SQLite's online backup (`sqlite3 data/nashboard.db ".backup 'backup.db'"`).
+- `backupdb.sh` creates an integrity-checked `VACUUM INTO` snapshot (retaining 10 local copies), compresses (`zstd` preferred, `gzip` fallback), encrypts (`age` public key via `DB_BACKUP_AGE_RECIPIENT` preferred, or `openssl` AES-256-CBC PBKDF2 via `DB_BACKUP_PASSPHRASE`), verifies `gh` is installed, and overwrites a single release asset (`GH_BACKUP_TAG`, default `db-backup-latest`) via `gh release upload --clobber` using `GH_TOKEN` from `.env` (no SSH key needed).
 
 ## Docker & Production CI/CD
 - **Local build & run**: `docker compose up --build -d` (listens on `8000`).
