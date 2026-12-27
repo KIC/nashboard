@@ -19,6 +19,7 @@ Tab 6 (**Model Portfolio**, placed right before **Conspiratorial**) exposes the 
   - Interactive SVG equity + stacked allocation (incl. `XLE` orange sleeve) + drawdown chart (`1Y/3Y/5Y/10Y/MAX`, Log/Linear, benchmark toggles, bold labeled `STOP <ASSET>` trailing-stop exit markers & vertical drop lines, `-12.76%` stop & `-8.70%` release lines in drawdown strip, and 14-exit summary strip).
   - **How to Implement** 5-step educational checklist (`RSP/GLD/TLT/XLE/SGOV`, leverage cap `2.0×` gross / `1.5×` `XLE`, `21d` cadence + Gated Top-2 rule, `-10%` close-based trailing stop & `10d` cooldown, DD brake hysteresis `-12.76% / -8.70%`, next-open execution).
   - Filterable full-width Rebalancing Events Log.
+  - Collapsed-by-default **Model Drift & Refit Monitor** right above `ChartGuideCard` (`drift_monitor`, `~+3.7 KB` gz): 4-layer status scorecard (matured 252d OOS Rank IC, realized/predicted DSV calibration ratio, `|z|>3` covariate shift across 353 features, 2Y Sortino / 1Y MaxDD / stops), 2 inline SVG sparklines, per-asset IC & DSV table, 1Y shadow comparison (`Stage 12` vs `Stage 10` vs `EW-3`), and top feature outliers.
   - `ChartGuideCard` with Stage 12 rules, gap-risk/CPI-lag caveats, and production upgrade roadmap.
 
 ## Strategy Summary (Stage 12, `2008–2026`, `5 bps + 100 bps borrow`, `lag=1d`)

@@ -60,6 +60,11 @@ def test_build_model_portfolio_fresh_and_stale(tmp_path: Path):
     assert fresh.allocation_gate.pair_corr_triggered is True
     assert fresh.allocation_gate.cpi_gate_triggered is False
     assert fresh.allocation_gate.pair_symbols == ["RSP", "GLD"]
+    assert fresh.drift_monitor is not None
+    assert fresh.drift_monitor.overall_status in ("healthy", "warning", "critical")
+    assert len(fresh.drift_monitor.signals) == 4
+    assert len(fresh.drift_monitor.per_asset_metrics) == 4
+    assert len(fresh.drift_monitor.series) >= 100
     assert fresh.active_trailing_stops is not None
     assert fresh.active_trailing_stops.stop_loss_pct == 10.0
     assert fresh.active_trailing_stops.dd_brake_release_pct == 8.7
@@ -99,6 +104,7 @@ def test_model_portfolio_api_and_admin_lockdown(tmp_path: Path, monkeypatch):
     body = resp.json()
     assert body["model_version"] == "stage12-rsp-pe50-trail10-hyst60-xle-pair126-cpi3acc-v1"
     assert body["allocation_gate"]["rule_name"] == "Pair126_0.10+CPI3Acc"
+    assert "drift_monitor" in body and len(body["drift_monitor"]["signals"]) == 4
     assert "history" in body and len(body["history"]) > 4000
     assert "events" in body and len(body["events"]) > 100
     assert "data_sources" in body and len(body["data_sources"]) >= 20

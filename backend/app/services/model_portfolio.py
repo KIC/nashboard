@@ -215,6 +215,7 @@ def build_model_portfolio_response(
         dd_brake_events_count=raw.get("dd_brake_events_count", 0),
         active_trailing_stops=raw.get("active_trailing_stops"),
         stop_exits=raw.get("stop_exits", []),
+        drift_monitor=raw.get("drift_monitor"),
         has_stale_data=has_stale,
         stale_count=len(stale_sources),
         staleness_severity=severity,
