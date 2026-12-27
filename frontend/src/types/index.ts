@@ -870,6 +870,77 @@ export interface ModelPortfolioActiveTrailingStops {
   reference_levels: ModelPortfolioStopReferenceLevel[];
 }
 
+export interface ModelPortfolioAllocationGate {
+  rule_name: string;
+  active_mode: "SINGLE" | "TOP2";
+  reason: string;
+  pair_symbols: string[];
+  pair_corr_126: number;
+  pair_corr_threshold: number;
+  pair_corr_triggered: boolean;
+  cpi_yoy_pct: number;
+  cpi_yoy_threshold_pct: number;
+  cpi_accel_6m_pct: number;
+  cpi_gate_triggered: boolean;
+  score_power: number;
+  single_mode_pct: number;
+  top2_mode_pct: number;
+}
+
+export type DriftStatus = "healthy" | "warning" | "critical";
+
+export interface ModelPortfolioDriftSignal {
+  key: string;
+  label: string;
+  value: string;
+  detail: string;
+  healthy_band: string;
+  status: DriftStatus;
+}
+
+export interface ModelPortfolioDriftAssetMetric {
+  symbol: string;
+  ic_126: number | null;
+  ic_252: number | null;
+  ic_full: number | null;
+  dsv_ratio_252: number;
+  dsv_status: DriftStatus;
+}
+
+export interface ModelPortfolioExtremeFeature {
+  feature: string;
+  z_score: number;
+}
+
+export interface ModelPortfolioDriftShadow {
+  stage12_ret_pct: number;
+  stage10_ret_pct: number;
+  ew3_ret_pct: number;
+  stage12_dd_pct: number;
+  stage10_dd_pct: number;
+  ew3_dd_pct: number;
+  stops_1y: number;
+}
+
+export interface ModelPortfolioDriftPoint {
+  day: string;
+  ic_252_mean: number | null;
+  dsv_ratio_252: number | null;
+  sortino_504: number | null;
+  extreme_feat_pct: number | null;
+}
+
+export interface ModelPortfolioDriftMonitor {
+  overall_status: DriftStatus;
+  as_of_date: string;
+  refit_cadence_note: string;
+  signals: ModelPortfolioDriftSignal[];
+  per_asset_metrics: ModelPortfolioDriftAssetMetric[];
+  extreme_features: ModelPortfolioExtremeFeature[];
+  shadow_252d: ModelPortfolioDriftShadow;
+  series: ModelPortfolioDriftPoint[];
+}
+
 export interface ModelPortfolioResponse {
   model_name: string;
   model_version: string;
@@ -888,6 +959,7 @@ export interface ModelPortfolioResponse {
   current_regime_label: string;
   last_event: ModelPortfolioEvent | null;
   asset_diagnostics: ModelPortfolioAssetDiagnostic[];
+  allocation_gate?: ModelPortfolioAllocationGate | null;
   metrics_2008_2026: ModelPortfolioMetrics;
   metrics_2015_2026: ModelPortfolioMetrics;
   metrics_2008_2016: ModelPortfolioMetrics;
@@ -899,6 +971,7 @@ export interface ModelPortfolioResponse {
   dd_brake_events_count: number;
   active_trailing_stops: ModelPortfolioActiveTrailingStops | null;
   stop_exits: ModelPortfolioStopExit[];
+  drift_monitor?: ModelPortfolioDriftMonitor | null;
   has_stale_data: boolean;
   stale_count: number;
   staleness_severity: "fresh" | "warning" | "critical";

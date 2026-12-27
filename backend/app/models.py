@@ -758,6 +758,23 @@ class ModelPortfolioAssetDiagnostic(BaseModel):
     pred_downside_vol_pct: float
 
 
+class ModelPortfolioAllocationGate(BaseModel):
+    rule_name: str
+    active_mode: Literal["SINGLE", "TOP2"]
+    reason: str
+    pair_symbols: list[str]
+    pair_corr_126: float
+    pair_corr_threshold: float
+    pair_corr_triggered: bool
+    cpi_yoy_pct: float
+    cpi_yoy_threshold_pct: float
+    cpi_accel_6m_pct: float
+    cpi_gate_triggered: bool
+    score_power: float
+    single_mode_pct: float
+    top2_mode_pct: float
+
+
 class ModelPortfolioMetrics(BaseModel):
     sortino: float
     sharpe: float
@@ -874,6 +891,58 @@ class ModelPortfolioActiveTrailingStops(BaseModel):
     reference_levels: list[ModelPortfolioStopReferenceLevel] = []
 
 
+class ModelPortfolioDriftSignal(BaseModel):
+    key: str
+    label: str
+    value: str
+    detail: str
+    healthy_band: str
+    status: Literal["healthy", "warning", "critical"]
+
+
+class ModelPortfolioDriftAssetMetric(BaseModel):
+    symbol: str
+    ic_126: float | None = None
+    ic_252: float | None = None
+    ic_full: float | None = None
+    dsv_ratio_252: float
+    dsv_status: Literal["healthy", "warning", "critical"]
+
+
+class ModelPortfolioExtremeFeature(BaseModel):
+    feature: str
+    z_score: float
+
+
+class ModelPortfolioDriftShadow(BaseModel):
+    stage12_ret_pct: float
+    stage10_ret_pct: float
+    ew3_ret_pct: float
+    stage12_dd_pct: float
+    stage10_dd_pct: float
+    ew3_dd_pct: float
+    stops_1y: int
+
+
+class ModelPortfolioDriftPoint(BaseModel):
+    day: str
+    ic_252_mean: float | None = None
+    dsv_ratio_252: float | None = None
+    sortino_504: float | None = None
+    extreme_feat_pct: float | None = None
+
+
+class ModelPortfolioDriftMonitor(BaseModel):
+    overall_status: Literal["healthy", "warning", "critical"]
+    as_of_date: str
+    refit_cadence_note: str
+    signals: list[ModelPortfolioDriftSignal]
+    per_asset_metrics: list[ModelPortfolioDriftAssetMetric]
+    extreme_features: list[ModelPortfolioExtremeFeature]
+    shadow_252d: ModelPortfolioDriftShadow
+    series: list[ModelPortfolioDriftPoint]
+
+
 class ModelPortfolioResponse(BaseModel):
     model_name: str
     model_version: str
@@ -892,6 +961,7 @@ class ModelPortfolioResponse(BaseModel):
     current_regime_label: str
     last_event: ModelPortfolioEvent | None = None
     asset_diagnostics: list[ModelPortfolioAssetDiagnostic]
+    allocation_gate: ModelPortfolioAllocationGate | None = None
     metrics_2008_2026: ModelPortfolioMetrics
     metrics_2015_2026: ModelPortfolioMetrics
     metrics_2008_2016: ModelPortfolioMetrics
@@ -903,6 +973,7 @@ class ModelPortfolioResponse(BaseModel):
     dd_brake_events_count: int = 0
     active_trailing_stops: ModelPortfolioActiveTrailingStops | None = None
     stop_exits: list[ModelPortfolioStopExit] = []
+    drift_monitor: ModelPortfolioDriftMonitor | None = None
     has_stale_data: bool
     stale_count: int
     staleness_severity: Literal["fresh", "warning", "critical"]

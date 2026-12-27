@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   BookOpen,
   CheckCircle2,
@@ -15,6 +16,8 @@ import {
 import { api } from "../api/client";
 import { usePrefersDark } from "../hooks/useTheme";
 import type {
+  DriftStatus,
+  ModelPortfolioDriftPoint,
   ModelPortfolioEvent,
   ModelPortfolioEventCategory,
   ModelPortfolioHistoryPoint,
@@ -812,6 +815,114 @@ function ModelPortfolioChart({
   );
 }
 
+function DriftSparkline({
+  points,
+  getVal,
+  title,
+  refLines,
+  color,
+  isDark,
+  fmt,
+}: {
+  points: ModelPortfolioDriftPoint[];
+  getVal: (p: ModelPortfolioDriftPoint) => number | null;
+  title: string;
+  refLines: Array<{ y: number; color: string; label: string }>;
+  color: string;
+  isDark: boolean;
+  fmt: (v: number) => string;
+}) {
+  const valid = points
+    .map((p, idx) => ({ idx, day: p.day, v: getVal(p) }))
+    .filter((d): d is { idx: number; day: string; v: number } => d.v !== null);
+  if (valid.length < 2) {
+    return (
+      <div className="h-28 flex items-center justify-center text-[11px] text-slate-400">
+        Insufficient history
+      </div>
+    );
+  }
+  const W = 440;
+  const H = 104;
+  const PL = 36;
+  const PR = 10;
+  const PT = 14;
+  const PB = 18;
+  const PW = W - PL - PR;
+  const PH = H - PT - PB;
+  const allY = [...valid.map((d) => d.v), ...refLines.map((r) => r.y)];
+  const yMin = Math.min(...allY);
+  const yMax = Math.max(...allY);
+  const pad = Math.max((yMax - yMin) * 0.12, 1e-4);
+  const lo = yMin - pad;
+  const hi = yMax + pad;
+  const xOf = (i: number) => PL + (i / Math.max(points.length - 1, 1)) * PW;
+  const yOf = (v: number) => PT + PH - ((v - lo) / Math.max(hi - lo, 1e-6)) * PH;
+  const path = valid
+    .map((d, k) => `${k === 0 ? "M" : "L"}${xOf(d.idx).toFixed(1)},${yOf(d.v).toFixed(1)}`)
+    .join("");
+  const last = valid[valid.length - 1];
+  const txtCol = isDark ? "#94a3b8" : "#64748b";
+
+  return (
+    <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0f1420] p-2.5">
+      <div className="flex items-center justify-between text-[11px] mb-1">
+        <span className="font-medium text-slate-700 dark:text-slate-200">{title}</span>
+        <span className="font-mono font-semibold" style={{ color }}>
+          {fmt(last.v)}
+        </span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block">
+        {refLines.map((r, i) => (
+          <g key={i}>
+            <line
+              x1={PL}
+              x2={W - PR}
+              y1={yOf(r.y)}
+              y2={yOf(r.y)}
+              stroke={r.color}
+              strokeOpacity="0.55"
+              strokeDasharray="3 3"
+            />
+            <text
+              x={PL - 4}
+              y={yOf(r.y) + 3}
+              textAnchor="end"
+              fontSize="8.5"
+              fill={r.color}
+            >
+              {r.label}
+            </text>
+          </g>
+        ))}
+        <path d={path} fill="none" stroke={color} strokeWidth="1.6" />
+        <circle cx={xOf(last.idx)} cy={yOf(last.v)} r={2.8} fill={color} />
+        <text x={PL} y={H - 4} fontSize="8.5" fill={txtCol}>
+          {valid[0].day.slice(0, 7)}
+        </text>
+        <text x={W - PR} y={H - 4} textAnchor="end" fontSize="8.5" fill={txtCol}>
+          {last.day.slice(0, 7)}
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+const DRIFT_BADGE_STYLE: Record<DriftStatus, { label: string; cls: string }> = {
+  healthy: {
+    label: "Healthy",
+    cls: "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  },
+  warning: {
+    label: "Watch",
+    cls: "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  },
+  critical: {
+    label: "Review",
+    cls: "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+  },
+};
+
 export default function ModelPortfolioTab() {
   const isDark = usePrefersDark();
   const [data, setData] = useState<ModelPortfolioResponse | null>(null);
@@ -821,6 +932,7 @@ export default function ModelPortfolioTab() {
   const [range, setRange] = useState<RangeId>("MAX");
   const [scaleMode, setScaleMode] = useState<"log" | "linear">("log");
   const [showSources, setShowSources] = useState(false);
+  const [showDrift, setShowDrift] = useState(false);
   const [eventFilter, setEventFilter] = useState<EventFilterId>("all");
 
   const [showBenchmarks, setShowBenchmarks] = useState<Record<string, boolean>>({
@@ -952,6 +1064,17 @@ export default function ModelPortfolioTab() {
             <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
               RSP · GLD · TLT · XLE · Cash
             </span>
+            {data.allocation_gate && (
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                  data.allocation_gate.active_mode === "TOP2"
+                    ? "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                    : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                }`}
+              >
+                Gate: {data.allocation_gate.active_mode}
+              </span>
+            )}
             <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
               Trail -10% Stop Active
             </span>
@@ -1123,8 +1246,9 @@ export default function ModelPortfolioTab() {
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                   Valid from <span className="font-mono font-medium">{data.valid_from_date}</span>{" "}
-                  (executed next open). Low PE_50 (ordered) boosts sizing up to 1.30×; high PE_50
-                  (random) cuts to 0.70×. Trailing stop:{" "}
+                  (executed next open). Gated Top-2 holds top 2 positive core ETFs when their 126d
+                  corr ≤ +0.10 and CPI isn&apos;t &gt;3% &amp; rising; otherwise concentrates in #1.
+                  Low PE_50 boosts sizing up to 1.30×; high PE_50 cuts to 0.70×. Trailing stop:{" "}
                   <strong>-{ts ? ts.stop_loss_pct.toFixed(0) : 10}%</strong> from highest close
                   since entry ({ts ? ts.stop_cooldown_days : 10}d cooldown).
                 </p>
@@ -1182,6 +1306,60 @@ export default function ModelPortfolioTab() {
               </div>
             </div>
 
+            {/* Stage 12 Gated Top-2 Status Strip */}
+            {data.allocation_gate && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] px-3 py-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    Stage 12 Gate ({data.allocation_gate.rule_name}):
+                  </span>
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                      data.allocation_gate.active_mode === "TOP2"
+                        ? "border-sky-500/35 bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                        : "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                    }`}
+                  >
+                    {data.allocation_gate.active_mode === "TOP2"
+                      ? "TOP-2 DIVERSIFY"
+                      : "SINGLE FOCUS"}
+                  </span>
+                  <span className="font-mono text-slate-600 dark:text-slate-300">
+                    {data.allocation_gate.pair_symbols.join("/")} 126d corr{" "}
+                    <strong
+                      className={
+                        data.allocation_gate.pair_corr_triggered
+                          ? "text-amber-700 dark:text-amber-300"
+                          : "text-emerald-600 dark:text-emerald-400"
+                      }
+                    >
+                      {data.allocation_gate.pair_corr_126 >= 0 ? "+" : ""}
+                      {data.allocation_gate.pair_corr_126.toFixed(3)}
+                    </strong>{" "}
+                    (max +{data.allocation_gate.pair_corr_threshold.toFixed(2)})
+                  </span>
+                  <span className="font-mono text-slate-600 dark:text-slate-300">
+                    CPI{" "}
+                    <strong
+                      className={
+                        data.allocation_gate.cpi_gate_triggered
+                          ? "text-amber-700 dark:text-amber-300"
+                          : "text-emerald-600 dark:text-emerald-400"
+                      }
+                    >
+                      {data.allocation_gate.cpi_yoy_pct.toFixed(1)}%
+                    </strong>{" "}
+                    (6m accel {data.allocation_gate.cpi_accel_6m_pct >= 0 ? "+" : ""}
+                    {data.allocation_gate.cpi_accel_6m_pct.toFixed(1)}%)
+                  </span>
+                </div>
+                <span className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                  History: {data.allocation_gate.single_mode_pct.toFixed(1)}% SINGLE /{" "}
+                  {data.allocation_gate.top2_mode_pct.toFixed(1)}% TOP-2
+                </span>
+              </div>
+            )}
+
             {/* Unified table */}
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
@@ -1209,9 +1387,15 @@ export default function ModelPortfolioTab() {
                     const isHeldStop = Boolean(
                       ts &&
                         ts.has_active_position &&
-                        ts.active_asset === sym &&
-                        ts.stop_price !== null
+                        pct >= 5.0 &&
+                        sym !== "Cash" &&
+                        (ref?.status_note.startsWith("ACTIVE stop") ||
+                          ts.active_asset === sym)
                     );
+                    const rowStopMatch = ref?.status_note.match(/\$([0-9.]+)/);
+                    const rowPeakMatch = ref?.status_note.match(/peak \$([0-9.]+)/);
+                    const rowStopPx = rowStopMatch ? Number(rowStopMatch[1]) : ts?.stop_price ?? null;
+                    const rowPeakPx = rowPeakMatch ? Number(rowPeakMatch[1]) : ts?.peak_price ?? null;
 
                     return (
                       <tr
@@ -1247,13 +1431,13 @@ export default function ModelPortfolioTab() {
                           {ref ? `$${ref.current_price.toFixed(2)}` : "—"}
                         </td>
                         <td className="py-2.5 pr-3 text-right font-mono whitespace-nowrap">
-                          {isHeldStop && ts ? (
+                          {isHeldStop && rowStopPx !== null ? (
                             <span
                               className="inline-flex items-center rounded-full border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:text-rose-300"
                               title="Active -10% trailing stop from highest regular-session close since entry"
                             >
-                              Active ${ts.stop_price!.toFixed(2)}
-                              {ts.peak_price !== null ? ` ($${ts.peak_price.toFixed(2)})` : ""}
+                              Active ${rowStopPx.toFixed(2)}
+                              {rowPeakPx !== null ? ` ($${rowPeakPx.toFixed(2)})` : ""}
                             </span>
                           ) : (
                             <span className="text-slate-400">—</span>
@@ -1537,7 +1721,7 @@ export default function ModelPortfolioTab() {
         {/* Asset Legend */}
         <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-0.5 w-4 bg-emerald-500 inline-block" /> Model Portfolio (RSP + PE_50 + Trail10% Stop)
+            <span className="h-0.5 w-4 bg-emerald-500 inline-block" /> Model Portfolio (Stage 13 Gated Top-2 + DSV Floor)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rotate-45 bg-rose-500 inline-block" /> Trailing -10% Stop Exit ({data.stop_loss_events_count})
@@ -1697,12 +1881,14 @@ export default function ModelPortfolioTab() {
           </li>
           <li className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] p-3 space-y-1">
             <div className="font-semibold text-slate-900 dark:text-slate-100">
-              3. Monthly Cadence
+              3. Monthly + Gated Top-2
             </div>
             <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-              Re-check target weights every <strong>21 trading days</strong> (next slot:{" "}
+              Re-check every <strong>21 trading days</strong> (next:{" "}
               <span className="font-mono font-semibold">{data.next_scheduled_rebalance}</span>).
-              Ignore tiny daily weight drifts under <strong>8%</strong> to avoid churn.
+              Hold <strong>Top-2</strong> (score²-weighted, corr-scaled) only when 126d corr{" "}
+              <strong>≤ +0.10</strong> and CPI isn&apos;t <strong>&gt;3% &amp; rising</strong>;
+              otherwise hold <strong>#1 only</strong>. Ignore drifts under <strong>8%</strong>.
             </p>
           </li>
           <li className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] p-3 space-y-1">
@@ -1730,6 +1916,244 @@ export default function ModelPortfolioTab() {
         </ol>
       </section>
 
+      {/* Collapsible 4-Layer Drift & Refit Monitor (collapsed by default) */}
+      {data.drift_monitor && (() => {
+        const dm = data.drift_monitor;
+        const badge = DRIFT_BADGE_STYLE[dm.overall_status];
+        const sigMap = new Map(dm.signals.map((s) => [s.key, s]));
+        return (
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowDrift((v) => !v)}
+              className="w-full flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                {showDrift ? (
+                  <ChevronDown className="h-4 w-4 text-slate-500 shrink-0" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" />
+                )}
+                <Activity className="h-4 w-4 text-sky-500 shrink-0" />
+                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Model Drift &amp; Refit Monitor
+                </span>
+                <span
+                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${badge.cls}`}
+                >
+                  {badge.label}
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                  as of {dm.as_of_date}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                <span>
+                  252d IC:{" "}
+                  <strong>{sigMap.get("alpha_ic")?.value ?? "—"}</strong>
+                </span>
+                <span className="opacity-40">·</span>
+                <span>
+                  DSV:{" "}
+                  <strong>{sigMap.get("dsv_calib")?.value ?? "—"}</strong>
+                </span>
+                <span className="opacity-40">·</span>
+                <span>
+                  |z|&gt;3:{" "}
+                  <strong>{sigMap.get("feature_shift")?.value ?? "—"}</strong>
+                </span>
+                <span className="opacity-40">·</span>
+                <span>
+                  2Y SRt:{" "}
+                  <strong>{sigMap.get("realized_pnl")?.value ?? "—"}</strong>
+                </span>
+              </div>
+            </button>
+
+            {showDrift && (
+              <div className="border-t border-slate-200 dark:border-slate-800 p-4 space-y-4">
+                <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  {dm.refit_cadence_note}
+                </p>
+
+                {/* 4-Layer Drift Scorecard */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {dm.signals.map((sig) => {
+                    const st = DRIFT_BADGE_STYLE[sig.status];
+                    return (
+                      <div
+                        key={sig.key}
+                        className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] p-3 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                            {sig.label}
+                          </span>
+                          <span
+                            className={`rounded-full border px-1.5 py-0.5 text-[9.5px] font-bold uppercase ${st.cls}`}
+                          >
+                            {st.label}
+                          </span>
+                        </div>
+                        <div className="text-xl font-bold font-mono text-slate-900 dark:text-slate-100">
+                          {sig.value}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                          {sig.detail}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+                          Healthy: {sig.healthy_band}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Historical Drift Sparklines */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <DriftSparkline
+                    points={dm.series}
+                    getVal={(p) => p.ic_252_mean}
+                    title="Matured 252d OOS Rank IC (Core Mean)"
+                    refLines={[
+                      { y: 0.03, color: "#10b981", label: "+.03" },
+                      { y: 0.0, color: "#f43f5e", label: "0.00" },
+                    ]}
+                    color={isDark ? "#38bdf8" : "#0284c7"}
+                    isDark={isDark}
+                    fmt={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(3)}`}
+                  />
+                  <DriftSparkline
+                    points={dm.series}
+                    getVal={(p) => p.sortino_504}
+                    title="Rolling 2Y (504d) Net Sortino"
+                    refLines={[
+                      { y: 1.0, color: "#10b981", label: "1.0" },
+                      { y: 0.0, color: "#f43f5e", label: "0.0" },
+                    ]}
+                    color={isDark ? "#34d399" : "#059669"}
+                    isDark={isDark}
+                    fmt={(v) => v.toFixed(2)}
+                  />
+                </div>
+
+                {/* Per-Asset IC/DSV + 1Y Shadow Comparison */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0f1420] p-3 overflow-x-auto">
+                    <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 mb-2">
+                      Per-Asset Alpha IC &amp; DSV Calibration
+                    </div>
+                    <table className="w-full text-[11px] font-mono">
+                      <thead>
+                        <tr className="text-left text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                          <th className="py-1 pr-2 font-medium">Asset</th>
+                          <th className="py-1 pr-2 font-medium text-right">126d IC</th>
+                          <th className="py-1 pr-2 font-medium text-right">252d IC</th>
+                          <th className="py-1 pr-2 font-medium text-right">Full IC</th>
+                          <th className="py-1 font-medium text-right">DSV Ratio</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                        {dm.per_asset_metrics.map((row) => (
+                          <tr key={row.symbol}>
+                            <td className="py-1.5 pr-2 font-semibold text-slate-800 dark:text-slate-200">
+                              {row.symbol}
+                            </td>
+                            <td className="py-1.5 pr-2 text-right text-slate-700 dark:text-slate-300">
+                              {row.ic_126 !== null ? `${row.ic_126 >= 0 ? "+" : ""}${row.ic_126.toFixed(3)}` : "—"}
+                            </td>
+                            <td
+                              className={`py-1.5 pr-2 text-right font-semibold ${
+                                row.ic_252 === null
+                                  ? "text-slate-400"
+                                  : row.ic_252 >= 0
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-rose-600 dark:text-rose-400"
+                              }`}
+                            >
+                              {row.ic_252 !== null ? `${row.ic_252 >= 0 ? "+" : ""}${row.ic_252.toFixed(3)}` : "—"}
+                            </td>
+                            <td className="py-1.5 pr-2 text-right text-slate-500 dark:text-slate-400">
+                              {row.ic_full !== null ? `${row.ic_full >= 0 ? "+" : ""}${row.ic_full.toFixed(3)}` : "—"}
+                            </td>
+                            <td
+                              className={`py-1.5 text-right font-semibold ${
+                                row.dsv_status === "healthy"
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : row.dsv_status === "warning"
+                                  ? "text-amber-600 dark:text-amber-400"
+                                  : "text-rose-600 dark:text-rose-400"
+                              }`}
+                            >
+                              {row.dsv_ratio_252.toFixed(2)}×
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0f1420] p-3 space-y-3">
+                    <div>
+                      <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
+                        Trailing 252d Shadow Comparison
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+                        <div className="rounded border border-slate-200 dark:border-slate-800 px-2 py-1.5">
+                          <div className="text-[10px] text-slate-500 font-sans">Stage 13 (Live)</div>
+                          <div className="font-bold text-emerald-600 dark:text-emerald-400">
+                            {fmtSignedPct(dm.shadow_252d.stage12_ret_pct, 1)}
+                          </div>
+                          <div className="text-[10px] text-slate-400">DD {dm.shadow_252d.stage12_dd_pct.toFixed(1)}%</div>
+                        </div>
+                        <div className="rounded border border-slate-200 dark:border-slate-800 px-2 py-1.5">
+                          <div className="text-[10px] text-slate-500 font-sans">Stage 10 (Single)</div>
+                          <div className="font-bold text-slate-800 dark:text-slate-200">
+                            {fmtSignedPct(dm.shadow_252d.stage10_ret_pct, 1)}
+                          </div>
+                          <div className="text-[10px] text-slate-400">DD {dm.shadow_252d.stage10_dd_pct.toFixed(1)}%</div>
+                        </div>
+                        <div className="rounded border border-slate-200 dark:border-slate-800 px-2 py-1.5">
+                          <div className="text-[10px] text-slate-500 font-sans">EW-3 Bench</div>
+                          <div className="font-bold text-slate-800 dark:text-slate-200">
+                            {fmtSignedPct(dm.shadow_252d.ew3_ret_pct, 1)}
+                          </div>
+                          <div className="text-[10px] text-slate-400">DD {dm.shadow_252d.ew3_dd_pct.toFixed(1)}%</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {dm.extreme_features.length > 0 && (
+                      <div>
+                        <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
+                          Largest Current Feature Outliers (vs 5Y rolling)
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {dm.extreme_features.map((ef) => (
+                            <span
+                              key={ef.feature}
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-mono ${
+                                Math.abs(ef.z_score) > 3
+                                  ? "border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                                  : "border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300"
+                              }`}
+                            >
+                              {ef.feature}: {ef.z_score >= 0 ? "+" : ""}
+                              {ef.z_score.toFixed(2)}σ
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
+
       <ChartGuideCard
         sections={[
           {
@@ -1746,17 +2170,20 @@ export default function ModelPortfolioTab() {
             ),
           },
           {
-            title: "Why Trailing -10% Stop Beat 1.2σ & Drift Triggers",
+            title: "Stage 12–13: Gated Top-2 + 0.75× DSV Floor",
             body: (
               <>
-                On macro swing signals, <strong>1.2σ moves (1.24 Sortino)</strong>,{" "}
-                <strong>weight-drift (1.30–1.37)</strong>, <strong>asset-flip (1.20)</strong>,
-                and tight stops (<strong>-5% / -7%</strong>) all whipsaw and raise turnover.
-                Only the wide <strong>-10% trailing stop (10d cooldown)</strong> fired cleanly
-                (10 crash events in 19 years), lifting Sortino by +0.064 (p=0.002 vs monthly base).
-                Stage 9 added DD-brake hysteresis (<strong>stop -12.76% / release -8.70%</strong>),
-                cutting DD-brake whipsaws from 10 to 4 and lifting Sortino to{" "}
-                <strong>1.685</strong> (MaxDD <strong>-20.0%</strong>).
+                On top of the Stage 10 stack (<strong>RSP/GLD/TLT + XLE Cash-only fallback</strong>,
+                PE_50, <strong>-10%</strong> trailing stop, DD brake{" "}
+                <strong>-12.76% / -8.70%</strong>), Stage 12 shares risk across the{" "}
+                <strong>top 2 positive core ETFs</strong> (weighted by <code>(score − 0.08)²</code>,
+                correlation-adjusted vol target) whenever their <strong>126d EWMA correlation ≤ +0.10</strong>{" "}
+                and inflation isn&apos;t both <strong>&gt;3% YoY &amp; accelerating</strong> (6m change &gt; 0).
+                Stage 13 adds a zero-refit downside-vol seatbelt:{" "}
+                <code>dsv = max(pred_dsv, 0.75 × max(rdsv_21, rdsv_63))</code>, lifting Sortino
+                to <strong>1.975</strong> (<code>1.295</code> Sharpe, MaxDD{" "}
+                <strong>-17.4%</strong>, <strong>2022 +20.5%</strong>,{" "}
+                <strong>2026 +12.9%</strong>) while cutting turnover to <strong>19.2×</strong>.
               </>
             ),
           },
@@ -1764,12 +2191,29 @@ export default function ModelPortfolioTab() {
             title: "Honest Backtest Caveat (Not Financial Advice)",
             body: (
               <>
-                Although every step is strictly causal (lag=1d, PIT macro lags, 5 bps cost +
-                100 bps margin spread), selecting winning features and rules over 10 stages on
-                2008–2026 creates selection bias. Treat <strong>1.71 Sortino / -20.0% DD</strong>{" "}
-                as an upper bound (adding XLE fallback had <code>p=0.33</code> vs 4-asset base,
-                targeted at 2022-style stagflation); realistic live expectations are{" "}
-                <strong>~1.0–1.3 Sortino</strong> and <strong>-20% to -26% MaxDD</strong>.
+                Every step is strictly causal (lag=1d, PIT macro lags, 5 bps cost + 100 bps margin
+                spread), but selecting rules across 13 stages on 2008–2026 creates selection bias.
+                In <strong>SINGLE</strong> mode the portfolio still carries single-asset gap risk
+                (<code>-14.71%</code> worst day on Jan 30, 2026 vs <code>-8.03%</code> always-Top-2),
+                and adding 21d extra CPI lag trims Sortino slightly. Treat{" "}
+                <strong>~1.0–1.4 Sortino</strong> and <strong>-20% to -26% MaxDD</strong> as realistic
+                live expectations.
+              </>
+            ),
+          },
+          {
+            title: "How to Read the Drift & Refit Monitor",
+            body: (
+              <>
+                Checks 4 layers before acting on a drawdown: <strong>252d Rank IC</strong>{" "}
+                (leading signal check — healthy <code>&gt; +0.01</code>; watch if flat; review
+                if negative for 1–2Y), <strong>DSV Calib</strong> (realized ÷ predicted
+                downside vol — healthy <code>0.65×–1.35×</code>; above <code>1.35×</code>{" "}
+                means the risk model under-estimates vol),{" "}
+                <strong>|z| &gt; 3</strong> (% of macro features in 5Y extremes —{" "}
+                <code>&lt; 5%</code> normal), and <strong>2Y Sortino / Shadow P&amp;L</strong>{" "}
+                (compare live vs Stage 10 &amp; EW-3). Offline ML weights refit quarterly
+                (~63d); the 0.75× DSV floor needs no refit.
               </>
             ),
           },
