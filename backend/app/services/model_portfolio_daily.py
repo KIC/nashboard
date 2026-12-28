@@ -38,6 +38,16 @@ import yfinance as yf
 
 from app.config import Settings
 from app.db import get_conn
+from app.services.kalman_cone import compute_single_kalman_h21_features
+from app.services.kalman_sector_risk import (
+    CYCLICAL_SECTORS as _CYCLICAL_SECTORS,
+)
+from app.services.kalman_sector_risk import (
+    DEFENSIVE_SECTORS as _DEFENSIVE_SECTORS,
+)
+from app.services.kalman_sector_risk import (
+    compute_multi_dcc_kalman_features,
+)
 from app.services.model_portfolio import clear_model_portfolio_cache
 from app.services.model_portfolio_np import (
     DEFAULT_WEIGHTS_PATH,
@@ -475,8 +485,173 @@ def _load_vx_features_from_db(db_path: Path, grid: pd.DatetimeIndex) -> pd.DataF
     return out
 
 
-_CYCLICAL_SECTORS = ["Information Technology", "Consumer Discretionary", "Industrials", "Financials"]
-_DEFENSIVE_SECTORS = ["Consumer Staples", "Utilities", "Health Care"]
+def _load_sector_returns_for_kalman(db_path: Path, end_date: pd.Timestamp) -> pd.DataFrame:
+    """Aggregate daily 11-sector equal-weight returns directly in SQLite (fast full history)."""
+    sql = """
+        WITH ordered_bars AS (
+            SELECT
+                b.symbol,
+                b.bar_date,
+                b.close,
+                LAG(b.close) OVER (PARTITION BY b.symbol ORDER BY b.bar_date) AS prev_close,
+                c.sector
+            FROM sp500_daily_bars b
+            JOIN sp500_constituents c ON c.symbol = b.symbol
+            WHERE c.is_active = 1 AND b.close > 0 AND b.bar_date <= ?
+        )
+        SELECT
+            sector,
+            bar_date,
+            AVG(
+                CASE
+                    WHEN prev_close IS NOT NULL AND prev_close > 0
+                    THEN MAX(-0.5, MIN(0.5, (close - prev_close) / prev_close))
+                    ELSE NULL
+                END
+            ) AS avg_ret
+        FROM ordered_bars
+        GROUP BY sector, bar_date
+        ORDER BY bar_date ASC, sector ASC
+    """
+    with get_conn(db_path) as conn:
+        rows = conn.execute(sql, (end_date.strftime("%Y-%m-%d"),)).fetchall()
+    if not rows:
+        return pd.DataFrame()
+    df = pd.DataFrame(
+        [(r["bar_date"], r["sector"], r["avg_ret"]) for r in rows],
+        columns=["bar_date", "sector", "avg_ret"],
+    )
+    df["bar_date"] = pd.to_datetime(df["bar_date"])
+    return df.pivot(index="bar_date", columns="sector", values="avg_ret").sort_index()
+
+
+def _load_spy_hl_from_market_bars(db_path: Path, dates: pd.DatetimeIndex) -> tuple[pd.Series, pd.Series]:
+    """Fetch SPY High/Low from `market_bars` for Parkinson range in single-asset Kalman."""
+    empty = pd.Series(np.nan, index=dates, dtype=float)
+    try:
+        with get_conn(db_path) as conn:
+            rows = conn.execute(
+                "SELECT bar_date, high, low FROM market_bars WHERE symbol = 'SPY' ORDER BY bar_date ASC"
+            ).fetchall()
+    except Exception:  # noqa: BLE001
+        return empty, empty
+    if not rows:
+        return empty, empty
+    mb = pd.DataFrame(
+        [(r["bar_date"], float(r["high"]), float(r["low"])) for r in rows],
+        columns=["bar_date", "high", "low"],
+    )
+    mb["bar_date"] = pd.to_datetime(mb["bar_date"])
+    mb = mb.drop_duplicates(subset=["bar_date"], keep="last").set_index("bar_date").sort_index()
+    return mb["high"].reindex(dates), mb["low"].reindex(dates)
+
+
+def _load_live_kalman_features(
+    db_path: Path,
+    grid: pd.DatetimeIndex,
+    spy_px: pd.Series,
+    vix: pd.Series,
+    cor1m: pd.Series,
+    *,
+    single_eval_start: str = "2021-01-04",
+) -> pd.DataFrame:
+    """Keep expanding-OOS `kalman_oos_history.csv.gz` bit-exact and append live DRY tail rows.
+
+    Reuses `kalman_sector_risk.compute_multi_dcc_kalman_features` and
+    `kalman_cone.compute_single_kalman_h21_features` directly with zero duplicated math.
+    """
+    if not KALMAN_OOS_HIST_PATH.exists():
+        return pd.DataFrame(index=grid)
+
+    df_hist = pd.read_csv(KALMAN_OOS_HIST_PATH, index_col=0, parse_dates=True).sort_index()
+    last_oos_dt = df_hist.index.max()
+    kf_df = df_hist
+
+    if not grid.empty and grid[-1] > last_oos_dt:
+        try:
+            sec_ret = _load_sector_returns_for_kalman(db_path, grid[-1])
+            df_multi = compute_multi_dcc_kalman_features(sec_ret) if not sec_ret.empty else None
+            if df_multi is not None and not df_multi.empty:
+                tail_parts = [df_multi]
+                dates = df_multi.index
+                ann = math.sqrt(252.0)
+                eval_s = np.asarray(dates >= pd.Timestamp(single_eval_start), dtype=bool)
+                s_cols: dict[str, Any] = {}
+
+                # 1. SPY single-asset h=21 Kalman-Net (using market_bars High/Low when available)
+                sp_c = spy_px.reindex(dates).ffill().bfill()
+                if sp_c.notna().all() and len(sp_c) >= 30:
+                    sp_h_mb, sp_l_mb = _load_spy_hl_from_market_bars(db_path, dates)
+                    sp_h = sp_h_mb.fillna(sp_c)
+                    sp_l = sp_l_mb.fillna(sp_c)
+                    spy_out = compute_single_kalman_h21_features(
+                        sp_c.to_numpy(dtype=np.float64),
+                        sp_h.to_numpy(dtype=np.float64),
+                        sp_l.to_numpy(dtype=np.float64),
+                    )
+                    if spy_out is not None:
+                        # Matches load_db.py / kalman_oos_history.csv.gz convention: sqrt(s2_hat) * sqrt(252)
+                        s_cols["kn_spy_vol_hat"] = np.where(
+                            eval_s, np.sqrt(np.maximum(spy_out["s2_hat"], 1e-12)) * ann, np.nan
+                        )
+                        s_cols["kn_spy_trend_z"] = np.where(eval_s, spy_out["trend_z"], np.nan)
+                        s_cols["kn_spy_z_hat"] = np.where(eval_s, spy_out["z_hat"], np.nan)
+
+                # 2. Equal-weight 11-sector market index single-asset h=21 Kalman-Net
+                r_mat = np.log1p(sec_ret.reindex(dates).fillna(0.0).clip(-0.95, 2.0).to_numpy(dtype=np.float64))
+                ew_close = np.exp(np.cumsum(np.mean(r_mat, axis=1)))
+                ew_out = compute_single_kalman_h21_features(ew_close, ew_close, ew_close)
+                if ew_out is not None:
+                    s_cols["kn_mkt_ew_vol_hat"] = np.where(
+                        eval_s, np.sqrt(np.maximum(ew_out["s2_hat"], 1e-12)) * ann, np.nan
+                    )
+                    s_cols["kn_mkt_ew_trend_z"] = np.where(eval_s, ew_out["trend_z"], np.nan)
+                    s_cols["kn_mkt_ew_z_hat"] = np.where(eval_s, ew_out["z_hat"], np.nan)
+
+                if s_cols:
+                    tail_parts.append(pd.DataFrame(s_cols, index=dates))
+
+                df_np = pd.concat(tail_parts, axis=1)
+                df_tail = df_np.loc[df_np.index > last_oos_dt]
+                if not df_tail.empty:
+                    stitched = pd.concat(
+                        [df_hist, df_tail.reindex(columns=df_hist.columns)], axis=0
+                    ).sort_index()
+                    new_mask = stitched.index > last_oos_dt
+                    # Recompute rolling derived columns causally across seam for ONLY new rows
+                    stitched.loc[new_mask, "kn_disp_pct_3y"] = (
+                        stitched["kn_disp_hat"].rolling(756, min_periods=63).rank(pct=True).loc[new_mask]
+                    )
+                    stitched.loc[new_mask, "kn_ew_vol_pct_3y"] = (
+                        stitched["kn_ew_vol_hat"].rolling(756, min_periods=63).rank(pct=True).loc[new_mask]
+                    )
+                    stitched.loc[new_mask, "kn_disp_chg_21d"] = (
+                        stitched["kn_disp_hat"].pct_change(21, fill_method=None).loc[new_mask]
+                    )
+                    stitched.loc[new_mask, "kn_ew_vol_chg_5d"] = (
+                        stitched["kn_ew_vol_hat"].pct_change(5, fill_method=None).loc[new_mask]
+                    )
+                    stitched.loc[new_mask, "kn_corr_chg_21d"] = (
+                        stitched["kn_avg_corr"].diff(21).loc[new_mask]
+                    )
+                    kf_df = stitched
+                    logger.info(
+                        "Appended %d live Kalman-Net row(s) after OOS history %s (through %s)",
+                        int(df_tail.shape[0]),
+                        last_oos_dt.strftime("%Y-%m-%d"),
+                        df_tail.index.max().strftime("%Y-%m-%d"),
+                    )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Live Kalman-Net tail-append failed, falling back to ffill: %s", exc)
+
+    kf_df = kf_df.reindex(grid.union(kf_df.index)).sort_index().ffill().reindex(grid)
+    if "kn_ew_vol_hat" in kf_df:
+        kf_df["kn_vix_minus_ew_vol"] = (vix / 100.0) - kf_df["kn_ew_vol_hat"]
+    if "kn_spy_vol_hat" in kf_df:
+        kf_df["kn_spy_vrp"] = (vix / 100.0) - kf_df["kn_spy_vol_hat"]
+    if "kn_avg_corr" in kf_df:
+        kf_df["kn_corr_risk_prem"] = (cor1m / 100.0) - kf_df["kn_avg_corr"]
+    return kf_df
 
 
 def _load_sp500_flow_from_db(db_path: Path, grid: pd.DatetimeIndex) -> pd.DataFrame:
@@ -1020,19 +1195,12 @@ def _build_live_feature_frame(
         "cal_season_cos": np.cos(2.0 * math.pi * doy / 365.25),
     }, index=grid))
 
-    # 9. Money Flow & Kalman-Net OOS history (forward-filled across short seam)
+    # 9. Money Flow & Kalman-Net OOS history + DRY live pure-NumPy tail-append
     flow_df = _load_sp500_flow_from_db(db_path, grid)
     if not flow_df.empty:
         feat_parts.append(flow_df)
-    if KALMAN_OOS_HIST_PATH.exists():
-        kf_df = pd.read_csv(KALMAN_OOS_HIST_PATH, index_col=0, parse_dates=True)
-        kf_df = kf_df.reindex(grid.union(kf_df.index)).sort_index().ffill().reindex(grid)
-        if "kn_ew_vol_hat" in kf_df:
-            kf_df["kn_vix_minus_ew_vol"] = (vix / 100.0) - kf_df["kn_ew_vol_hat"]
-        if "kn_spy_vol_hat" in kf_df:
-            kf_df["kn_spy_vrp"] = (vix / 100.0) - kf_df["kn_spy_vol_hat"]
-        if "kn_avg_corr" in kf_df:
-            kf_df["kn_corr_risk_prem"] = (cor1m / 100.0) - kf_df["kn_avg_corr"]
+    kf_df = _load_live_kalman_features(db_path, grid, spy_px, vix, cor1m)
+    if not kf_df.empty:
         feat_parts.append(kf_df)
 
     feats = pd.concat(feat_parts, axis=1).replace([np.inf, -np.inf], np.nan)

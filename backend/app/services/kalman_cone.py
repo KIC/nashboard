@@ -476,3 +476,49 @@ def compute_kalman_cone(
         historical_vol_ann_pct=hist_vols,
         cone=cone,
     )
+
+
+def compute_single_kalman_h21_features(
+    close: np.ndarray,
+    high: np.ndarray,
+    low: np.ndarray,
+) -> dict[str, np.ndarray] | None:
+    """Compute h=21 ensemble (`s2_hat`, `trend_z`, `z_hat`) for Model Portfolio live tail-append.
+
+    Reuses `_load_bundle`, `_build_static_features_np`, and `_run_single_kf_np` directly.
+    Uses the expanding-style initial variance anchor (`r[:1260]`) matching `kalman_oos_history.csv.gz`.
+    """
+    bundle = _load_bundle()
+    if bundle is None or len(close) < _MIN_BARS or 21 not in bundle["models"]:
+        return None
+
+    close_a = np.asarray(close, dtype=np.float64)
+    high_a = np.asarray(high, dtype=np.float64)
+    low_a = np.asarray(low, dtype=np.float64)
+    feats, v20, _, r = _build_static_features_np(close_a, high_a, low_a)
+    y = np.log(np.maximum(close_a, 1e-12))
+    y_rel = y - y[0]
+    r_fin = r[np.isfinite(r)]
+    var0 = max(float(np.var(r_fin[: min(len(r_fin), 1260)])) if len(r_fin) >= 20 else 2e-4, 1e-7)
+    er = bundle["em_ratios"][21]
+    Q0 = np.diag([max(var0 * er[0], 1e-9), max(var0 * er[1], 1e-11)])
+    R0 = max(var0 * er[2], 1e-9)
+
+    seed_models = bundle["models"][21]
+    n_s = float(len(seed_models))
+    L = int(bundle["L"])
+    acc_lv = np.zeros(len(close_a), dtype=np.float64)
+    acc_tz = np.zeros(len(close_a), dtype=np.float64)
+    acc_zh = np.zeros(len(close_a), dtype=np.float64)
+    for p in seed_models:
+        f_sc = np.clip((feats - p["scaler_mean"]) / p["scaler_std"], -6.0, 6.0)
+        out = _run_single_kf_np(y_rel, f_sc, v20, Q0, R0, p, L=L, h=21)
+        acc_lv += np.clip(out["logvar"], -25.0, 5.0)
+        acc_tz += out["trend_z"]
+        acc_zh += out["z_hat"]
+
+    return {
+        "s2_hat": np.exp(acc_lv / n_s),
+        "trend_z": acc_tz / n_s,
+        "z_hat": acc_zh / n_s,
+    }

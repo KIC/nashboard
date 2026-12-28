@@ -118,3 +118,20 @@ def test_no_pytorch_in_production_backend():
     assert "torch" not in sys.modules
     pyproject = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
     assert "torch" not in pyproject.lower()
+
+
+def test_compute_single_kalman_h21_features():
+    from app.services.kalman_cone import compute_single_kalman_h21_features
+
+    bars = _make_bars(120, seed=17)
+    c = np.array([b["close"] for b in bars], dtype=np.float64)
+    h = np.array([b["high"] for b in bars], dtype=np.float64)
+    low_a = np.array([b["low"] for b in bars], dtype=np.float64)
+    out = compute_single_kalman_h21_features(c, h, low_a)
+    assert out is not None
+    assert set(out.keys()) == {"s2_hat", "trend_z", "z_hat"}
+    for k, arr in out.items():
+        assert arr.shape == (len(bars),), k
+        assert np.all(np.isfinite(arr)), k
+    assert np.all(out["s2_hat"] > 0.0)
+    assert compute_single_kalman_h21_features(c[:10], h[:10], low_a[:10]) is None

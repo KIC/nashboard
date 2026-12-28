@@ -25,6 +25,18 @@ _DISP_MIN_PERIODS = 126
 _DISP_DAILY_TAIL = 1260  # Full daily resolution for the most recent 5Y; weekly before that
 _EXTREME_DISP_ANN_PCT = 20.0
 
+CYCLICAL_SECTORS: tuple[str, ...] = (
+    "Information Technology",
+    "Consumer Discretionary",
+    "Industrials",
+    "Financials",
+)
+DEFENSIVE_SECTORS: tuple[str, ...] = (
+    "Consumer Staples",
+    "Utilities",
+    "Health Care",
+)
+
 _STATE_CACHE_LOCK = threading.Lock()
 _MULTI_STATE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _MULTI_STATE_CACHE_MAX = 4
@@ -782,3 +794,105 @@ def compute_sector_kalman_risk(
         sector_target_weight_pct={s: round(float(w_ls_scaled[i]) * 100.0, 1) for i, s in enumerate(sectors)},
         sector_cash_weight_pct={s: round(float(w_lo_cash[i]) * 100.0, 1) for i, s in enumerate(sectors)},
     )
+
+
+def compute_multi_dcc_kalman_features(
+    sec_ret: pd.DataFrame,
+    *,
+    multi_eval_start: str = "2008-01-02",
+) -> pd.DataFrame | None:
+    """Compute the 13 Multi-DCC `kn_*` feature columns via pure-NumPy ensemble inference.
+
+    Reuses `_load_multi_bundle`, `_build_multivariate_features_np`, and `_run_multi_kf_np`
+    directly so Model Portfolio and Sector Rotation share the exact same Kalman engine.
+    """
+    bundle = _load_multi_bundle()
+    if bundle is None or sec_ret.empty:
+        return None
+    sectors: list[str] = bundle["sectors"]
+    if any(s not in sec_ret.columns for s in sectors):
+        return None
+    sr = sec_ret[sectors].sort_index().fillna(0.0).clip(-0.95, 2.0)
+    if len(sr) < _MIN_BARS:
+        return None
+
+    dates = pd.to_datetime(sr.index)
+    r_mat = np.log1p(sr.to_numpy(dtype=np.float64))
+    log_px = np.cumsum(r_mat, axis=0)
+    Y_rel = log_px - log_px[0:1, :]
+
+    K, W, M, L = bundle["K"], bundle["W"], bundle["M"], bundle["L"]
+    mf = _build_multivariate_features_np(r_mat, K=K, W=W, M=M)
+    T, N = Y_rel.shape
+    acc_sig = np.zeros((T, N, N), dtype=np.float64)
+    acc_log_disp = np.zeros(T, dtype=np.float64)
+    acc_zh = np.zeros((T, K), dtype=np.float64)
+    acc_tz = np.zeros((T, K), dtype=np.float64)
+    n_s = float(len(bundle["models"]))
+    for m in bundle["models"]:
+        f_sc = np.clip((mf["pooled_feats"] - m["scaler_mean"]) / m["scaler_std"], -6.0, 6.0)
+        out = _run_multi_kf_np(
+            Y_rel=Y_rel,
+            feats_sc=f_sc,
+            lam_seq=mf["lam_seq"],
+            refresh_mask=mf["refresh_mask"],
+            evf=mf["ewma_var_f_corr"],
+            ivb=mf["idio_var_corr"],
+            vol_base=mf["asset_vol_base"],
+            em_params=bundle["em_params"],
+            params=m,
+            L=L,
+        )
+        acc_sig += out["Sigma_hat"]
+        acc_log_disp += np.log(np.maximum(out["disp_hat"], 1e-8))
+        acc_zh += out["z_hat"]
+        acc_tz += out["trend_z"]
+
+    sig_ens = acc_sig / n_s
+    disp_ens = np.exp(acc_log_disp / n_s)
+    zh_ens = acc_zh / n_s
+    tz_ens = acc_tz / n_s
+
+    mask = np.asarray(dates >= pd.Timestamp(multi_eval_start), dtype=bool)
+    w_ew = np.full(N, 1.0 / N, dtype=np.float64)
+    cyc_idx = [i for i, s in enumerate(sectors) if s in CYCLICAL_SECTORS]
+    def_idx = [i for i, s in enumerate(sectors) if s in DEFENSIVE_SECTORS]
+    triu = np.triu_indices(N, k=1)
+    ann = math.sqrt(252.0)
+
+    ew_vol = np.full(T, np.nan, dtype=np.float64)
+    avg_corr = np.full(T, np.nan, dtype=np.float64)
+    cyc_def_vol_ratio = np.full(T, np.nan, dtype=np.float64)
+    for t in np.where(mask)[0]:
+        S = 0.5 * (sig_ens[t] + sig_ens[t].T)
+        if not np.all(np.isfinite(S)):
+            continue
+        ew_vol[t] = math.sqrt(max(float(w_ew @ S @ w_ew), 1e-12)) * ann
+        dv = np.maximum(np.diag(S), 1e-12)
+        d_inv = 1.0 / np.sqrt(dv)
+        C = (d_inv[:, None] * S) * d_inv[None, :]
+        avg_corr[t] = float(np.mean(np.clip(C[triu], -1.0, 1.0)))
+        if cyc_idx and def_idx:
+            cyc_def_vol_ratio[t] = float(
+                np.mean(np.sqrt(dv[cyc_idx])) / max(np.mean(np.sqrt(dv[def_idx])), 1e-8)
+            )
+
+    df_m = pd.DataFrame(
+        {
+            "kn_disp_hat": np.where(mask, disp_ens * ann, np.nan),
+            "kn_ew_vol_hat": ew_vol,
+            "kn_avg_corr": avg_corr,
+            "kn_cyc_def_vol_ratio": cyc_def_vol_ratio,
+            "kn_z_hat_pc1": np.where(mask, zh_ens[:, 0], np.nan),
+            "kn_trend_z_pc1": np.where(mask, tz_ens[:, 0], np.nan),
+            "kn_z_hat_pc2": np.where(mask, zh_ens[:, 1], np.nan),
+            "kn_trend_z_pc2": np.where(mask, tz_ens[:, 1], np.nan),
+        },
+        index=dates,
+    )
+    df_m["kn_disp_pct_3y"] = df_m["kn_disp_hat"].rolling(756, min_periods=63).rank(pct=True)
+    df_m["kn_ew_vol_pct_3y"] = df_m["kn_ew_vol_hat"].rolling(756, min_periods=63).rank(pct=True)
+    df_m["kn_disp_chg_21d"] = df_m["kn_disp_hat"].pct_change(21, fill_method=None)
+    df_m["kn_ew_vol_chg_5d"] = df_m["kn_ew_vol_hat"].pct_change(5, fill_method=None)
+    df_m["kn_corr_chg_21d"] = df_m["kn_avg_corr"].diff(21)
+    return df_m

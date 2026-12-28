@@ -181,6 +181,37 @@ def test_kalman_sector_risk_strict_causality_and_spd():
     assert float(np.min(eigs)) > 0.0
 
 
+def test_compute_multi_dcc_kalman_features():
+    from app.services.kalman_sector_risk import compute_multi_dcc_kalman_features
+
+    sec_close = _make_sector_close(n_days=240, seed=31)
+    sec_ret = sec_close.pct_change().fillna(0.0)
+    df_feat = compute_multi_dcc_kalman_features(sec_ret, multi_eval_start="2024-07-01")
+    assert df_feat is not None
+    expected_cols = {
+        "kn_disp_hat",
+        "kn_ew_vol_hat",
+        "kn_avg_corr",
+        "kn_cyc_def_vol_ratio",
+        "kn_z_hat_pc1",
+        "kn_trend_z_pc1",
+        "kn_z_hat_pc2",
+        "kn_trend_z_pc2",
+        "kn_disp_pct_3y",
+        "kn_ew_vol_pct_3y",
+        "kn_disp_chg_21d",
+        "kn_ew_vol_chg_5d",
+        "kn_corr_chg_21d",
+    }
+    assert set(df_feat.columns) == expected_cols
+    tail = df_feat.tail(5)
+    assert tail["kn_disp_hat"].notna().all()
+    assert (tail["kn_disp_hat"] > 0.0).all()
+    assert (tail["kn_ew_vol_hat"] > 0.0).all()
+    assert ((tail["kn_avg_corr"] >= -1.0) & (tail["kn_avg_corr"] <= 1.0)).all()
+    assert compute_multi_dcc_kalman_features(sec_ret.iloc[:50]) is None
+
+
 def test_no_pytorch_or_scipy_in_production_backend():
     assert "torch" not in sys.modules
     assert "scipy" not in sys.modules
