@@ -27,6 +27,7 @@ from app.models import (
     OutletInfo,
     SnapshotSummary,
 )
+from app.services.april_fools import APRIL_FOOLS_SQL_DATE_CLAUSE, is_april_fools_entry
 from app.services.http_cache import (
     BoundedPayloadCache,
     CachedJsonPayload,
@@ -147,6 +148,8 @@ async def _fetch_single_outlet(
             if not is_fresh_timestamp(dt, now_dt, max_age_hours=max_age_hours):
                 continue
             assert dt is not None
+            if is_april_fools_entry(entry, dt):
+                continue
             results.append(
                 {
                     "region": outlet.region,
@@ -251,12 +254,13 @@ async def collect_snapshot(
         if rescore:
             conn.execute("DELETE FROM topic_mentions")
 
-        # Score only recent headlines that do not yet have topic_mentions (prevents backfilling old days)
-        pending_query = """
+        # Score only recent non-April-1st headlines that do not yet have topic_mentions (prevents backfilling old days)
+        pending_query = f"""
             SELECT h.id, h.region, h.outlet_id, h.outlet_name, h.title, h.published_day
             FROM headlines h
             LEFT JOIN topic_mentions tm ON tm.headline_id = h.id
             WHERE tm.id IS NULL AND h.published_at >= ?
+              AND h.published_day {APRIL_FOOLS_SQL_DATE_CLAUSE}
             ORDER BY h.published_at DESC
         """
         pending_params: list[Any] = [recent_cutoff]
@@ -419,13 +423,13 @@ def compute_heatmap_matrix(
 ) -> HeatmapMatrixResponse:
     cutoff = _cutoff_day(timeframe_days, reference_day=reference_day)
 
-    query = """
+    query = f"""
         SELECT tm.headline_id, tm.topic_slug, tm.topic_label, tm.region,
                tm.outlet_id, tm.outlet_name, tm.sentiment, tm.framing_note,
                tm.published_day, h.title, h.url, h.published_at
         FROM topic_mentions tm
         JOIN headlines h ON h.id = tm.headline_id
-        WHERE 1=1
+        WHERE tm.published_day {APRIL_FOOLS_SQL_DATE_CLAUSE}
     """
     params: list[Any] = []
     if cutoff:
@@ -652,10 +656,10 @@ def compute_heatmap_history(
 ) -> HeatmapHistoryResponse:
     cutoff = _cutoff_day(timeframe_days, reference_day=reference_day)
 
-    query = """
+    query = f"""
         SELECT topic_slug, topic_label, region, sentiment, published_day
         FROM topic_mentions
-        WHERE 1=1
+        WHERE published_day {APRIL_FOOLS_SQL_DATE_CLAUSE}
     """
     params: list[Any] = []
     if cutoff:

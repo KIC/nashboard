@@ -17,6 +17,12 @@ from app.models import (
     ConspiracyTheoryCard,
     ConspiracyTheoryScore,
 )
+from app.services.april_fools import (
+    APRIL_FOOLS_SQL_DATE_CLAUSE,
+    is_april_fools_date,
+    is_april_fools_url,
+    strip_april_fools_content,
+)
 from app.services.news_list import compute_prompt_date_window, render_news_prompt
 from app.services.openrouter import (
     CONSPIRACY_SYSTEM_PROMPT,
@@ -224,13 +230,14 @@ def _row_to_score(row) -> ConspiracyTheoryScore:
 def _row_to_edition_response(row, score_rows, cached: bool) -> ConspiracyEditionResponse:
     raw_citations = json.loads(row["citations_json"] or "[]")
     citations = [Citation(**c) for c in raw_citations]
+    content_markdown, citations, _ = strip_april_fools_content(row["content_markdown"], citations)
     theories = [_row_to_score(sr) for sr in score_rows]
     return ConspiracyEditionResponse(
         id=row["id"],
         edition_date=row["edition_date"],
         model=row["model"],
         prompt_rendered=row["prompt_rendered"],
-        content_markdown=row["content_markdown"],
+        content_markdown=content_markdown,
         citations=citations,
         cross_check_summary=row["cross_check_summary"] or "",
         primary_theory_slug=row["primary_theory_slug"] or "",
@@ -243,7 +250,7 @@ def _row_to_edition_response(row, score_rows, cached: bool) -> ConspiracyEdition
 def list_conspiracy_editions(settings: Settings) -> list[ConspiracyEditionSummary]:
     with get_conn(settings.resolved_db_path) as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT
                 e.id,
                 e.edition_date,
@@ -264,6 +271,7 @@ def list_conspiracy_editions(settings: Settings) -> list[ConspiracyEditionSummar
                     WHERE s.edition_id = e.id
                 ) AS theory_count
             FROM conspiracy_editions e
+            WHERE e.edition_date {APRIL_FOOLS_SQL_DATE_CLAUSE}
             ORDER BY e.edition_date DESC, e.created_at DESC, e.id DESC
             """
         ).fetchall()
@@ -274,7 +282,11 @@ def list_conspiracy_editions(settings: Settings) -> list[ConspiracyEditionSummar
             edition_date=r["edition_date"],
             model=r["model"],
             created_at=r["created_at"],
-            citation_count=len(json.loads(r["citations_json"] or "[]")),
+            citation_count=sum(
+                1
+                for c in json.loads(r["citations_json"] or "[]")
+                if not is_april_fools_url(str(c.get("url", "")))
+            ),
             primary_theory_slug=r["primary_theory_slug"] or "",
             primary_theory_title=r["primary_theory_title"] or "",
             theory_count=int(r["theory_count"] or 0),
@@ -286,9 +298,10 @@ def list_conspiracy_editions(settings: Settings) -> list[ConspiracyEditionSummar
 def latest_conspiracy_created_at(db_path: Path) -> str | None:
     with get_conn(db_path) as conn:
         row = conn.execute(
-            """
+            f"""
             SELECT content_markdown, citations_json, created_at
             FROM conspiracy_editions
+            WHERE edition_date {APRIL_FOOLS_SQL_DATE_CLAUSE}
             ORDER BY created_at DESC, id DESC
             LIMIT 1
             """
@@ -308,17 +321,19 @@ def get_conspiracy_edition(
     model: str | None = None,
     edition_id: int | None = None,
 ) -> ConspiracyEditionResponse | None:
+    if is_april_fools_date(edition_date):
+        return None
     with get_conn(settings.resolved_db_path) as conn:
         if edition_id is not None:
             row = conn.execute(
-                "SELECT * FROM conspiracy_editions WHERE id = ? AND edition_date = ?",
+                f"SELECT * FROM conspiracy_editions WHERE id = ? AND edition_date = ? AND edition_date {APRIL_FOOLS_SQL_DATE_CLAUSE}",
                 (edition_id, edition_date),
             ).fetchone()
         elif model:
             row = conn.execute(
-                """
+                f"""
                 SELECT * FROM conspiracy_editions
-                WHERE edition_date = ? AND model = ?
+                WHERE edition_date = ? AND model = ? AND edition_date {APRIL_FOOLS_SQL_DATE_CLAUSE}
                 ORDER BY created_at DESC, id DESC
                 LIMIT 1
                 """,
@@ -326,9 +341,9 @@ def get_conspiracy_edition(
             ).fetchone()
         else:
             row = conn.execute(
-                """
+                f"""
                 SELECT * FROM conspiracy_editions
-                WHERE edition_date = ?
+                WHERE edition_date = ? AND edition_date {APRIL_FOOLS_SQL_DATE_CLAUSE}
                 ORDER BY created_at DESC, id DESC
                 LIMIT 1
                 """,
@@ -395,9 +410,10 @@ def get_conspiracy_history(settings: Settings) -> ConspiracyHistoryResponse:
     cfg = load_conspiracy_config(settings)
     with get_conn(settings.resolved_db_path) as conn:
         editions = conn.execute(
-            """
+            f"""
             SELECT id, edition_date, created_at
             FROM conspiracy_editions
+            WHERE edition_date {APRIL_FOOLS_SQL_DATE_CLAUSE}
             ORDER BY edition_date ASC, created_at ASC, id ASC
             """
         ).fetchall()
@@ -575,6 +591,10 @@ async def generate_conspiracy_edition(
     start_date, today_date = compute_prompt_date_window(
         target_date, lookback_days=cfg.lookback_days
     )
+    if is_april_fools_date(today_date):
+        raise ValueError(
+            "Conspiratorial editions dated April 1st are disabled to prevent April Fools' jokes."
+        )
     target_model = cfg.model
 
     if not force:
@@ -593,6 +613,16 @@ async def generate_conspiracy_edition(
         max_total_results=cfg.web_search_max_total_results,
         system_prompt=CONSPIRACY_SYSTEM_PROMPT,
     )
+    content_markdown, citations, removed_urls = strip_april_fools_content(
+        content_markdown, citations
+    )
+    if removed_urls:
+        logger.info(
+            "Filtered %d April 1st URL(s) from conspiratorial edition for %s: %s",
+            len(removed_urls),
+            target_date,
+            removed_urls[:5],
+        )
 
     prev_theories = get_active_theories_for_crosscheck(
         settings.resolved_db_path, max_tracked_theories=cfg.max_tracked_theories

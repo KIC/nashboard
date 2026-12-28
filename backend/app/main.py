@@ -33,6 +33,7 @@ from app.routers import (
     sp500,
     volatility,
 )
+from app.services.april_fools import is_april_fools_date
 from app.services.conspiracy import (
     generate_conspiracy_edition,
     latest_conspiracy_created_at,
@@ -262,10 +263,17 @@ async def lifespan(_app: FastAPI):
                         .date()
                         .isoformat()
                     )
+                    if is_april_fools_date(today_iso):
+                        logger.info(
+                            "Skipping scheduled daily briefing on April 1 (%s) to prevent April Fools' jokes",
+                            today_iso,
+                        )
+                        return
                     await generate_briefing(settings, briefing_date=today_iso, force=True)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Scheduled news briefing failed: %s", exc)
 
+            news_today = datetime.now(resolve_timezone(news_cfg.schedule_timezone)).date()
             news_stale = is_briefing_stale(
                 settings.resolved_db_path,
                 news_cfg.refresh_hours,
@@ -281,7 +289,7 @@ async def lifespan(_app: FastAPI):
                 reference_time=news_cfg.schedule_reference_time,
                 timezone_name=news_cfg.schedule_timezone,
                 model=news_cfg.model,
-                is_stale=news_stale,
+                is_stale=news_stale and not is_april_fools_date(news_today),
                 catchup_delay_seconds=25,
                 base_job_kwargs=base_job_kwargs,
             )
@@ -295,12 +303,21 @@ async def lifespan(_app: FastAPI):
                         .date()
                         .isoformat()
                     )
+                    if is_april_fools_date(today_iso):
+                        logger.info(
+                            "Skipping scheduled conspiratorial dossier on April 1 (%s) to prevent April Fools' jokes",
+                            today_iso,
+                        )
+                        return
                     await generate_conspiracy_edition(
                         settings, edition_date=today_iso, force=True
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Scheduled conspiracy macro-synthesis failed: %s", exc)
 
+            conspiracy_today = datetime.now(
+                resolve_timezone(conspiracy_cfg.schedule_timezone)
+            ).date()
             conspiracy_stale = is_conspiracy_stale(
                 settings.resolved_db_path,
                 conspiracy_cfg.refresh_hours,
@@ -317,7 +334,9 @@ async def lifespan(_app: FastAPI):
                 reference_time=conspiracy_cfg.schedule_reference_time,
                 timezone_name=conspiracy_cfg.schedule_timezone,
                 model=conspiracy_cfg.model,
-                is_stale=conspiracy_stale and not os.environ.get("PYTEST_CURRENT_TEST"),
+                is_stale=conspiracy_stale
+                and not os.environ.get("PYTEST_CURRENT_TEST")
+                and not is_april_fools_date(conspiracy_today),
                 catchup_delay_seconds=35,
                 base_job_kwargs=base_job_kwargs,
                 day_of_week=conspiracy_cfg.schedule_day_of_week,

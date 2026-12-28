@@ -16,7 +16,7 @@ export interface LegalConfigResponse {
   contact_email: string;
 }
 
-// --- News as List ---
+// --- Daily Briefing ---
 
 export interface Citation {
   url: string;

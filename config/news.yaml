@@ -1,4 +1,4 @@
-# Scheduled Daily Briefing ("News as List" tab) configuration.
+# Scheduled Daily Briefing ("Daily Briefing" tab) configuration.
 # Mounted read-only at /app/config/news.yaml — edits apply automatically on the next check/run.
 
 # Pinned OpenRouter model used to generate the daily briefing with server-side web search.

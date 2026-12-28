@@ -1,9 +1,9 @@
-# Domain: News Briefing (Tab 1 — "News as List")
+# Domain: Daily Briefing (Tab 1 — "Daily Briefing")
 
 ## Key Files
 - Prompt template: `prompts/news.prompt` (user-owned; bind-mounted `./prompts:/app/prompts:ro`).
 - Schedule & model config: `config/news.yaml` (`load_news_config` in `backend/app/config.py`).
-- Pipeline & archive: `backend/app/services/news_list.py`, `backend/app/services/openrouter.py` (`build_web_search_payload`, `generate_web_search_briefing`, `extract_citations`).
+- Pipeline & archive: `backend/app/services/news_list.py`, `backend/app/services/april_fools.py`, `backend/app/services/openrouter.py` (`build_web_search_payload`, `generate_web_search_briefing`, `extract_citations`).
 - Router & UI: `backend/app/routers/news.py`, `frontend/src/components/NewsListTab.tsx`.
 
 ## How a Scheduled Briefing Works
@@ -17,5 +17,11 @@
 6. Valid editions are inserted (`INSERT INTO briefings`, indexed on `(briefing_date DESC, created_at DESC, id DESC)`) rather than upserted on `(briefing_date, model)`, preserving morning/noon/evening editions side-by-side in the archive.
 
 ## UI Behavior
-- Read-only briefing viewer: left sidebar displays schedule cadence, wall-clock slots, `t-1 → t` window, pinned model, search budget, and briefing archive history (with timestamp badges and `id`-scoped selection so multiple editions per day are individually browsable).
+- Read-only briefing viewer: sticky left sidebar displays schedule cadence, wall-clock slots, `t-1 → t` window, pinned model, and search budget.
 - Main pane renders Markdown with explicit Tailwind component styling in `NewsListTab.tsx` (16px `leading-7`, card-padded `<li>` news items) plus clickable citation cards below. Custom `ol` and `li` components explicitly forward `start`/`reversed`/`type` and `value` attributes (with `pl-6` marker padding) so split ordered lists preserve continuous numbering instead of resetting to `1.`.
+- Full-width **Briefings Archive** sits below the current briefing (responsive multi-column grid with timestamp badges and `id`-scoped selection; selecting an entry scrolls back up to the briefing top).
+
+## April 1st Exclusion Rule
+- Scheduled briefing generation skips April 1st (and startup catch-up is suppressed on April 1st); `generate_briefing` rejects April 1st target dates with `ValueError` (`400`).
+- `BRIEFING_SYSTEM_PROMPT`, `prompts/news.prompt`, and `render_news_prompt` (whenever the `[DATE]..[TODAY]` window touches April 1st) forbid April 1st articles and April Fools' jokes/hoaxes.
+- `strip_april_fools_content` removes any citations and Markdown bullets/continuations referencing April 1st URLs on both save and read; `list_briefings` / `get_briefing` exclude `%-04-01` rows.

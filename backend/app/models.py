@@ -21,7 +21,7 @@ class LegalConfigResponse(BaseModel):
     contact_email: str = ""
 
 
-# --- News as List ---
+# --- Daily Briefing ---
 
 class Citation(BaseModel):
     url: str

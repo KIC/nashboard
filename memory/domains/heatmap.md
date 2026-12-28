@@ -8,9 +8,9 @@
 - Frontend: `frontend/src/components/HeatmapTab.tsx`, `NewsTreemap.tsx`, `TopicStreamgraph.tsx`, `frontend/src/utils/sentiment.ts`.
 
 ## Data Collection & Two-Pass Pipeline
-1. Fetches all enabled RSS feeds configured in `config/heatmap.yaml` concurrently (capped at `max_items_per_outlet`, default `8`); `is_fresh_timestamp` rejects entries with missing timestamps, >2h future timestamps, or age > `max_article_age_hours` (36h default).
+1. Fetches all enabled RSS feeds configured in `config/heatmap.yaml` concurrently (capped at `max_items_per_outlet`, default `8`); `is_fresh_timestamp` rejects entries with missing timestamps, >2h future timestamps, or age > `max_article_age_hours` (36h default), and `is_april_fools_entry` (`app/services/april_fools.py`) drops any article published on April 1st (in UTC or source-local timezone).
 2. Deduplicates headlines against `headlines(outlet_id, url)`.
-3. Selects only recent unscored headlines (`published_at >= cutoff`, capped at `max_headlines_per_run`, default `90`, `0` = unlimited) to prevent old rows from re-entering history.
+3. Selects only recent unscored non-April-1st headlines (`published_at >= cutoff` and `published_day NOT LIKE '%-04-01'`, capped at `max_headlines_per_run`, default `90`, `0` = unlimited) to prevent old rows or April Fools' items from entering history. Matrix and history queries also apply `published_day NOT LIKE '%-04-01'`.
 4. **Pass 1 (`discover_story_topics`)**: Generates canonical story slugs/labels without a fixed bucket cap and forbids vague geography buckets.
 5. **Pass 2 (`cluster_and_score_headlines`)**: Processes 30-headline chunks sequentially into SQLite `topic_mentions`, enforcing canonical topics with an `"other"` (`"Unclassified"`) fallback, `"reasoning": {"enabled": False}`, `max_tokens: 8192`, `allow_fallback=False`, and truncated JSON salvage.
 

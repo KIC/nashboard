@@ -87,7 +87,7 @@ export const api = {
     requestJson<AnalyticsConfigResponse>("/api/analytics/config"),
   getLegalConfig: () => requestJson<LegalConfigResponse>("/api/legal/config"),
 
-  // Tab 1: News as List (read-only scheduled archive)
+  // Tab 1: Daily Briefing (read-only scheduled archive)
   getNewsConfig: () => requestJson<NewsConfigResponse>("/api/news/config"),
   listBriefings: () => requestJson<BriefingSummary[]>("/api/news/briefings"),
   getBriefing: (date: string, model?: string, id?: number) => {
