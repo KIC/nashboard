@@ -146,6 +146,26 @@ def latest_model_portfolio_as_of(db_path: Path) -> str | None:
         return None
 
 
+def model_portfolio_needs_monitor_backfill(db_path: Path) -> bool:
+    """Return True when stored state lacks live `drift_monitor` or real strategy benchmarks."""
+    if not db_path.exists():
+        return True
+    try:
+        with get_conn(db_path) as conn:
+            row = conn.execute(
+                "SELECT overview_json FROM model_portfolio_state WHERE id = 1"
+            ).fetchone()
+            if not row or not row["overview_json"]:
+                return True
+            ov = json.loads(row["overview_json"])
+            if not ov.get("drift_monitor"):
+                return True
+            bms = ov.get("benchmarks_2008_2026") or {}
+            return "monthly_no_stop" not in bms or "stage10_single" not in bms
+    except (sqlite3.Error, ValueError, TypeError):
+        return True
+
+
 def get_model_portfolio_sync_logs(
     db_path: Path,
     limit: int = 20,
