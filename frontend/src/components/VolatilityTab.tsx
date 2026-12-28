@@ -3,6 +3,7 @@ import { Activity, ArrowDownRight, ArrowUpRight, Loader2, Sliders } from "lucide
 import { api } from "../api/client";
 import type { VolatilityDailyPoint, VolatilityOverviewResponse } from "../types";
 import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
+import SegmentedControl from "./SegmentedControl";
 import { UnifiedVolatilityChart } from "./VolatilityCharts";
 
 const VOL_PERIODS = [
@@ -223,21 +224,11 @@ export default function VolatilityTab() {
             <span>Volatility &amp; VIX Term Structure</span>
           </div>
 
-          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
-            {VOL_PERIODS.map((p) => (
-              <button
-                key={p.value}
-                onClick={() => setPeriod(p.value)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition ${
-                  period === p.value
-                    ? "bg-sky-600 text-white"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            value={period}
+            onChange={setPeriod}
+            options={VOL_PERIODS.map((p) => ({ id: p.value, label: p.label }))}
+          />
         </div>
 
         <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-400">
@@ -485,21 +476,12 @@ export default function VolatilityTab() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
-                {WINDOW_PRESETS.map((w) => (
-                  <button
-                    key={w}
-                    onClick={() => setWindowDays(w)}
-                    className={`px-2 py-1 text-xs font-mono rounded-md transition ${
-                      windowDays === w
-                        ? "bg-sky-600 text-white"
-                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                    }`}
-                  >
-                    {w}D
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                value={String(windowDays)}
+                onChange={(v) => setWindowDays(Number(v))}
+                buttonClassName="font-mono"
+                options={WINDOW_PRESETS.map((w) => ({ id: String(w), label: `${w}D` }))}
+              />
 
               <div className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] px-3 py-1.5">
                 <Sliders className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
@@ -554,52 +536,28 @@ export default function VolatilityTab() {
           {/* Panel 2 & 3 Controls */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800/80 pt-3">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5 text-xs">
-                <button
-                  onClick={() => setMetricSource("vx")}
-                  disabled={summary?.futures_source === "vix3m_fallback"}
-                  className={`px-2.5 py-1 rounded-md transition disabled:opacity-40 ${
-                    metricSource === "vx"
-                      ? "bg-sky-600 text-white"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                  }`}
-                >
-                  VX Futures (M2−M1)
-                </button>
-                <button
-                  onClick={() => setMetricSource("vix3m")}
-                  className={`px-2.5 py-1 rounded-md transition ${
-                    metricSource === "vix3m"
-                      ? "bg-sky-600 text-white"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                  }`}
-                >
-                  VIX3M−VIX
-                </button>
-              </div>
+              <SegmentedControl
+                value={metricSource}
+                onChange={setMetricSource}
+                options={[
+                  {
+                    id: "vx",
+                    label: "VX Futures (M2−M1)",
+                    disabled: summary?.futures_source === "vix3m_fallback",
+                  },
+                  { id: "vix3m", label: "VIX3M−VIX" },
+                ]}
+              />
 
-              <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5 text-xs">
-                <button
-                  onClick={() => setUnit("pct")}
-                  className={`px-2.5 py-1 rounded-md transition ${
-                    unit === "pct"
-                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white dark:shadow-none"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                  }`}
-                >
-                  % Spread
-                </button>
-                <button
-                  onClick={() => setUnit("pts")}
-                  className={`px-2.5 py-1 rounded-md transition ${
-                    unit === "pts"
-                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white dark:shadow-none"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                  }`}
-                >
-                  Pts Spread
-                </button>
-              </div>
+              <SegmentedControl
+                value={unit}
+                onChange={setUnit}
+                variant="subtle"
+                options={[
+                  { id: "pct", label: "% Spread" },
+                  { id: "pts", label: "Pts Spread" },
+                ]}
+              />
             </div>
 
             <div className="flex flex-wrap items-center gap-3">

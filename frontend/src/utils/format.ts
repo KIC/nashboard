@@ -37,3 +37,13 @@ export function formatCompactUsd(value: number, signed = false): string {
   if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(0)}K`;
   return `${sign}$${abs.toFixed(0)}`;
 }
+
+/** Format a number with an explicit `+` prefix for non-negative values. */
+export function formatSigned(value: number, digits = 2, suffix = ""): string {
+  return `${value >= 0 ? "+" : ""}${value.toFixed(digits)}${suffix}`;
+}
+
+/** Format a percentage with an explicit `+` prefix for non-negative values. */
+export function formatSignedPct(value: number, digits = 2): string {
+  return formatSigned(value, digits, "%");
+}

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { Sp500SectorSummary, Sp500StockMetric } from "../types";
-import { formatCompactUsd, formatPrice } from "../utils/format";
+import { formatCompactUsd, formatPrice, formatSignedPct } from "../utils/format";
 import { divergingColor, returnToColorScore } from "../utils/sentiment";
 import type { TreemapRect } from "../utils/treemap";
 import SquarifiedTreemap, { type TreemapGroup } from "./SquarifiedTreemap";
@@ -13,10 +13,6 @@ interface Sp500TreemapProps {
   focusedSymbols: string[];
   onSelectStock: (stock: Sp500StockMetric) => void;
   onSelectSector?: (sector: string) => void;
-}
-
-function formatSignedPct(val: number, digits = 2): string {
-  return `${val >= 0 ? "+" : ""}${val.toFixed(digits)}%`;
 }
 
 export default function Sp500Treemap({

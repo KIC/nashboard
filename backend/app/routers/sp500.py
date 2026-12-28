@@ -15,7 +15,7 @@ from app.models import (
 from app.routers.indices import HistoryQueryParams
 from app.security import require_admin_token
 from app.services.http_cache import build_cached_json_response
-from app.services.scheduler import compute_schedule_slots
+from app.services.scheduler import compute_schedule_preview
 from app.services.sector_rotation import get_sp500_sector_rotation_payload
 from app.services.sp500 import (
     get_sp500_heatmap_payload,
@@ -33,15 +33,11 @@ router = APIRouter(prefix="/api/sp500", tags=["sp500"])
 def api_sp500_config():
     settings = get_settings()
     cfg = load_sp500_config(settings)
-    slots: list[str] = []
-    next_run_at: str | None = None
-    if cfg.refresh_hours > 0:
-        _, next_slot, slots = compute_schedule_slots(
-            cfg.refresh_hours,
-            reference_time=cfg.schedule_reference_time,
-            timezone_name=cfg.schedule_timezone,
-        )
-        next_run_at = next_slot.isoformat()
+    slots, next_run_at = compute_schedule_preview(
+        cfg.refresh_hours,
+        cfg.schedule_reference_time,
+        cfg.schedule_timezone,
+    )
     return Sp500ConfigResponse(
         refresh_hours=cfg.refresh_hours,
         schedule_reference_time=cfg.schedule_reference_time,

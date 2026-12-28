@@ -400,6 +400,20 @@ async def list_world_indices(settings: Settings) -> list[IndexQuote]:
     ]
 
 
+async def _resolve_pe50_bars(
+    daily_bars: list[dict[str, Any]] | None,
+    norm_interval: str,
+    load_fallback,
+) -> list[dict[str, Any]] | None:
+    """Return sufficient 1d bars for PE_50 computation, invoking load_fallback when needed."""
+    if daily_bars and len(daily_bars) >= PE_HISTORY_BARS_NEEDED:
+        return daily_bars
+    recent_daily = await load_fallback()
+    if recent_daily and (norm_interval != "1d" or len(recent_daily) >= len(daily_bars or [])):
+        return recent_daily
+    return daily_bars
+
+
 async def get_index_history(
     settings: Settings,
     symbol: str,
@@ -428,19 +442,11 @@ async def get_index_history(
         ttl_seconds=settings.index_cache_ttl_seconds,
     )
 
-    pe50_bars: list[dict[str, Any]] | None = None
-    if norm_interval == "1d" and raw_bars and len(raw_bars) >= PE_HISTORY_BARS_NEEDED:
-        pe50_bars = raw_bars
-    else:
-        recent_daily = await asyncio.to_thread(
-            load_recent_market_bars,
-            settings.resolved_db_path,
-            symbol,
-            "1d",
-            600,
-        )
-        if recent_daily and (norm_interval != "1d" or len(recent_daily) >= len(raw_bars or [])):
-            pe50_bars = recent_daily
+    pe50_bars = await _resolve_pe50_bars(
+        raw_bars if norm_interval == "1d" else None,
+        norm_interval,
+        lambda: asyncio.to_thread(load_recent_market_bars, settings.resolved_db_path, symbol, "1d", 600),
+    )
 
     return _build_history_response(
         raw_bars or [],
@@ -572,30 +578,18 @@ async def get_ratio_history(
     )
 
     raw_bars = compute_ratio_bars(num_bars or [], den_bars or [], interval=norm_interval)
-    pe50_bars: list[dict[str, Any]] | None = None
-    if norm_interval == "1d" and raw_bars and len(raw_bars) >= PE_HISTORY_BARS_NEEDED:
-        pe50_bars = raw_bars
-    else:
+    async def _fallback_ratio_daily() -> list[dict[str, Any]] | None:
         num_daily, den_daily = await asyncio.gather(
-            asyncio.to_thread(
-                load_recent_market_bars,
-                settings.resolved_db_path,
-                ratio.numerator,
-                "1d",
-                650,
-            ),
-            asyncio.to_thread(
-                load_recent_market_bars,
-                settings.resolved_db_path,
-                ratio.denominator,
-                "1d",
-                650,
-            ),
+            asyncio.to_thread(load_recent_market_bars, settings.resolved_db_path, ratio.numerator, "1d", 650),
+            asyncio.to_thread(load_recent_market_bars, settings.resolved_db_path, ratio.denominator, "1d", 650),
         )
-        if num_daily and den_daily:
-            daily_ratio = compute_ratio_bars(num_daily, den_daily, interval="1d")
-            if daily_ratio and (norm_interval != "1d" or len(daily_ratio) >= len(raw_bars)):
-                pe50_bars = daily_ratio
+        return compute_ratio_bars(num_daily, den_daily, interval="1d") if num_daily and den_daily else None
+
+    pe50_bars = await _resolve_pe50_bars(
+        raw_bars if norm_interval == "1d" else None,
+        norm_interval,
+        _fallback_ratio_daily,
+    )
 
     return _build_history_response(
         raw_bars,

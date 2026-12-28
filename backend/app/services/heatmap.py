@@ -2,7 +2,6 @@ import asyncio
 import json
 import logging
 import math
-import threading
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
@@ -43,19 +42,11 @@ from app.services.outlets import DEFAULT_OUTLETS
 logger = logging.getLogger("nashboard.heatmap")
 UNCLASSIFIED_TOPIC_LABEL = "Unclassified"
 
-_HEATMAP_CACHE_LOCK = threading.Lock()
-_MATRIX_CACHE: dict[tuple[Any, ...], HeatmapMatrixResponse] = {}
-_MATRIX_CACHE_MAX = 32
-_HISTORY_CACHE: dict[tuple[Any, ...], HeatmapHistoryResponse] = {}
-_HISTORY_CACHE_MAX = 48
 _HEATMAP_HTTP_CACHE = BoundedPayloadCache(max_size=64)
 
 
 def clear_heatmap_caches() -> None:
-    """Clear in-memory News Heatmap matrix, history, and HTTP payload caches."""
-    with _HEATMAP_CACHE_LOCK:
-        _MATRIX_CACHE.clear()
-        _HISTORY_CACHE.clear()
+    """Clear in-memory News Heatmap HTTP payload cache."""
     _HEATMAP_HTTP_CACHE.clear()
 
 

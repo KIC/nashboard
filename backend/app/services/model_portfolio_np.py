@@ -8,15 +8,15 @@ to floating-point precision.
 
 from __future__ import annotations
 
-import itertools
 import json
-import math
 import threading
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
+
+from app.services.perm_entropy import rolling_perm_entropy_values
 
 DEFAULT_WEIGHTS_PATH = (
     Path(__file__).resolve().parent.parent / "assets" / "model_portfolio_weights.npz"
@@ -42,12 +42,6 @@ def load_model_weights(weights_path: Path = DEFAULT_WEIGHTS_PATH) -> dict[str, A
     with _WEIGHTS_LOCK:
         _WEIGHTS_CACHE[weights_path] = (mtime_ns, pack)
     return pack
-
-
-def clear_weights_cache() -> None:
-    """Clear the cached `.npz` weights."""
-    with _WEIGHTS_LOCK:
-        _WEIGHTS_CACHE.clear()
 
 
 def _silu(x: np.ndarray) -> np.ndarray:
@@ -272,28 +266,10 @@ def rolling_price_perm_entropy_np(
 ) -> pd.Series:
     """Exact Bandt-Pompe rolling normalized Permutation Entropy on closing prices."""
     arr = close_prices.to_numpy(dtype=np.float64)
-    n = len(arr)
-    perms = list(itertools.permutations(range(order)))
-    p_map = {p: i for i, p in enumerate(perms)}
-    log_f = math.log(len(perms))
-
-    pat = np.full(n, -1, dtype=int)
-    for t in range(order - 1, n):
-        seg = arr[t - order + 1 : t + 1]
-        if np.all(np.isfinite(seg)):
-            pat[t] = p_map[tuple(np.argsort(seg).tolist())]
-
-    n_pat = window - order + 1
-    out = np.full(n, np.nan, dtype=np.float64)
-    for t in range(window - 1, n):
-        sub = pat[t - n_pat + 1 : t + 1]
-        sub = sub[sub >= 0]
-        if len(sub) < n_pat // 2:
-            continue
-        cnt = np.bincount(sub, minlength=len(perms))
-        p = cnt[cnt > 0].astype(np.float64) / float(len(sub))
-        out[t] = -float(np.sum(p * np.log(p))) / log_f
-    return pd.Series(out, index=close_prices.index)
+    return pd.Series(
+        rolling_perm_entropy_values(arr, window=window, order=order),
+        index=close_prices.index,
+    )
 
 
 def compute_downside_semivol_np(

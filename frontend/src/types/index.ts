@@ -58,16 +58,6 @@ export interface NewsConfigResponse {
 
 // --- Heatmap ---
 
-export interface OutletInfo {
-  id: string;
-  name: string;
-  region: string;
-  country: string;
-  rss_url: string;
-  homepage_url: string;
-  url_contains?: string | null;
-}
-
 export interface SnapshotSummary {
   id: number;
   collected_at: string;

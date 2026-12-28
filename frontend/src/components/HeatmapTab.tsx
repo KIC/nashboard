@@ -27,7 +27,7 @@ import { usePrefersDark } from "../hooks/useTheme";
 import ChartGuideCard from "./ChartGuideCard";
 import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
 import NewsTreemap from "./NewsTreemap";
-import SegmentedControl from "./SegmentedControl";
+import SegmentedControl, { MaWindowSlider } from "./SegmentedControl";
 import TopicStreamgraph from "./TopicStreamgraph";
 
 const TIMEFRAME_OPTIONS = [
@@ -213,21 +213,11 @@ export default function HeatmapTab() {
             <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Timeframe
             </div>
-            <div className="inline-flex max-w-full overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
-              {TIMEFRAME_OPTIONS.map((opt) => (
-                <button
-                  key={opt.label}
-                  onClick={() => setTimeframeDays(opt.days)}
-                  className={`shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1 text-xs font-medium rounded-md transition ${
-                    timeframeDays === opt.days
-                      ? "bg-sky-600 text-white"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              value={String(timeframeDays)}
+              onChange={(v) => setTimeframeDays(Number(v))}
+              options={TIMEFRAME_OPTIONS.map((opt) => ({ id: String(opt.days), label: opt.label }))}
+            />
           </div>
 
           {/* View toggle: Treemap vs Matrix Table */}
@@ -267,21 +257,15 @@ export default function HeatmapTab() {
                 <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Columns
                 </div>
-                <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
-                  {(["region", "outlet"] as const).map((g) => (
-                    <button
-                      key={g}
-                      onClick={() => setGroupBy(g)}
-                      className={`px-2.5 py-1 text-xs font-medium rounded-md capitalize transition ${
-                        groupBy === g
-                          ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white dark:shadow-none"
-                          : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                      }`}
-                    >
-                      {g}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedControl
+                  value={groupBy}
+                  onChange={setGroupBy}
+                  variant="subtle"
+                  options={[
+                    { id: "region", label: "Region" },
+                    { id: "outlet", label: "Outlet" },
+                  ]}
+                />
               </div>
 
               <div className="space-y-1">
@@ -607,27 +591,7 @@ export default function HeatmapTab() {
               options={STREAM_TIMEFRAME_OPTIONS}
             />
 
-            <div
-              title="Moving average window in days"
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] px-2.5 py-1 text-xs"
-            >
-              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                MA Window
-              </span>
-              <input
-                type="range"
-                min={1}
-                max={30}
-                step={1}
-                aria-label="Moving average window in days"
-                value={windowDays}
-                onChange={(e) => setWindowDays(Number(e.target.value))}
-                className="w-24 sm:w-28 accent-sky-600 dark:accent-sky-500 cursor-pointer"
-              />
-              <span className="font-mono text-sky-600 dark:text-sky-400 font-semibold w-7 text-right">
-                {windowDays}d
-              </span>
-            </div>
+            <MaWindowSlider value={windowDays} onChange={setWindowDays} />
 
             <SegmentedControl
               value={historyMode}

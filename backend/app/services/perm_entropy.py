@@ -33,15 +33,42 @@ _N_PERMS = len(_PERMS)
 _LOG_FACT = math.log(_N_PERMS)
 
 
-def _compute_pattern_indices(closes: np.ndarray) -> np.ndarray:
-    """Map each m=3 window ending at index t to its ordinal permutation index (0..5)."""
+def rolling_perm_entropy_values(
+    closes: np.ndarray,
+    window: int = PE_WINDOW,
+    order: int = PE_ORDER,
+) -> np.ndarray:
+    """Exact Bandt-Pompe rolling normalized Permutation Entropy values on a 1D array."""
     n = len(closes)
+    out = np.full(n, np.nan, dtype=np.float64)
+    if n < window:
+        return out
+
+    if order == PE_ORDER:
+        perm_map, n_perms, log_fact = _PERM_MAP, _N_PERMS, _LOG_FACT
+    else:
+        perms = list(itertools.permutations(range(order)))
+        perm_map = {p: i for i, p in enumerate(perms)}
+        n_perms = len(perms)
+        log_fact = math.log(n_perms)
+
     pat = np.full(n, -1, dtype=np.int64)
-    for t in range(PE_ORDER - 1, n):
-        seg = closes[t - PE_ORDER + 1 : t + 1]
+    for t in range(order - 1, n):
+        seg = closes[t - order + 1 : t + 1]
         if np.all(np.isfinite(seg)):
-            pat[t] = _PERM_MAP[tuple(np.argsort(seg).tolist())]
-    return pat
+            pat[t] = perm_map[tuple(np.argsort(seg).tolist())]
+
+    n_pat = window - order + 1
+    min_valid_pat = n_pat // 2
+    for t in range(window - 1, n):
+        sub = pat[t - n_pat + 1 : t + 1]
+        valid = sub[sub >= 0]
+        if len(valid) < min_valid_pat:
+            continue
+        cnt = np.bincount(valid, minlength=n_perms)
+        p = cnt[cnt > 0].astype(np.float64) / float(len(valid))
+        out[t] = -float(np.sum(p * np.log(p))) / log_fact
+    return out
 
 
 def compute_pe50_regime(
@@ -61,32 +88,19 @@ def compute_pe50_regime(
 
     tail_len = window + rank_window - 1
     bars = raw_bars[-tail_len:] if len(raw_bars) > tail_len else raw_bars
-    n = len(bars)
-    if n < window:
+    if len(bars) < window:
         return None
 
     closes = np.array([float(b["close"]) for b in bars], dtype=np.float64)
-    pat = _compute_pattern_indices(closes)
-    n_pat = window - PE_ORDER + 1
-    min_valid_pat = n_pat // 2
-
-    pe_vals: list[float] = []
-    for t in range(window - 1, n):
-        sub = pat[t - n_pat + 1 : t + 1]
-        valid = sub[sub >= 0]
-        if len(valid) < min_valid_pat:
-            continue
-        cnt = np.bincount(valid, minlength=_N_PERMS)
-        p = cnt[cnt > 0].astype(np.float64) / float(len(valid))
-        pe_vals.append(-float(np.sum(p * np.log(p))) / _LOG_FACT)
-
-    # Confirm the latest bar itself produced a valid PE_50 observation
-    latest_sub = pat[n - n_pat : n]
-    latest_valid = latest_sub[latest_sub >= 0]
-    if len(latest_valid) < min_valid_pat or len(pe_vals) < min_rank_periods:
+    pe_series = rolling_perm_entropy_values(closes, window=window, order=PE_ORDER)
+    if not np.isfinite(pe_series[-1]):
         return None
 
-    pe_arr = np.asarray(pe_vals[-rank_window:], dtype=np.float64)
+    pe_valid = pe_series[np.isfinite(pe_series)]
+    if len(pe_valid) < min_rank_periods:
+        return None
+
+    pe_arr = pe_valid[-rank_window:]
     pe_latest = float(pe_arr[-1])
     m = len(pe_arr)
 

@@ -2,37 +2,48 @@ import { useEffect, useState } from "react";
 
 const DARK_MEDIA_QUERY = "(prefers-color-scheme: dark)";
 
-function getInitialPrefersDark(): boolean {
+function readMediaQuery(query: string, fallback: boolean): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return true;
+    return fallback;
   }
-  return window.matchMedia(DARK_MEDIA_QUERY).matches;
+  return window.matchMedia(query).matches;
 }
 
-/** Subscribe to the OS/browser `prefers-color-scheme: dark` setting. */
-export function usePrefersDark(): boolean {
-  const [isDark, setIsDark] = useState<boolean>(getInitialPrefersDark);
+/** Subscribe to a CSS media query match state. */
+export function useMediaQuery(query: string, fallback = false): boolean {
+  const [matches, setMatches] = useState<boolean>(() => readMediaQuery(query, fallback));
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
       return;
     }
-
-    const mediaQuery = window.matchMedia(DARK_MEDIA_QUERY);
-    setIsDark(mediaQuery.matches);
-
-    const handleChange = (event: MediaQueryListEvent) => {
-      setIsDark(event.matches);
-    };
-
-    if (typeof mediaQuery.addEventListener === "function") {
-      mediaQuery.addEventListener("change", handleChange);
-      return () => mediaQuery.removeEventListener("change", handleChange);
+    const mq = window.matchMedia(query);
+    setMatches(mq.matches);
+    const onChange = (event: MediaQueryListEvent) => setMatches(event.matches);
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
     }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, [query]);
 
-    mediaQuery.addListener(handleChange);
-    return () => mediaQuery.removeListener(handleChange);
-  }, []);
+  return matches;
+}
 
-  return isDark;
+/** Subscribe to the OS/browser `prefers-color-scheme: dark` setting. */
+export function usePrefersDark(): boolean {
+  return useMediaQuery(DARK_MEDIA_QUERY, true);
+}
+
+/** Invoke callback when Escape is pressed while active is true. */
+export function useEscapeKey(active: boolean, onEscape: (() => void) | undefined): void {
+  useEffect(() => {
+    if (!active || !onEscape) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onEscape();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, onEscape]);
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Scale, Shield, X } from "lucide-react";
+import { useEscapeKey } from "../hooks/useTheme";
 import type { LegalConfigResponse } from "../types";
 
 export type LegalSection = "impressum" | "privacy";
@@ -29,16 +30,7 @@ export default function LegalModal({
     }
   }, [open, initialSection]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
+  useEscapeKey(open, onClose);
 
   if (!open) return null;
 

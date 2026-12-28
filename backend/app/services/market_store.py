@@ -68,17 +68,21 @@ def needs_recent_delta_sync(
                 return False
     return True
 
-_LOCK_REGISTRY: dict[tuple[int, str, str], asyncio.Lock] = {}
+_LOCK_REGISTRY: dict[tuple[int | str, ...], asyncio.Lock] = {}
 
 
-def _get_symbol_lock(symbol: str, interval: str) -> asyncio.Lock:
-    loop_id = id(asyncio.get_running_loop())
-    key = (loop_id, symbol, interval)
+def get_loop_lock(*parts: str) -> asyncio.Lock:
+    """Return an event-loop-scoped asyncio.Lock keyed by the given string parts."""
+    key = (id(asyncio.get_running_loop()), *parts)
     lock = _LOCK_REGISTRY.get(key)
     if lock is None:
         lock = asyncio.Lock()
         _LOCK_REGISTRY[key] = lock
     return lock
+
+
+def _get_symbol_lock(symbol: str, interval: str) -> asyncio.Lock:
+    return get_loop_lock("market_store", symbol, interval)
 
 
 def _safe_float(val: Any) -> float | None:

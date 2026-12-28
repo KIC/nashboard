@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -55,38 +55,35 @@ const RANGE_DAYS: Record<RangeId, number> = {
   MAX: Number.MAX_SAFE_INTEGER,
 };
 
+import { formatSignedPct as fmtSignedPct } from "../utils/format";
+
 const ASSET_META: Record<
   string,
-  { label: string; color: string; bgBar: string; pill: string }
+  { label: string; color: string; pill: string }
 > = {
   RSP: {
     label: "S&P 500 Equal-Weight",
     color: "#0ea5e9",
-    bgBar: "bg-sky-500",
     pill: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
   },
   GLD: {
     label: "Gold ETF",
     color: "#f59e0b",
-    bgBar: "bg-amber-500",
     pill: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
   },
   TLT: {
     label: "20+Y Treasury ETF",
     color: "#8b5cf6",
-    bgBar: "bg-violet-500",
     pill: "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
   },
   XLE: {
     label: "Energy ETF",
     color: "#f97316",
-    bgBar: "bg-orange-500",
     pill: "border-orange-500/30 bg-orange-500/10 text-orange-700 dark:text-orange-300",
   },
   Cash: {
     label: "3M T-Bills / Cash",
     color: "#64748b",
-    bgBar: "bg-slate-400 dark:bg-slate-500",
     pill: "border-slate-400/30 bg-slate-500/10 text-slate-700 dark:text-slate-300",
   },
 };
@@ -133,10 +130,6 @@ function fmtWeightsShort(w: Record<string, number>): string {
     if (v >= 0.5) parts.push(`${k} ${v.toFixed(0)}%`);
   }
   return parts.length > 0 ? parts.join(" · ") : "Cash 100%";
-}
-
-function fmtSignedPct(v: number, digits = 1): string {
-  return `${v >= 0 ? "+" : ""}${v.toFixed(digits)}%`;
 }
 
 function MiniPieSlice({
@@ -215,7 +208,6 @@ function ModelPortfolioChart({
   showCone = false,
   isDark,
 }: ChartProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const W = 1120;
@@ -426,7 +418,6 @@ function ModelPortfolioChart({
       n,
       baseEq,
       conePts,
-      coneFwd,
       totalSlots,
       coneBand2s,
       coneBand1s,
@@ -440,8 +431,6 @@ function ModelPortfolioChart({
       eqNostop,
       eqRsp,
       eqSpy,
-      eq6040,
-      eqEw3,
       pModel: makePath(eqModel),
       pNostop: makePath(eqNostop),
       pRsp: makePath(eqRsp),
@@ -499,7 +488,7 @@ function ModelPortfolioChart({
   const tooltipOnRight = hoverIdx !== null && hoverIdx < computed.totalSlots * 0.6;
 
   return (
-    <div ref={containerRef} className="relative select-none">
+    <div className="relative select-none">
       <svg
         viewBox={`0 0 ${W} ${TOTAL_H}`}
         className="w-full h-auto block"

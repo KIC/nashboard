@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -22,16 +21,18 @@ from app.models import (
     ModelPortfolioResponse,
     ModelPortfolioSyncLogEntry,
 )
-from app.services.http_cache import CachedJsonPayload, encode_json_payload
+from app.services.http_cache import (
+    BoundedPayloadCache,
+    CachedJsonPayload,
+    encode_json_payload,
+)
 
-_CACHE_LOCK = threading.Lock()
-_HTTP_CACHE: dict[tuple[Any, ...], CachedJsonPayload] = {}
+_HTTP_CACHE = BoundedPayloadCache(max_size=8)
 
 
 def clear_model_portfolio_cache() -> None:
     """Clear the in-memory Model Portfolio HTTP payload cache."""
-    with _CACHE_LOCK:
-        _HTTP_CACHE.clear()
+    _HTTP_CACHE.clear()
 
 
 def _parse_iso_date(value: str | None) -> date | None:
@@ -374,14 +375,10 @@ def get_model_portfolio_payload(settings: Settings) -> CachedJsonPayload:
     recent_logs = get_model_portfolio_sync_logs(db_path, limit=1)
     log_id = recent_logs[0].id if recent_logs else 0
     key = (str(db_path), today_iso, updated_at, log_id)
-    with _CACHE_LOCK:
-        cached = _HTTP_CACHE.get(key)
-        if cached is not None:
-            return cached
+    cached = _HTTP_CACHE.get(key)
+    if cached is not None:
+        return cached
     model = build_model_portfolio_response(settings)
     payload = encode_json_payload(model, gzip_min_bytes=1000)
-    with _CACHE_LOCK:
-        if len(_HTTP_CACHE) >= 8:
-            _HTTP_CACHE.clear()
-        _HTTP_CACHE[key] = payload
+    _HTTP_CACHE.set(key, payload)
     return payload

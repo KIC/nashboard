@@ -96,6 +96,8 @@ nashboard/
             ├── SegmentedControl.tsx       # Shared segmented button bar
             ├── LoadingState.tsx           # Shared LoadingSpinner & translucent LoadingOverlay components
             ├── ChartGuideCard.tsx         # Shared bottom chart reading guide card
+            ├── MarkdownArticle.tsx        # Shared MarkdownContent & CitationsList (NewsListTab + ConspiracyTab)
+            ├── chartTheme.ts              # Shared lightweight-charts base theme options (TradingChart + VolatilityCharts)
             ├── CandlestickIchimokuPanel.tsx # Shared candlestick + Ichimoku + up-bar percentile + PE_50 regime badge panel
             ├── PeRegimeBadge.tsx          # Shared Model Portfolio PE_50 regime pill (Ordered / Neutral / Random)
             ├── IndicesTab.tsx             # Tab 4: Watchlist, chart toolbar, percentile & Ichimoku panes

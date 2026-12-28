@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ChevronDown, ChevronUp, Cookie, ShieldCheck, X } from "lucide-react";
+import { useEscapeKey } from "../hooks/useTheme";
 import type { ConsentStatus } from "../utils/analytics";
 
 interface CookieConsentBannerProps {
@@ -22,17 +23,7 @@ export default function CookieConsentBanner({
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   const canDismiss = consent !== "unset" && Boolean(onClose);
-
-  useEffect(() => {
-    if (!open || !canDismiss || !onClose) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, canDismiss, onClose]);
+  useEscapeKey(open && canDismiss, onClose);
 
   if (!open) return null;
 

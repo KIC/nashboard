@@ -187,19 +187,13 @@ def _is_retryable_openrouter_error(exc: Exception) -> bool:
     return any(code in msg for code in ("HTTP 429", "HTTP 502", "HTTP 503", "HTTP 504"))
 
 
-def _parse_assignments_json(raw_text: str) -> list[dict[str, Any]]:
-    """Parse OpenRouter JSON response, salvaging complete items if output was truncated."""
-    cleaned_text = _extract_json_object(raw_text)
-    try:
-        parsed = json.loads(cleaned_text)
-        if isinstance(parsed, dict) and isinstance(parsed.get("assignments"), list):
-            return [x for x in parsed["assignments"] if isinstance(x, dict)]
-        if isinstance(parsed, list):
-            return [x for x in parsed if isinstance(x, dict)]
-    except json.JSONDecodeError:
-        pass
+def _slugify_topic(raw: Any, max_len: int | None = None) -> str:
+    slug = re.sub(r"[^a-z0-9-]+", "-", str(raw or "").lower()).strip("-")
+    return slug[:max_len] if max_len is not None else slug
 
-    # Salvage complete item dicts from truncated JSON array
+
+def _salvage_json_dicts(raw_text: str, predicate) -> list[dict[str, Any]]:
+    """Salvage complete JSON object dicts matching predicate from truncated text."""
     decoder = json.JSONDecoder()
     salvaged: list[dict[str, Any]] = []
     idx = 0
@@ -213,12 +207,29 @@ def _parse_assignments_json(raw_text: str) -> list[dict[str, Any]]:
         except json.JSONDecodeError:
             idx = brace + 1
             continue
-        if isinstance(obj, dict) and {"id", "topic_slug", "topic_label", "sentiment"} <= obj.keys():
+        if isinstance(obj, dict) and predicate(obj):
             salvaged.append(obj)
             idx = end_idx
         else:
             idx = brace + 1
     return salvaged
+
+
+def _parse_assignments_json(raw_text: str) -> list[dict[str, Any]]:
+    """Parse OpenRouter JSON response, salvaging complete items if output was truncated."""
+    cleaned_text = _extract_json_object(raw_text)
+    try:
+        parsed = json.loads(cleaned_text)
+        if isinstance(parsed, dict) and isinstance(parsed.get("assignments"), list):
+            return [x for x in parsed["assignments"] if isinstance(x, dict)]
+        if isinstance(parsed, list):
+            return [x for x in parsed if isinstance(x, dict)]
+    except json.JSONDecodeError:
+        pass
+    return _salvage_json_dicts(
+        raw_text,
+        lambda obj: {"id", "topic_slug", "topic_label", "sentiment"} <= obj.keys(),
+    )
 
 
 def _extract_json_object(raw: str) -> str:
@@ -340,28 +351,15 @@ def _parse_topics_json(raw_text: str) -> list[dict[str, str]]:
         elif isinstance(parsed, list):
             raw_items = [x for x in parsed if isinstance(x, dict)]
     except json.JSONDecodeError:
-        decoder = json.JSONDecoder()
-        idx = 0
-        n = len(raw_text)
-        while idx < n:
-            brace = raw_text.find("{", idx)
-            if brace == -1:
-                break
-            try:
-                obj, end_idx = decoder.raw_decode(raw_text, brace)
-            except json.JSONDecodeError:
-                idx = brace + 1
-                continue
-            if isinstance(obj, dict) and {"topic_slug", "topic_label"} <= obj.keys():
-                raw_items.append(obj)
-                idx = end_idx
-            else:
-                idx = brace + 1
+        raw_items = _salvage_json_dicts(
+            raw_text,
+            lambda obj: {"topic_slug", "topic_label"} <= obj.keys(),
+        )
 
     seen_slugs: set[str] = set()
     topics: list[dict[str, str]] = []
     for item in raw_items:
-        slug = re.sub(r"[^a-z0-9-]+", "-", str(item.get("topic_slug", "")).lower()).strip("-")
+        slug = _slugify_topic(item.get("topic_slug", ""))
         label = str(item.get("topic_label", "")).strip()[:60]
         desc = str(item.get("description", "")).strip()[:120]
         if not slug or not label or slug in _FORBIDDEN_TOPIC_SLUGS or slug in seen_slugs:
@@ -578,7 +576,7 @@ async def cluster_and_score_headlines(
         for item in assignments:
             try:
                 hid = int(item["id"])
-                slug = re.sub(r"[^a-z0-9-]+", "-", str(item["topic_slug"]).lower()).strip("-")
+                slug = _slugify_topic(item["topic_slug"])
                 label = str(item["topic_label"]).strip()[:60]
                 sentiment = max(-1.0, min(1.0, float(item["sentiment"])))
                 note = str(item.get("framing_note", "")).strip()[:140]
@@ -618,8 +616,7 @@ _VALID_CONSPIRACY_VERDICTS = frozenset({"strengthened", "weakened", "unchanged",
 
 def _sanitize_conspiracy_theory_item(item: dict[str, Any]) -> dict[str, Any] | None:
     try:
-        raw_slug = str(item.get("theory_slug") or item.get("slug") or "")
-        slug = re.sub(r"[^a-z0-9-]+", "-", raw_slug.lower()).strip("-")[:80]
+        slug = _slugify_topic(item.get("theory_slug") or item.get("slug") or "", max_len=80)
         title = str(item.get("title") or "").strip()[:80]
         likelihood = float(item.get("likelihood_pct", 0.0))
     except (TypeError, ValueError):
@@ -663,35 +660,18 @@ def _parse_conspiracy_crosscheck_json(raw_text: str) -> dict[str, Any] | None:
         parsed = json.loads(cleaned_text)
         if isinstance(parsed, dict):
             cross_check_summary = str(parsed.get("cross_check_summary") or "").strip()[:1000]
-            raw_primary = str(parsed.get("primary_theory_slug") or "")
-            primary_slug = re.sub(r"[^a-z0-9-]+", "-", raw_primary.lower()).strip("-")[:80]
+            primary_slug = _slugify_topic(parsed.get("primary_theory_slug") or "", max_len=80)
             if isinstance(parsed.get("theories"), list):
                 raw_items = [x for x in parsed["theories"] if isinstance(x, dict)]
         elif isinstance(parsed, list):
             raw_items = [x for x in parsed if isinstance(x, dict)]
     except json.JSONDecodeError:
-        decoder = json.JSONDecoder()
-        idx = 0
-        n = len(raw_text)
-        while idx < n:
-            brace = raw_text.find("{", idx)
-            if brace == -1:
-                break
-            try:
-                obj, end_idx = decoder.raw_decode(raw_text, brace)
-            except json.JSONDecodeError:
-                idx = brace + 1
-                continue
-            if (
-                isinstance(obj, dict)
-                and ("theory_slug" in obj or "slug" in obj)
-                and "title" in obj
-                and "likelihood_pct" in obj
-            ):
-                raw_items.append(obj)
-                idx = end_idx
-            else:
-                idx = brace + 1
+        raw_items = _salvage_json_dicts(
+            raw_text,
+            lambda obj: ("theory_slug" in obj or "slug" in obj)
+            and "title" in obj
+            and "likelihood_pct" in obj,
+        )
 
     theories: list[dict[str, Any]] = []
     for item in raw_items:

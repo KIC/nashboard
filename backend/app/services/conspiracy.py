@@ -8,7 +8,6 @@ from typing import Any
 from app.config import Settings, load_conspiracy_config
 from app.db import get_conn
 from app.models import (
-    Citation,
     ConspiracyEditionResponse,
     ConspiracyEditionSummary,
     ConspiracyHistoryResponse,
@@ -20,10 +19,16 @@ from app.models import (
 from app.services.april_fools import (
     APRIL_FOOLS_SQL_DATE_CLAUSE,
     is_april_fools_date,
-    is_april_fools_url,
     strip_april_fools_content,
 )
-from app.services.news_list import compute_prompt_date_window, render_news_prompt
+from app.services.news_list import (
+    _count_clean_citations,
+    _fetch_dated_row,
+    _latest_valid_created_at,
+    _parse_citations_clean,
+    compute_prompt_date_window,
+    render_news_prompt,
+)
 from app.services.openrouter import (
     CONSPIRACY_SYSTEM_PROMPT,
     OpenRouterError,
@@ -228,9 +233,7 @@ def _row_to_score(row) -> ConspiracyTheoryScore:
 
 
 def _row_to_edition_response(row, score_rows, cached: bool) -> ConspiracyEditionResponse:
-    raw_citations = json.loads(row["citations_json"] or "[]")
-    citations = [Citation(**c) for c in raw_citations]
-    content_markdown, citations, _ = strip_april_fools_content(row["content_markdown"], citations)
+    content_markdown, citations = _parse_citations_clean(row)
     theories = [_row_to_score(sr) for sr in score_rows]
     return ConspiracyEditionResponse(
         id=row["id"],
@@ -282,11 +285,7 @@ def list_conspiracy_editions(settings: Settings) -> list[ConspiracyEditionSummar
             edition_date=r["edition_date"],
             model=r["model"],
             created_at=r["created_at"],
-            citation_count=sum(
-                1
-                for c in json.loads(r["citations_json"] or "[]")
-                if not is_april_fools_url(str(c.get("url", "")))
-            ),
+            citation_count=_count_clean_citations(r["citations_json"]),
             primary_theory_slug=r["primary_theory_slug"] or "",
             primary_theory_title=r["primary_theory_title"] or "",
             theory_count=int(r["theory_count"] or 0),
@@ -296,23 +295,7 @@ def list_conspiracy_editions(settings: Settings) -> list[ConspiracyEditionSummar
 
 
 def latest_conspiracy_created_at(db_path: Path) -> str | None:
-    with get_conn(db_path) as conn:
-        row = conn.execute(
-            f"""
-            SELECT content_markdown, citations_json, created_at
-            FROM conspiracy_editions
-            WHERE edition_date {APRIL_FOOLS_SQL_DATE_CLAUSE}
-            ORDER BY created_at DESC, id DESC
-            LIMIT 1
-            """
-        ).fetchone()
-    if not row:
-        return None
-    raw_citations = json.loads(row["citations_json"] or "[]")
-    citations = [Citation(**c) for c in raw_citations]
-    if validate_briefing_output(row["content_markdown"], citations) is not None:
-        return None
-    return str(row["created_at"])
+    return _latest_valid_created_at(db_path, "conspiracy_editions", "edition_date")
 
 
 def get_conspiracy_edition(
@@ -324,32 +307,9 @@ def get_conspiracy_edition(
     if is_april_fools_date(edition_date):
         return None
     with get_conn(settings.resolved_db_path) as conn:
-        if edition_id is not None:
-            row = conn.execute(
-                f"SELECT * FROM conspiracy_editions WHERE id = ? AND edition_date = ? AND edition_date {APRIL_FOOLS_SQL_DATE_CLAUSE}",
-                (edition_id, edition_date),
-            ).fetchone()
-        elif model:
-            row = conn.execute(
-                f"""
-                SELECT * FROM conspiracy_editions
-                WHERE edition_date = ? AND model = ? AND edition_date {APRIL_FOOLS_SQL_DATE_CLAUSE}
-                ORDER BY created_at DESC, id DESC
-                LIMIT 1
-                """,
-                (edition_date, model),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                f"""
-                SELECT * FROM conspiracy_editions
-                WHERE edition_date = ? AND edition_date {APRIL_FOOLS_SQL_DATE_CLAUSE}
-                ORDER BY created_at DESC, id DESC
-                LIMIT 1
-                """,
-                (edition_date,),
-            ).fetchone()
-
+        row = _fetch_dated_row(
+            conn, "conspiracy_editions", "edition_date", edition_date, model, edition_id
+        )
         if not row:
             return None
 

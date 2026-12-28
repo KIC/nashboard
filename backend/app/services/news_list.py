@@ -53,10 +53,75 @@ def render_news_prompt(
     return rendered
 
 
-def _row_to_response(row, cached: bool) -> BriefingResponse:
-    raw_citations = json.loads(row["citations_json"] or "[]")
-    citations = [Citation(**c) for c in raw_citations]
+def _parse_citations_clean(row) -> tuple[str, list[Citation]]:
+    citations = [Citation(**c) for c in json.loads(row["citations_json"] or "[]")]
     content_markdown, citations, _ = strip_april_fools_content(row["content_markdown"], citations)
+    return content_markdown, citations
+
+
+def _count_clean_citations(citations_json: str | None) -> int:
+    return sum(
+        1
+        for c in json.loads(citations_json or "[]")
+        if not is_april_fools_url(str(c.get("url", "")))
+    )
+
+
+def _latest_valid_created_at(db_path: Path, table: str, date_col: str) -> str | None:
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            f"""
+            SELECT content_markdown, citations_json, created_at
+            FROM {table}
+            WHERE {date_col} {APRIL_FOOLS_SQL_DATE_CLAUSE}
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """
+        ).fetchone()
+    if not row:
+        return None
+    citations = [Citation(**c) for c in json.loads(row["citations_json"] or "[]")]
+    if validate_briefing_output(row["content_markdown"], citations) is not None:
+        return None
+    return str(row["created_at"])
+
+
+def _fetch_dated_row(
+    conn,
+    table: str,
+    date_col: str,
+    target_date: str,
+    model: str | None = None,
+    row_id: int | None = None,
+):
+    if row_id is not None:
+        return conn.execute(
+            f"SELECT * FROM {table} WHERE id = ? AND {date_col} = ? AND {date_col} {APRIL_FOOLS_SQL_DATE_CLAUSE}",
+            (row_id, target_date),
+        ).fetchone()
+    if model:
+        return conn.execute(
+            f"""
+            SELECT * FROM {table}
+            WHERE {date_col} = ? AND model = ? AND {date_col} {APRIL_FOOLS_SQL_DATE_CLAUSE}
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """,
+            (target_date, model),
+        ).fetchone()
+    return conn.execute(
+        f"""
+        SELECT * FROM {table}
+        WHERE {date_col} = ? AND {date_col} {APRIL_FOOLS_SQL_DATE_CLAUSE}
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+        """,
+        (target_date,),
+    ).fetchone()
+
+
+def _row_to_response(row, cached: bool) -> BriefingResponse:
+    content_markdown, citations = _parse_citations_clean(row)
     return BriefingResponse(
         id=row["id"],
         briefing_date=row["briefing_date"],
@@ -86,34 +151,14 @@ def list_briefings(settings: Settings) -> list[BriefingSummary]:
             briefing_date=r["briefing_date"],
             model=r["model"],
             created_at=r["created_at"],
-            citation_count=sum(
-                1
-                for c in json.loads(r["citations_json"] or "[]")
-                if not is_april_fools_url(str(c.get("url", "")))
-            ),
+            citation_count=_count_clean_citations(r["citations_json"]),
         )
         for r in rows
     ]
 
 
 def latest_briefing_created_at(db_path: Path) -> str | None:
-    with get_conn(db_path) as conn:
-        row = conn.execute(
-            f"""
-            SELECT content_markdown, citations_json, created_at
-            FROM briefings
-            WHERE briefing_date {APRIL_FOOLS_SQL_DATE_CLAUSE}
-            ORDER BY created_at DESC, id DESC
-            LIMIT 1
-            """
-        ).fetchone()
-    if not row:
-        return None
-    raw_citations = json.loads(row["citations_json"] or "[]")
-    citations = [Citation(**c) for c in raw_citations]
-    if validate_briefing_output(row["content_markdown"], citations) is not None:
-        return None
-    return str(row["created_at"])
+    return _latest_valid_created_at(db_path, "briefings", "briefing_date")
 
 
 def get_briefing(
@@ -125,32 +170,7 @@ def get_briefing(
     if is_april_fools_date(briefing_date):
         return None
     with get_conn(settings.resolved_db_path) as conn:
-        if briefing_id is not None:
-            row = conn.execute(
-                f"SELECT * FROM briefings WHERE id = ? AND briefing_date = ? AND briefing_date {APRIL_FOOLS_SQL_DATE_CLAUSE}",
-                (briefing_id, briefing_date),
-            ).fetchone()
-        elif model:
-            row = conn.execute(
-                f"""
-                SELECT * FROM briefings
-                WHERE briefing_date = ? AND model = ? AND briefing_date {APRIL_FOOLS_SQL_DATE_CLAUSE}
-                ORDER BY created_at DESC, id DESC
-                LIMIT 1
-                """,
-                (briefing_date, model),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                f"""
-                SELECT * FROM briefings
-                WHERE briefing_date = ? AND briefing_date {APRIL_FOOLS_SQL_DATE_CLAUSE}
-                ORDER BY created_at DESC, id DESC
-                LIMIT 1
-                """,
-                (briefing_date,),
-            ).fetchone()
-
+        row = _fetch_dated_row(conn, "briefings", "briefing_date", briefing_date, model, briefing_id)
     return _row_to_response(row, cached=True) if row else None
 
 

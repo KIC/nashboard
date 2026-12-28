@@ -16,7 +16,7 @@ from app.services.conspiracy import (
     list_conspiracy_editions,
 )
 from app.services.openrouter import OpenRouterError
-from app.services.scheduler import compute_schedule_slots
+from app.services.scheduler import compute_schedule_preview
 
 router = APIRouter(prefix="/api/conspiracy", tags=["conspiracy"])
 
@@ -25,16 +25,12 @@ router = APIRouter(prefix="/api/conspiracy", tags=["conspiracy"])
 def api_conspiracy_config():
     settings = get_settings()
     cfg = load_conspiracy_config(settings)
-    slots: list[str] = []
-    next_run_at: str | None = None
-    if cfg.refresh_hours > 0:
-        _, next_slot, slots = compute_schedule_slots(
-            cfg.refresh_hours,
-            reference_time=cfg.schedule_reference_time,
-            timezone_name=cfg.schedule_timezone,
-            day_of_week=cfg.schedule_day_of_week,
-        )
-        next_run_at = next_slot.isoformat()
+    slots, next_run_at = compute_schedule_preview(
+        cfg.refresh_hours,
+        cfg.schedule_reference_time,
+        cfg.schedule_timezone,
+        day_of_week=cfg.schedule_day_of_week,
+    )
     return ConspiracyConfigResponse(
         model=cfg.model,
         refresh_hours=cfg.refresh_hours,

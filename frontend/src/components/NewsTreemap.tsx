@@ -4,8 +4,6 @@ import { cellBackground, sentimentColor } from "../utils/sentiment";
 import type { TreemapRect } from "../utils/treemap";
 import SquarifiedTreemap, { type TreemapGroup } from "./SquarifiedTreemap";
 
-export { squarify } from "../utils/treemap";
-
 interface NewsTreemapProps {
   matrix: HeatmapMatrixResponse;
   grouping: "region" | "global";
