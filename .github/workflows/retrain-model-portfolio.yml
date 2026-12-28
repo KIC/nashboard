@@ -182,6 +182,7 @@ jobs:
           delete-branch: true
           add-paths: |
             backend/app/assets/model_portfolio_weights.npz
+            backend/app/assets/model_portfolio_oos_preds.csv.gz
             backend/app/assets/kalman_oos_history.csv.gz
           commit-message: "chore(model-portfolio): quarterly retrain (${{ steps.validate.outputs.new_as_of }})"
           title: "chore(model-portfolio): quarterly retrain (${{ steps.validate.outputs.new_as_of }})"

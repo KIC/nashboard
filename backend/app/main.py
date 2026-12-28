@@ -230,19 +230,17 @@ async def lifespan(_app: FastAPI):
 
     async def _scheduled_model_portfolio_sync():
         try:
-            await sync_model_portfolio_daily(settings)
+            await sync_model_portfolio_daily(settings, trigger="scheduled")
         except Exception as exc:  # noqa: BLE001
             logger.warning("Scheduled daily Model Portfolio sync failed: %s", exc)
 
     mp_as_of = latest_model_portfolio_as_of(settings.resolved_db_path)
-    mp_stale = (
-        is_run_stale_for_schedule(
-            f"{mp_as_of}T22:15:00+00:00" if mp_as_of else None,
-            refresh_hours=24,
-            reference_time="22:15",
-            timezone_name="UTC",
-        )
-        and mp_as_of is not None
+    mp_needs_bootstrap = mp_as_of is None
+    mp_stale = mp_needs_bootstrap or is_run_stale_for_schedule(
+        f"{mp_as_of}T22:15:00+00:00",
+        refresh_hours=24,
+        reference_time="22:15",
+        timezone_name="UTC",
     )
     _register_scheduled_job(
         scheduler,
@@ -254,7 +252,7 @@ async def lifespan(_app: FastAPI):
         timezone_name="UTC",
         model="stage13-numpy",
         is_stale=mp_stale and not os.environ.get("PYTEST_CURRENT_TEST"),
-        catchup_delay_seconds=30,
+        catchup_delay_seconds=15 if mp_needs_bootstrap else 30,
         base_job_kwargs=base_job_kwargs,
     )
 

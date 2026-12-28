@@ -42,7 +42,8 @@ nashboard/
 │   │   │   ├── kalman_single_weights.npz  # Exported float64 single-asset GRU Kalman-Net weights (~241 KB, no PyTorch)
 │   │   │   ├── kalman_multi_dcc_weights.npz # Exported float64 multivariate DCC Kalman-Net weights (~443 KB, no PyTorch/SciPy)
 │   │   │   ├── kalman_multi_dcc_oos_diag.npz # Strictly purged expanding-window OOS (2008-2026) daily vols & disp scales (~193 KB)
-│   │   │   └── model_portfolio_weights.npz # Quarterly frozen Stage 13 pure-NumPy weights (~172 KB, zero PyTorch/SciPy)
+│   │   │   ├── model_portfolio_weights.npz # Quarterly frozen Stage 13 pure-NumPy weights (~172 KB, zero PyTorch/SciPy)
+│   │   │   └── model_portfolio_oos_preds.csv.gz # Compact expanding-OOS predictions seed (~229 KB) for zero-touch VPS bootstrap
 │   │   ├── routers/                       # news.py, conspiracy.py, heatmap.py, sp500.py, indices.py, volatility.py, model_portfolio.py
 │   │   └── services/
 │   │       ├── openrouter.py              # Web-search briefing + conspiracy Stage-2 + two-pass LLM clustering

@@ -400,6 +400,50 @@ def export_weights(out_path: Path = DEFAULT_WEIGHTS_OUT) -> dict[str, Any]:
     size_kb = out_path.stat().st_size / 1024.0
     print(f"[WEIGHTS] Saved {out_path} ({size_kb:.1f} KB) in {time.time() - t0:.1f}s", flush=True)
 
+    # Also export compact expanding-OOS predictions seed for zero-touch VPS DB bootstrap
+    s6_path = DATA_DIR / "stage6_outputs.pkl"
+    if s6_path.exists():
+        import csv as _csv
+        import io as _io
+
+        s6_local = pd.read_pickle(s6_path)
+        p_s6_loc = s6_local["preds"]["Blend_Champ+MoESoft"].reindex(grid)
+        dsv_loc = s6_local["ssm_dsv"].reindex(grid)
+        xle_ret_loc = _read_tr_ret("XLE", grid)
+        xle_px_loc = _read_tr_px("XLE", grid)
+        X_macro_loc = X_full[macro_cols].apply(pd.to_numeric, errors="coerce")
+        xle_sc_loc, _ = _build_candidate_signals("XLE", xle_ret_loc, xle_px_loc, cash_ret, X_macro_loc, grid)
+        oos_out = out_path.parent / "model_portfolio_oos_preds.csv.gz"
+        buf = _io.StringIO()
+        writer = _csv.writer(buf)
+        writer.writerow(["day", "spy_score", "gld_score", "tlt_score", "xle_score", "spy_dsv", "gld_dsv", "tlt_dsv", "weights_version"])
+        n_oos = 0
+        for dt_i in grid:
+            if dt_i < pd.Timestamp("2008-01-02"):
+                continue
+            def _sv(v: Any) -> str:
+                try:
+                    f = float(v)
+                    return repr(f) if math.isfinite(f) else ""
+                except (TypeError, ValueError):
+                    return ""
+
+            writer.writerow([
+                dt_i.strftime("%Y-%m-%d"),
+                _sv(p_s6_loc.loc[dt_i, "SPY"]),
+                _sv(p_s6_loc.loc[dt_i, "GLD"]),
+                _sv(p_s6_loc.loc[dt_i, "TLT"]),
+                _sv(xle_sc_loc.loc[dt_i]),
+                _sv(dsv_loc.loc[dt_i, "SPY"]),
+                _sv(dsv_loc.loc[dt_i, "GLD"]),
+                _sv(dsv_loc.loc[dt_i, "TLT"]),
+                MODEL_VERSION,
+            ])
+            n_oos += 1
+        with gzip.open(oos_out, "wb") as fh:
+            fh.write(buf.getvalue().encode("utf-8"))
+        print(f"[WEIGHTS] Saved {oos_out} ({n_oos} rows, {oos_out.stat().st_size / 1024:.1f} KB)", flush=True)
+
     # Verify exact parity against backend/app/services/model_portfolio_np.py
     ewma_dsv = compute_downside_semivol(rets, cash_ret, span_fast=15, span_slow=42)
     ewma_row = ewma_dsv.iloc[pos].to_numpy(dtype=np.float64)

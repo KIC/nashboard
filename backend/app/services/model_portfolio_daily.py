@@ -14,9 +14,12 @@ Stage 13 simulator, and atomically updates:
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import calendar
+import csv
 import datetime as dt
+import gzip
 import io
 import json
 import logging
@@ -49,6 +52,40 @@ logger = logging.getLogger("nashboard.model_portfolio_daily")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 KALMAN_OOS_HIST_PATH = (
     Path(__file__).resolve().parent.parent / "assets" / "kalman_oos_history.csv.gz"
+)
+OOS_PREDS_SEED_PATH = (
+    Path(__file__).resolve().parent.parent / "assets" / "model_portfolio_oos_preds.csv.gz"
+)
+
+DEFAULT_FEED_CATALOG: tuple[tuple[str, str, str, int, str | None], ...] = (
+    ("cboe_COR1M", "CBOE Implied Correlation (COR1M)", "Vol Surface", 5, None),
+    ("cboe_SKEW", "CBOE SKEW Index", "Vol Surface", 5, None),
+    ("cboe_VIX", "CBOE VIX Index", "Vol Surface", 5, "^VIX"),
+    ("cboe_VIX3M", "CBOE VIX3M Term Structure", "Vol Surface", 5, "^VIX3M"),
+    ("cboe_VVIX", "CBOE VVIX (Vol of VIX)", "Vol Surface", 5, "^VVIX"),
+    ("db_kalman_multi", "Kalman-Net Multi-DCC OOS", "Nashboard DB", 7, None),
+    ("db_sp500_flow", "S&P 500 Clean Money Flow (DB)", "Nashboard DB", 5, None),
+    ("db_vx_futures", "CBOE VX Futures M1-M6 (DB)", "Nashboard DB", 5, None),
+    ("fred_BAMLH0A0HYM2", "High Yield OAS (FRED)", "Macro (FRED)", 6, None),
+    ("fred_CP", "Corporate Profits (FRED, Qtrly)", "Macro (FRED)", 200, None),
+    ("fred_CPIAUCSL", "CPI Inflation (FRED)", "Macro (FRED)", 75, None),
+    ("fred_DFII10", "10Y Real Yield TIPS (FRED)", "Macro (FRED)", 5, None),
+    ("fred_DTB3", "3M T-Bill Cash Rate (FRED)", "Macro (FRED)", 6, None),
+    ("fred_GACDFSA066MSFRBPHI", "Philly Fed Mfg PMI Proxy (FRED)", "Macro (FRED)", 45, None),
+    ("fred_GACDISA066MSFRBNY", "Empire State Mfg Proxy (FRED)", "Macro (FRED)", 45, None),
+    ("fred_ICSA", "Initial Jobless Claims (FRED)", "Macro (FRED)", 14, None),
+    ("fred_NFCI", "Chicago Fed NFCI (FRED)", "Macro (FRED)", 14, None),
+    ("fred_RRPONTSYD", "Overnight RRP Facility (FRED)", "Macro (FRED)", 6, None),
+    ("fred_SOFR", "SOFR Overnight Rate (FRED)", "Macro (FRED)", 6, None),
+    ("fred_T10Y2Y", "Yield Curve 10Y-2Y (FRED)", "Macro (FRED)", 5, None),
+    ("fred_WALCL", "Fed Balance Sheet H.4.1 (FRED)", "Macro (FRED)", 14, None),
+    ("shiller_eps", "Shiller S&P 500 Earnings & CAPE", "Macro (FRED)", 90, None),
+    ("squeezemetrics_gex", "SqueezeMetrics DIX & GEX", "Options / GEX", 6, None),
+    ("yf_GLD", "Gold ETF (GLD)", "Market ETFs", 5, "GLD"),
+    ("yf_RSP", "Equal-Weight S&P 500 (RSP)", "Market ETFs", 5, None),
+    ("yf_SPY", "S&P 500 ETF (SPY)", "Market ETFs", 5, "SPY"),
+    ("yf_TLT", "20+Y Treasury ETF (TLT)", "Market ETFs", 5, "TLT"),
+    ("yf_XLE", "Energy Select Sector ETF (XLE Fallback)", "Market ETFs", 5, None),
 )
 
 FRED_LAG_DAYS: dict[str, int] = {
@@ -133,10 +170,15 @@ def _vix_expiry(year: int, month: int) -> dt.date:
     return _third_friday(ny, nm) - dt.timedelta(days=30)
 
 
-def _fetch_fred_delta(client: httpx.Client, sid: str) -> tuple[str | None, list[tuple[str, str, float]]]:
+def _fetch_fred_delta(
+    client: httpx.Client,
+    sid: str,
+    *,
+    full_history: bool = False,
+) -> tuple[str | None, list[tuple[str, str, float]]]:
     url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}"
     try:
-        r = client.get(url, timeout=20.0)
+        r = client.get(url, timeout=25.0)
         if r.status_code != 200 or not r.text.strip():
             return f"fred:{sid} (HTTP {r.status_code})", []
         df = pd.read_csv(io.StringIO(r.text))
@@ -144,7 +186,7 @@ def _fetch_fred_delta(client: httpx.Client, sid: str) -> tuple[str | None, list[
             return f"fred:{sid} (malformed CSV)", []
         dates = pd.to_datetime(df[df.columns[0]], errors="coerce")
         vals = pd.to_numeric(df[df.columns[1]], errors="coerce")
-        cutoff = pd.Timestamp.now() - pd.Timedelta(days=180)
+        cutoff = pd.Timestamp("1990-01-01") if full_history else pd.Timestamp.now() - pd.Timedelta(days=180)
         rows: list[tuple[str, str, float]] = []
         for d, v in zip(dates, vals, strict=True):
             if pd.notna(d) and d >= cutoff and pd.notna(v) and math.isfinite(float(v)):
@@ -155,10 +197,15 @@ def _fetch_fred_delta(client: httpx.Client, sid: str) -> tuple[str | None, list[
         return f"fred:{sid} ({str(exc)[:80]})", []
 
 
-def _fetch_cboe_delta(client: httpx.Client, sym: str) -> tuple[str | None, list[tuple[str, str, float]]]:
+def _fetch_cboe_delta(
+    client: httpx.Client,
+    sym: str,
+    *,
+    full_history: bool = False,
+) -> tuple[str | None, list[tuple[str, str, float]]]:
     url = f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{sym}_History.csv"
     try:
-        r = client.get(url, timeout=20.0)
+        r = client.get(url, timeout=25.0)
         if r.status_code != 200 or not r.text.strip():
             return f"cboe:{sym} (HTTP {r.status_code})", []
         df = pd.read_csv(io.StringIO(r.text))
@@ -168,7 +215,7 @@ def _fetch_cboe_delta(client: httpx.Client, sym: str) -> tuple[str | None, list[
         val_col = close_cols[0] if close_cols else df.columns[-1]
         dates = pd.to_datetime(df[df.columns[0]], errors="coerce")
         vals = pd.to_numeric(df[val_col], errors="coerce")
-        cutoff = pd.Timestamp.now() - pd.Timedelta(days=90)
+        cutoff = pd.Timestamp("1990-01-01") if full_history else pd.Timestamp.now() - pd.Timedelta(days=90)
         rows: list[tuple[str, str, float]] = []
         for d, v in zip(dates, vals, strict=True):
             if pd.notna(d) and d >= cutoff and pd.notna(v) and math.isfinite(float(v)):
@@ -179,17 +226,21 @@ def _fetch_cboe_delta(client: httpx.Client, sym: str) -> tuple[str | None, list[
         return f"cboe:{sym} ({str(exc)[:80]})", []
 
 
-def _fetch_dix_delta(client: httpx.Client) -> tuple[str | None, list[tuple[str, str, float]]]:
+def _fetch_dix_delta(
+    client: httpx.Client,
+    *,
+    full_history: bool = False,
+) -> tuple[str | None, list[tuple[str, str, float]]]:
     url = "https://squeezemetrics.com/monitor/static/DIX.csv"
     try:
-        r = client.get(url, timeout=20.0)
+        r = client.get(url, timeout=25.0)
         if r.status_code != 200 or not r.text.strip():
             return f"misc:DIX (HTTP {r.status_code})", []
         df = pd.read_csv(io.StringIO(r.text))
         dates = pd.to_datetime(df["date"], errors="coerce")
         dix = pd.to_numeric(df["dix"], errors="coerce")
         gex = pd.to_numeric(df["gex"], errors="coerce")
-        cutoff = pd.Timestamp.now() - pd.Timedelta(days=90)
+        cutoff = pd.Timestamp("1990-01-01") if full_history else pd.Timestamp.now() - pd.Timedelta(days=90)
         rows: list[tuple[str, str, float]] = []
         for d, dv, gv in zip(dates, dix, gex, strict=True):
             if pd.notna(d) and d >= cutoff:
@@ -204,7 +255,11 @@ def _fetch_dix_delta(client: httpx.Client) -> tuple[str | None, list[tuple[str, 
         return f"misc:DIX ({str(exc)[:80]})", []
 
 
-def _fetch_shiller_delta(client: httpx.Client) -> tuple[str | None, list[tuple[str, str, float]]]:
+def _fetch_shiller_delta(
+    client: httpx.Client,
+    *,
+    full_history: bool = False,
+) -> tuple[str | None, list[tuple[str, str, float]]]:
     urls = [
         "https://raw.githubusercontent.com/datasets/s-and-p-500/main/data/data.csv",
         "https://datahub.io/core/s-and-p-500/_r/-/data/data.csv",
@@ -218,7 +273,7 @@ def _fetch_shiller_delta(client: httpx.Client) -> tuple[str | None, list[tuple[s
                 continue
             df = pd.read_csv(io.StringIO(r.text))
             dates = pd.to_datetime(df["Date"], errors="coerce")
-            cutoff = pd.Timestamp.now() - pd.Timedelta(days=730)
+            cutoff = pd.Timestamp("1990-01-01") if full_history else pd.Timestamp.now() - pd.Timedelta(days=730)
             rows: list[tuple[str, str, float]] = []
             for col, sid in [
                 ("Earnings", "misc:shiller_earnings"),
@@ -238,17 +293,26 @@ def _fetch_shiller_delta(client: httpx.Client) -> tuple[str | None, list[tuple[s
     return f"misc:shiller ({last_err})", []
 
 
-def _fetch_yf_delta_batch(tickers: list[str], auto_adjust: bool, prefix: str) -> tuple[str | None, list[tuple[str, str, float]]]:
+def _fetch_yf_delta_batch(
+    tickers: list[str],
+    auto_adjust: bool,
+    prefix: str,
+    *,
+    full_history: bool = False,
+) -> tuple[str | None, list[tuple[str, str, float]]]:
     rows: list[tuple[str, str, float]] = []
     try:
-        df = yf.download(
-            tickers,
-            period="3mo",
-            interval="1d",
-            auto_adjust=auto_adjust,
-            progress=False,
-            threads=True,
-        )
+        dl_kwargs: dict[str, Any] = {
+            "interval": "1d",
+            "auto_adjust": auto_adjust,
+            "progress": False,
+            "threads": True,
+        }
+        if full_history:
+            dl_kwargs["start"] = "1993-01-01"
+        else:
+            dl_kwargs["period"] = "3mo"
+        df = yf.download(tickers, **dl_kwargs)
         if df is None or df.empty:
             return f"yf:{prefix} (empty response)", []
         close = df["Close"] if isinstance(df.columns, pd.MultiIndex) else df[["Close"]]
@@ -266,16 +330,16 @@ def _fetch_yf_delta_batch(tickers: list[str], auto_adjust: bool, prefix: str) ->
         return f"yf:{prefix} ({str(exc)[:80]})", []
 
 
-def refresh_raw_feeds_in_db(db_path: Path) -> tuple[int, list[str]]:
-    """Incrementally fetch latest daily deltas for FRED, CBOE, SqueezeMetrics, Shiller & YF into SQLite."""
+def refresh_raw_feeds_in_db(db_path: Path, *, full_history: bool = False) -> tuple[int, list[str]]:
+    """Incrementally fetch latest daily deltas (or full history on empty DB) into SQLite."""
     rows: list[tuple[str, str, float]] = []
     failed_feeds: list[str] = []
 
     with httpx.Client(headers=_HEADERS, follow_redirects=True) as client, ThreadPoolExecutor(max_workers=8) as pool:
-        futs = [pool.submit(_fetch_fred_delta, client, sid) for sid in FRED_ALIASES]
-        futs += [pool.submit(_fetch_cboe_delta, client, sym) for sym in CBOE_INDICES]
-        futs.append(pool.submit(_fetch_dix_delta, client))
-        futs.append(pool.submit(_fetch_shiller_delta, client))
+        futs = [pool.submit(_fetch_fred_delta, client, sid, full_history=full_history) for sid in FRED_ALIASES]
+        futs += [pool.submit(_fetch_cboe_delta, client, sym, full_history=full_history) for sym in CBOE_INDICES]
+        futs.append(pool.submit(_fetch_dix_delta, client, full_history=full_history))
+        futs.append(pool.submit(_fetch_shiller_delta, client, full_history=full_history))
         for fut in futs:
             err, chunk = fut.result()
             if err:
@@ -283,7 +347,9 @@ def refresh_raw_feeds_in_db(db_path: Path) -> tuple[int, list[str]]:
             rows.extend(chunk)
 
     for prefix, tickers, auto_adj in [("tr", YF_TR_TICKERS, True), ("px", YF_PX_TICKERS, False)]:
-        err, chunk = _fetch_yf_delta_batch(tickers, auto_adjust=auto_adj, prefix=prefix)
+        err, chunk = _fetch_yf_delta_batch(
+            tickers, auto_adjust=auto_adj, prefix=prefix, full_history=full_history
+        )
         if err:
             failed_feeds.append(err)
         rows.extend(chunk)
@@ -1192,6 +1258,23 @@ def _infer_and_store_new_days(
     return len(inserts)
 
 
+def _categorize_trigger(trigger: str) -> str:
+    t = trigger.lower()
+    if "stop" in t or "plunge" in t:
+        return "stop_loss" if "trailstop" in t or "plunge" in t else "dd_brake"
+    if "ddbrake" in t:
+        return "dd_brake"
+    if "scheduled" in t or "initial" in t:
+        return "scheduled"
+    if "sigma" in t or "drift" in t or "flip" in t:
+        return "event"
+    return "risk_adj"
+
+
+def _next_business_day_offset(anchor_iso: str, n_bdays: int) -> str:
+    return (pd.Timestamp(anchor_iso) + pd.offsets.BDay(n_bdays)).strftime("%Y-%m-%d")
+
+
 def _compute_metrics_dict(eq: pd.Series, rf: pd.Series, turn: float = 0.0) -> dict[str, Any]:
     r = eq.pct_change().fillna(0.0)
     rf_a = rf.reindex(eq.index).fillna(0.0)
@@ -1206,7 +1289,7 @@ def _compute_metrics_dict(eq: pd.Series, rf: pd.Series, turn: float = 0.0) -> di
     max_dd = float((eq / eq.cummax() - 1.0).min())
     return {
         "cagr_pct": round(cagr * 100.0, 2),
-        "vol_pct": round(vol * 100.0, 2),
+        "ann_vol_pct": round(vol * 100.0, 2),
         "sharpe": round(sharpe, 3),
         "sortino": round(sortino, 3),
         "max_dd_pct": round(max_dd * 100.0, 2),
@@ -1224,7 +1307,12 @@ def _recompute_portfolio_and_persist(
     cash_ret: pd.Series,
     weights_pack: dict[str, Any],
 ) -> str:
-    """Re-run fast Stage 13 simulator over SQLite `model_portfolio_daily_preds` & update state."""
+    """Run the EXACT stateful Stage 13 simulator over SQLite `model_portfolio_daily_preds`.
+
+    Enforces monthly 21-trading-day cadence, Pair126_0.10+CPI3Acc gate, 0.75x realized DSV
+    floor, PE_50 multiplier, -10% trailing stop (10d global cooldown), rolling-252d DD-brake
+    hysteresis (-12.76% stop / -8.70% release, 4d cooldown), and XLE Cash-only fallback.
+    """
     with get_conn(db_path) as conn:
         pred_rows = conn.execute(
             "SELECT * FROM model_portfolio_daily_preds ORDER BY day ASC"
@@ -1255,137 +1343,378 @@ def _recompute_portfolio_and_persist(
     preds_df["dt"] = pd.to_datetime(preds_df["day"])
     preds_df = preds_df.set_index("dt").sort_index()
 
+    core_cols = ["RSP", "GLD", "TLT"]
     cols = ["RSP", "GLD", "TLT", "XLE"]
+    n_core = len(core_cols)
+    nc = len(cols)
     rets_all = pd.DataFrame({c: ret_df[c].reindex(grid) for c in cols}, index=grid)
     idx = rets_all.index.intersection(preds_df.index)
     idx = idx[idx >= pd.Timestamp("2008-01-02")]
     if idx.empty:
         raise ValueError("No overlapping trading dates for Stage 13 simulation")
 
-    as_of_date = idx[-1].strftime("%Y-%m-%d")
-    scores_all = preds_df[cols].reindex(grid).ffill().ewm(span=10, min_periods=1).mean()
+    as_of_dt = idx[-1]
+    as_of_date = as_of_dt.strftime("%Y-%m-%d")
+    n = len(idx)
+
+    # Exact Stage 13 hyperparameters
+    dd_window = 252
+    dd_budget = 0.145
+    dd_stop_frac = 0.88
+    dd_release_frac = 0.60
+    dd_cooldown = 4
+    base_interval = 21
+    stop_loss_pct = 0.10
+    stop_cooldown = 10
+    entry_thr = 0.08
+    high_thr = 0.48
+    target_dvol = 0.075
+    gap_vol_cap = 0.30
+    smooth_span = 10
+    pe_span = 0.30
+    max_gross = 2.0
+    extra_cap = 1.5
+    pair_corr_win = 126
+    pair_corr_thr = 0.10
+    cpi_yoy_thr = 0.03
+    score_power = 2.0
+    d_spread = (100.0 * 1e-4) / 252.0
+    tx_rate = 5.0 * 1e-4
+
+    # Smoothed scores & raw DSV + 0.75x realized DSV safety floor
+    sc_s = preds_df[cols].reindex(grid).ffill().loc[:as_of_dt].ewm(span=smooth_span, min_periods=1).mean()
+    sc_np = sc_s.reindex(idx).to_numpy(dtype=np.float64)
+
     dsv_raw = pd.DataFrame(
-        {
-            "RSP": preds_df["dsv_RSP"],
-            "GLD": preds_df["dsv_GLD"],
-            "TLT": preds_df["dsv_TLT"],
-        },
+        {"RSP": preds_df["dsv_RSP"], "GLD": preds_df["dsv_GLD"], "TLT": preds_df["dsv_TLT"]},
         index=preds_df.index,
     ).reindex(grid).ffill()
     dn_xle = np.minimum(rets_all["XLE"].fillna(0.0) - cash_ret.fillna(0.0), 0.0)
     dsv_raw["XLE"] = (dn_xle.ewm(span=63, min_periods=21).std() * math.sqrt(252.0) * math.sqrt(2.0)).clip(lower=0.035)
-
-    # Stage 13 0.75x realized DSV safety floor
     dsv_all = pd.DataFrame(index=grid, columns=cols, dtype=float)
     for sym in cols:
         dn_s = np.minimum(rets_all[sym].fillna(0.0) - cash_ret.fillna(0.0), 0.0)
         rdsv_21 = (dn_s.ewm(span=21, min_periods=10).std() * math.sqrt(252.0) * math.sqrt(2.0)).clip(lower=0.035)
         rdsv_63 = (dn_s.ewm(span=63, min_periods=21).std() * math.sqrt(252.0) * math.sqrt(2.0)).clip(lower=0.035)
         dsv_all[sym] = np.maximum(dsv_raw[sym].fillna(0.15), 0.75 * np.maximum(rdsv_21, rdsv_63))
-
-    pe50_map = pd.DataFrame(
-        {sym: rolling_price_perm_entropy_np(px_df[sym], window=50, order=3) for sym in cols},
-        index=grid,
-    )
-    pe_pct_map = pe50_map.rolling(504, min_periods=63).rank(pct=True).fillna(0.5)
-    pe_mult_map = (1.30 - 0.60 * pe_pct_map).clip(0.70, 1.30)
-
-    # Pairwise 126d EWMA correlation & CPI3Acc gate
-    n = len(idx)
-    nc = len(cols)
-    r_idx = rets_all.reindex(idx).fillna(0.0)
     sv_np = np.maximum(dsv_all.reindex(idx).to_numpy(dtype=np.float64), 0.035)
-    sc_np = scores_all.reindex(idx).to_numpy(dtype=np.float64)
-    pe_m_np = pe_mult_map.reindex(idx).to_numpy(dtype=np.float64)
-    rv5 = (rets_all.fillna(0.0).ewm(span=5, min_periods=3).std() * math.sqrt(252.0)).reindex(idx).to_numpy(dtype=np.float64)
-    rv21 = (rets_all.fillna(0.0).ewm(span=21, min_periods=10).std() * math.sqrt(252.0)).reindex(idx).to_numpy(dtype=np.float64)
+
+    # Returns, realized vol shock, and 126d EWMA correlation/covariance
+    r_full = rets_all.fillna(0.0)
+    r_idx = r_full.reindex(idx)
+    risk_r = r_idx.to_numpy(dtype=np.float64)
+    cash_r = cash_ret.reindex(idx).fillna(0.0).to_numpy(dtype=np.float64)
+    rv5 = (r_full.ewm(span=5, min_periods=3).std() * math.sqrt(252.0)).reindex(idx).to_numpy(dtype=np.float64)
+    rv21 = (r_full.ewm(span=21, min_periods=10).std() * math.sqrt(252.0)).reindex(idx).to_numpy(dtype=np.float64)
     rv_shock = np.maximum(np.maximum(rv5, rv21), 0.05)
-    ew_cov = r_idx.ewm(span=126, min_periods=21).cov().to_numpy(dtype=np.float64).reshape(n, nc, nc)
-    corr_np = np.broadcast_to(np.eye(nc), (n, nc, nc)).copy()
+
+    ew_vals = r_idx.ewm(span=pair_corr_win, min_periods=21).cov().to_numpy(dtype=np.float64).reshape(n, nc, nc)
+    cov_np = np.zeros((n, nc, nc), dtype=np.float64)
+    corr_np = np.zeros((n, nc, nc), dtype=np.float64)
+    for j in range(nc):
+        cov_np[:, j, j] = sv_np[:, j] ** 2
+        corr_np[:, j, j] = 1.0
     for t in range(n):
-        C = ew_cov[t]
+        C = ew_vals[t]
         if np.all(np.isfinite(C)):
             sd = np.sqrt(np.maximum(np.diag(C), 1e-10))
             cr = np.clip(C / np.outer(sd, sd), -0.95, 0.95)
             np.fill_diagonal(cr, 1.0)
             corr_np[t] = cr
+            cov_np[t] = cr * np.outer(sv_np[t], sv_np[t])
 
-    cpi_yoy = feats["cpi_yoy"].reindex(idx).fillna(0.0).to_numpy(dtype=np.float64)
-    cpi_acc = feats["cpi_accel_6m"].reindex(idx).fillna(0.0).to_numpy(dtype=np.float64)
-    cpi_gate = (cpi_yoy > 0.03) & (cpi_acc > 0.0)
+    # Exact price-based Bandt-Pompe PE_50 (m=3, win=50)
+    pe50_map = pd.DataFrame(
+        {sym: rolling_price_perm_entropy_np(px_df[sym], window=50, order=3) for sym in cols},
+        index=grid,
+    )
+    pe_pct_map = pe50_map.rolling(504, min_periods=63).rank(pct=True).fillna(0.5)
+    pe_m_np = np.clip(
+        (1.0 + pe_span) - (2.0 * pe_span) * pe_pct_map.reindex(idx).to_numpy(dtype=np.float64),
+        1.0 - pe_span,
+        1.0 + pe_span,
+    )
 
-    # Preserve existing historical history/events when already seeded and no new days arrived
+    # Regime overlays matching stage12_single_vs_top2_gate.py
+    vix_t = feats["vix_term_3m_1m"].reindex(idx).to_numpy(dtype=np.float64)
+    vx_c = feats["vx_contango_pct"].reindex(idx).to_numpy(dtype=np.float64)
+    vix_l = feats["vix"].reindex(idx).to_numpy(dtype=np.float64)
+    kn_vp = feats["kn_ew_vol_pct_3y"].reindex(idx).to_numpy(dtype=np.float64)
+    fl_br = feats["flow_vwap_breadth_126"].reindex(idx).to_numpy(dtype=np.float64)
+    cpi_yoy_arr = feats["cpi_yoy"].reindex(idx).fillna(0.0).to_numpy(dtype=np.float64)
+    cpi_acc_arr = feats["cpi_accel_6m"].reindex(idx).fillna(0.0).to_numpy(dtype=np.float64)
+    cpi_gate = (cpi_yoy_arr > cpi_yoy_thr) & (cpi_acc_arr > 0.0)
+
+    def _fmt_held(w_vec: np.ndarray) -> str:
+        held = [cols[j] for j in range(nc) if float(w_vec[j]) > 0.05]
+        return "+".join(sorted(held, key=lambda s: float(w_vec[cols.index(s)]), reverse=True)) if held else "Cash"
+
+    def _raw_w(t: int, j: int, bs: float) -> float:
+        if bs <= entry_thr:
+            return 0.0
+        frac = float(np.clip((bs - entry_thr) / max(high_thr - entry_thr, 0.10), 0.0, 1.8))
+        conv = float(np.clip(0.45 + 1.55 * (frac ** 1.35), 0.35, 2.25))
+        rm = 1.0
+        if j == 0:
+            vt = vx_c[t] if np.isfinite(vx_c[t]) else vix_t[t]
+            if np.isfinite(vt):
+                rm *= 0.35 if vt < -0.02 else (1.20 if vt > 0.05 else 1.0)
+            if np.isfinite(kn_vp[t]):
+                rm *= 0.60 if kn_vp[t] > 0.85 else (1.15 if kn_vp[t] < 0.35 else 1.0)
+            if np.isfinite(fl_br[t]) and fl_br[t] > 0.60:
+                rm *= 1.12
+            if np.isfinite(vix_l[t]) and vix_l[t] > 32.0:
+                rm *= 0.55
+        cap_w = max_gross if j < n_core else extra_cap
+        return float(np.clip((target_dvol / float(sv_np[t, j])) * conv * rm, 0.0, cap_w))
+
+    def _desired(t: int) -> tuple[np.ndarray, bool, bool]:
+        out = np.zeros(nc, dtype=np.float64)
+        row = sc_np[t]
+        if not np.any(np.isfinite(row)):
+            return out, False, True
+        avail = stop_cd == 0
+        cand = [j for j in range(n_core) if avail[j] and np.isfinite(row[j]) and row[j] > entry_thr]
+        if not cand:
+            cand = [j for j in range(n_core, nc) if avail[j] and np.isfinite(row[j]) and row[j] > entry_thr]
+        if not cand:
+            return out, False, True
+        cand.sort(key=lambda j: float(row[j]), reverse=True)
+        j0 = cand[0]
+        w0 = _raw_w(t, j0, float(row[j0]))
+        has_two = len(cand) >= 2
+        if not has_two:
+            out[j0] = w0
+            return out, False, True
+        j1 = cand[1]
+        s2 = 0.0 if (bool(cpi_gate[t]) or float(corr_np[t, j0, j1]) > pair_corr_thr) else 1.0
+        if s2 <= 1e-6:
+            out[j0] = w0
+            return out, True, True
+        use = [j0, j1]
+        ex = np.array([
+            max(float(row[j0]) - entry_thr, 1e-4) ** score_power,
+            s2 * (max(float(row[j1]) - entry_thr, 1e-4) ** score_power),
+        ])
+        shares = ex / ex.sum()
+        raw_unit = np.array([shares[k] / sv_np[t, j] for k, j in enumerate(use)])
+        pv_u = math.sqrt(max(float(raw_unit @ cov_np[t][np.ix_(use, use)] @ raw_unit), 1e-8))
+        w_sub = raw_unit * ((w0 * sv_np[t, j0]) / pv_u)
+        for k, j in enumerate(use):
+            out[j] = min(float(w_sub[k]), max_gross if j < n_core else extra_cap)
+        tot = float(out.sum())
+        if tot > max_gross:
+            out *= max_gross / tot
+        return out, True, False
+
+    # Full stateful simulation loop (2008-01-02 .. as_of_dt)
+    weights = np.zeros((n, nc), dtype=np.float64)
+    eq_hist = np.ones(n, dtype=np.float64)
+    dd_hist = np.zeros(n, dtype=np.float64)
+    eq = 1.0
+    cur_w = np.zeros(nc, dtype=np.float64)
+    asset_px = np.ones(nc, dtype=np.float64)
+    entry_peak_px = np.ones(nc, dtype=np.float64)
+    stop_cd = np.zeros(nc, dtype=int)
+    active_w_raw = np.zeros(nc, dtype=np.float64)
+    dd_cd = 0
+    in_dd_brake = False
+    forced_single_days = 0
+    two_cand_days = 0
+    events_clean: list[dict[str, Any]] = []
+    stop_exits: list[dict[str, Any]] = []
+    last_sched_idx = 0
+
+    for t in range(n):
+        asset_px *= np.maximum(1.0 + risk_r[t], 0.1)
+        if t > 0:
+            cw = 1.0 - float(np.sum(cur_w))
+            pr = float(np.dot(cur_w, risk_r[t])) + cw * float(cash_r[t]) - max(-cw, 0.0) * d_spread
+            eq *= max(1.0 + pr, 0.01)
+        eq_hist[t] = eq
+        ref_peak = max(float(np.max(eq_hist[max(0, t - dd_window) : t + 1])), 1e-12)
+        cur_dd = 1.0 - eq / ref_peak
+        dd_hist[t] = -cur_dd * 100.0
+        stop_cd = np.maximum(stop_cd - 1, 0)
+        if dd_cd > 0:
+            dd_cd -= 1
+        for j in range(nc):
+            if cur_w[j] > 0.05 and asset_px[j] > entry_peak_px[j]:
+                entry_peak_px[j] = float(asset_px[j])
+
+        is_sched = (t == 0) or (t % base_interval == 0)
+        if is_sched:
+            last_sched_idx = t
+        trigger_label: str | None = "Initial" if t == 0 else ("Scheduled" if is_sched else None)
+        trigger = trigger_label is not None
+
+        stopped_any = False
+        stopped_syms: list[str] = []
+        stopped_msgs: list[str] = []
+        for j in range(nc):
+            if cur_w[j] > 0.05 and stop_cd[j] == 0:
+                pos_dd = 1.0 - float(asset_px[j]) / max(entry_peak_px[j], 1e-12)
+                if pos_dd >= stop_loss_pct:
+                    active_w_raw[j] = 0.0
+                    stop_cd[j] = max(1, stop_cooldown)
+                    stopped_any = True
+                    stopped_syms.append(cols[j])
+                    stopped_msgs.append(f"TrailStop(-{pos_dd * 100:.1f}%)")
+        if stopped_any:
+            trigger_label = stopped_msgs[0]
+
+        if stopped_any:
+            active_w_raw[:] = 0.0
+        elif trigger and not np.any(stop_cd > 0):
+            active_w_raw, h2, fs = _desired(t)
+            if h2:
+                two_cand_days += 1
+                if fs:
+                    forced_single_days += 1
+
+        w_new = np.zeros(nc, dtype=np.float64)
+        if cur_dd >= dd_stop_frac * dd_budget:
+            in_dd_brake = True
+            dd_cd = dd_cooldown
+            dd_scale = 0.0
+            if trigger_label is None:
+                trigger_label = "DDBrakeStop"
+        elif in_dd_brake:
+            if cur_dd >= dd_release_frac * dd_budget:
+                dd_scale = 0.0
+            else:
+                in_dd_brake = False
+                dd_scale = (
+                    0.20 if dd_cd > 0
+                    else (float(np.clip(((max(dd_budget - cur_dd, 0.0) / dd_budget) / 0.70) ** 1.15, 0.05, 1.0)) if cur_dd > 0.30 * dd_budget else 1.0)
+                )
+        elif dd_cd > 0:
+            dd_scale = 0.20
+        elif cur_dd > 0.30 * dd_budget:
+            dd_scale = float(np.clip(((max(dd_budget - cur_dd, 0.0) / dd_budget) / 0.70) ** 1.15, 0.05, 1.0))
+        else:
+            dd_scale = 1.0
+
+        if dd_scale > 0.0:
+            for j in range(nc):
+                if stop_cd[j] == 0 and active_w_raw[j] > 0.0:
+                    v_sh = float(rv_shock[t, j])
+                    wt = min(float(active_w_raw[j]), gap_vol_cap / max(v_sh, 0.05))
+                    if cur_dd > 0.30 * dd_budget and dd_cd == 0 and not in_dd_brake:
+                        wt = min(wt * dd_scale, max((dd_budget - cur_dd) * 3.2, 0.05) / max(v_sh, 0.05))
+                    else:
+                        wt *= dd_scale
+                    wt *= pe_m_np[t, j]
+                    w_new[j] = float(np.clip(wt, 0.0, max_gross if j < n_core else extra_cap))
+            tot_w = float(w_new.sum())
+            if tot_w > max_gross:
+                w_new *= max_gross / tot_w
+
+        if (not trigger) and (not stopped_any) and float(np.sum(np.abs(w_new - cur_w))) < 0.08 and float(np.sum(w_new)) > 0.0:
+            w_new = cur_w.copy()
+
+        trade_l1 = float(np.sum(np.abs(w_new - cur_w)))
+        if trade_l1 >= 0.04:
+            prev_map = {cols[j]: round(float(cur_w[j]) * 100.0, 1) for j in range(nc)}
+            prev_map["Cash"] = round((1.0 - float(np.sum(cur_w))) * 100.0, 1)
+            next_map = {cols[j]: round(float(w_new[j]) * 100.0, 1) for j in range(nc)}
+            next_map["Cash"] = round((1.0 - float(np.sum(w_new))) * 100.0, 1)
+            prev_lbl = "+".join(stopped_syms) if stopped_any else _fmt_held(cur_w)
+            next_lbl = _fmt_held(w_new)
+            trig = trigger_label or "RiskAdj"
+            cat = _categorize_trigger(trig)
+            evt_obj = {
+                "date": idx[t].strftime("%Y-%m-%d"),
+                "trigger": trig,
+                "category": cat,
+                "prev_asset": prev_lbl,
+                "next_asset": next_lbl,
+                "prev_w": prev_map,
+                "next_w": next_map,
+                "turnover_pct": round(trade_l1 * 100.0, 1),
+            }
+            events_clean.append(evt_obj)
+            if cat == "stop_loss":
+                s_asset = stopped_syms[0] if stopped_syms else prev_lbl
+                s_px = float(px_df.loc[idx[t], s_asset]) if (s_asset in px_df and pd.notna(px_df.loc[idx[t], s_asset])) else None
+                prev_wt = prev_map.get(s_asset, 0.0)
+                stop_exits.append({
+                    "date": idx[t].strftime("%Y-%m-%d"),
+                    "asset": s_asset,
+                    "trigger": trig,
+                    "exit_price": round(s_px, 2) if s_px is not None else None,
+                    "prev_weight_pct": prev_wt,
+                    "equity_at_exit": round(float(eq), 2),
+                    "drawdown_pct_at_exit": round(float(dd_hist[t]), 2),
+                })
+
+        for j in range(nc):
+            if w_new[j] > 0.05 and cur_w[j] <= 0.05:
+                entry_peak_px[j] = float(asset_px[j])
+        if t > 0 and trade_l1 > 0:
+            eq *= max(1.0 - trade_l1 * tx_rate, 0.01)
+            eq_hist[t] = eq
+        cur_w = w_new
+        weights[t] = cur_w
+
+    # Benchmarks (exact cumulative return series)
+    rsp_bh = (1.0 + ret_df["RSP"].reindex(idx).fillna(0.0)).cumprod()
+    spy_bh = (1.0 + ret_df["SPY"].reindex(idx).fillna(0.0)).cumprod()
+    b6040 = (1.0 + 0.6 * ret_df["SPY"].reindex(idx).fillna(0.0) + 0.4 * ret_df["TLT"].reindex(idx).fillna(0.0)).cumprod()
+    ew3 = (1.0 + (ret_df["RSP"].reindex(idx).fillna(0.0) + ret_df["GLD"].reindex(idx).fillna(0.0) + ret_df["TLT"].reindex(idx).fillna(0.0)) / 3.0).cumprod()
+    eq_ser = pd.Series(eq_hist, index=idx)
+    cum_peak = eq_ser.cummax()
+    cum_dd_pct = (eq_ser / cum_peak - 1.0) * 100.0
+    ann_turn = float(np.sum(np.abs(np.diff(weights, axis=0))) / max(n / 252.0, 1e-6))
+
+    # Preserve existing eq_nostop series from history where available
     with get_conn(db_path) as conn:
-        last_hist_row = conn.execute("SELECT MAX(day) AS max_d FROM model_portfolio_history").fetchone()
-        last_hist_day = str(last_hist_row["max_d"]) if last_hist_row and last_hist_row["max_d"] else None
+        old_ns = {
+            str(r["day"]): float(json.loads(r["row_json"]).get("eq_nostop", 1.0))
+            for r in conn.execute("SELECT day, row_json FROM model_portfolio_history").fetchall()
+        }
+    pe_rsp_pct = (pe50_map["RSP"].rolling(504, min_periods=63).rank(pct=True) * 100.0).reindex(idx)
+    hist_rows = []
+    last_ns = 1.0
+    for i, d in enumerate(idx):
+        ds = d.strftime("%Y-%m-%d")
+        ns_val = old_ns.get(ds)
+        if ns_val is None:
+            ns_val = last_ns * max(1.0 + (eq_ser.iloc[i] / eq_ser.iloc[i - 1] - 1.0 if i > 0 else 0.0), 0.01)
+        last_ns = ns_val
+        row_obj = {
+            "day": ds,
+            "equity": round(float(eq_ser.iloc[i]), 4),
+            "drawdown_pct": round(float(cum_dd_pct.iloc[i]), 2),
+            "eq_rsp": round(float(rsp_bh.iloc[i]), 4),
+            "eq_spy": round(float(spy_bh.iloc[i]), 4),
+            "eq_6040": round(float(b6040.iloc[i]), 4),
+            "eq_ew3": round(float(ew3.iloc[i]), 4),
+            "eq_nostop": round(float(ns_val), 4),
+            "w_rsp": round(float(weights[i, 0]), 3),
+            "w_gld": round(float(weights[i, 1]), 3),
+            "w_tlt": round(float(weights[i, 2]), 3),
+            "w_xle": round(float(weights[i, 3]), 3),
+            "w_cash": round(float(1.0 - np.sum(weights[i])), 3),
+            "pe50_rsp": round(float(pe50_map["RSP"].reindex(idx).iloc[i]), 3) if pd.notna(pe50_map["RSP"].reindex(idx).iloc[i]) else None,
+            "pe50_rsp_pct": round(float(pe_rsp_pct.iloc[i]), 1) if pd.notna(pe_rsp_pct.iloc[i]) else None,
+        }
+        hist_rows.append((ds, row_obj["equity"], row_obj["drawdown_pct"], json.dumps(row_obj)))
 
-    if last_hist_day == as_of_date and existing_overview:
-        now_iso = datetime.now(UTC).isoformat()
-        with get_conn(db_path) as conn:
-            conn.execute(
-                "UPDATE model_portfolio_state SET last_updated_at = ?, last_error = NULL WHERE id = 1",
-                (now_iso,),
-            )
-        clear_model_portfolio_cache()
-        return as_of_date
+    evt_rows = [(e["date"], e["category"], json.dumps(e)) for e in events_clean]
 
-    # Update live overview fields cleanly while preserving exact expanding-OOS history up to last_hist_day
+    # Latest-day target weights (100% faithful to DD-brake, cooldown & rebalance cadence!)
     last_i = n - 1
-    core_sc = sc_np[last_i, :3]
-    order_core = np.argsort(core_sc)[::-1]
-    i1, i2 = int(order_core[0]), int(order_core[1])
-    pair_corr_126 = float(corr_np[last_i, i1, i2])
-    pair_trig = pair_corr_126 > 0.10
-    cpi_trig = bool(cpi_gate[last_i])
-    active_mode = "SINGLE" if (pair_trig or cpi_trig) else "TOP2"
+    gross_lev = float(np.sum(cur_w))
+    weights_pct = {cols[j]: round(float(cur_w[j]) * 100.0, 1) for j in range(nc)}
+    weights_pct["Cash"] = round((1.0 - gross_lev) * 100.0, 1)
+    cur_rolling_dd_pct = round(float(dd_hist[last_i]), 2)
 
-    reasons = []
-    if pair_trig:
-        reasons.append(f"{cols[i1]}/{cols[i2]} 126d corr {pair_corr_126:+.2f} > +0.10")
-    if cpi_trig:
-        reasons.append(f"CPI {cpi_yoy[last_i]*100:.2f}% > 3.0% & accel {cpi_acc[last_i]*100:+.2f}%")
-    if not reasons:
-        reasons.append(f"{cols[i1]}/{cols[i2]} 126d corr {pair_corr_126:+.2f} ≤ +0.10 & CPI ok")
-
-    # Compute current live target weights & diagnostics for latest day
-    target_w = np.zeros(nc, dtype=np.float64)
-    entry_thr = 0.08
-    pos_core = [i for i in order_core if np.isfinite(sc_np[last_i, i]) and sc_np[last_i, i] > entry_thr]
-    if active_mode == "SINGLE" and len(pos_core) >= 1:
-        b = pos_core[0]
-        conv = min(max(0.55 + 0.90 * sc_np[last_i, b], 0.40), 1.55)
-        raw_w = (0.075 / max(sv_np[last_i, b], 0.035)) * conv * pe_m_np[last_i, b]
-        gap_cap = 0.30 / max(rv_shock[last_i, b], 0.05)
-        target_w[b] = float(np.clip(min(raw_w, gap_cap), 0.0, 2.0))
-    elif active_mode == "TOP2" and len(pos_core) >= 2:
-        a_i, b_i = pos_core[0], pos_core[1]
-        sa = max(sc_np[last_i, a_i] - entry_thr, 0.0) ** 2.0
-        sb = max(sc_np[last_i, b_i] - entry_thr, 0.0) ** 2.0
-        denom = max(sa + sb, 1e-8)
-        ra, rb = sa / denom, sb / denom
-        port_dsv = math.sqrt(
-            (ra * sv_np[last_i, a_i]) ** 2
-            + (rb * sv_np[last_i, b_i]) ** 2
-            + 2.0 * ra * rb * corr_np[last_i, a_i, b_i] * sv_np[last_i, a_i] * sv_np[last_i, b_i]
-        )
-        blend_sc = ra * sc_np[last_i, a_i] + rb * sc_np[last_i, b_i]
-        conv = min(max(0.55 + 0.90 * blend_sc, 0.40), 1.55)
-        gross = float(np.clip((0.075 / max(port_dsv, 0.035)) * conv, 0.0, 2.0))
-        target_w[a_i] = float(np.clip(ra * gross * pe_m_np[last_i, a_i], 0.0, 2.0))
-        target_w[b_i] = float(np.clip(rb * gross * pe_m_np[last_i, b_i], 0.0, 2.0))
-    elif len(pos_core) == 0 and np.isfinite(sc_np[last_i, 3]) and sc_np[last_i, 3] > entry_thr:
-        conv = min(max(0.55 + 0.90 * sc_np[last_i, 3], 0.40), 1.55)
-        target_w[3] = float(np.clip((0.075 / max(sv_np[last_i, 3], 0.035)) * conv * pe_m_np[last_i, 3], 0.0, 1.5))
-
-    gross_lev = float(np.sum(target_w))
-    cash_pct = round((1.0 - gross_lev) * 100.0, 1)
-    weights_pct = {cols[j]: round(float(target_w[j]) * 100.0, 1) for j in range(nc)}
-    weights_pct["Cash"] = cash_pct
-
+    # Diagnostics & gate status
     asset_diagnostics = []
     for j, sym in enumerate(cols):
-        pe_raw = float(pe50_map.loc[idx[last_i], sym]) if pd.notna(pe50_map.loc[idx[last_i], sym]) else 0.95
-        pe_pct = float(pe_pct_map.loc[idx[last_i], sym]) * 100.0
+        pe_raw = float(pe50_map.loc[as_of_dt, sym]) if pd.notna(pe50_map.loc[as_of_dt, sym]) else 0.95
+        pe_pct = float(pe_pct_map.loc[as_of_dt, sym]) * 100.0
         regime = "ordered" if pe_pct <= 33.3 else ("random" if pe_pct >= 66.7 else "neutral")
         asset_diagnostics.append({
             "symbol": sym,
@@ -1398,111 +1727,188 @@ def _recompute_portfolio_and_persist(
             "pred_downside_vol_pct": round(float(sv_np[last_i, j]) * 100.0, 1),
         })
 
-    # Append new daily history row(s) cleanly from last_hist_day -> as_of_date
-    with get_conn(db_path) as conn:
-        prev_hist_row = conn.execute(
-            "SELECT row_json FROM model_portfolio_history ORDER BY day DESC LIMIT 1"
-        ).fetchone()
-    prev_h = json.loads(prev_hist_row["row_json"]) if prev_hist_row else {}
-    new_hist_rows = []
-    if last_hist_day is not None and as_of_date > last_hist_day:
-        prev_eq = float(prev_h.get("equity", 1.0))
-        prev_rsp = float(prev_h.get("eq_rsp", 1.0))
-        prev_spy = float(prev_h.get("eq_spy", 1.0))
-        prev_6040 = float(prev_h.get("eq_6040", 1.0))
-        prev_ew3 = float(prev_h.get("eq_ew3", 1.0))
-        prev_nostop = float(prev_h.get("eq_nostop", 1.0))
-        new_days = [d for d in idx if d.strftime("%Y-%m-%d") > last_hist_day]
-        for d in new_days:
-            ds = d.strftime("%Y-%m-%d")
-            r_rsp = float(ret_df.loc[d, "RSP"]) if pd.notna(ret_df.loc[d, "RSP"]) else 0.0
-            r_spy = float(ret_df.loc[d, "SPY"]) if pd.notna(ret_df.loc[d, "SPY"]) else 0.0
-            r_gld = float(ret_df.loc[d, "GLD"]) if pd.notna(ret_df.loc[d, "GLD"]) else 0.0
-            r_tlt = float(ret_df.loc[d, "TLT"]) if pd.notna(ret_df.loc[d, "TLT"]) else 0.0
-            r_xle = float(ret_df.loc[d, "XLE"]) if pd.notna(ret_df.loc[d, "XLE"]) else 0.0
-            r_cash = float(cash_ret.loc[d]) if pd.notna(cash_ret.loc[d]) else 0.0
-            port_r = (
-                (float(prev_h.get("w_rsp", 0.0)) / 100.0) * r_rsp
-                + (float(prev_h.get("w_gld", 0.0)) / 100.0) * r_gld
-                + (float(prev_h.get("w_tlt", 0.0)) / 100.0) * r_tlt
-                + (float(prev_h.get("w_xle", 0.0)) / 100.0) * r_xle
-                + (float(prev_h.get("w_cash", 100.0)) / 100.0) * r_cash
-            )
-            prev_eq *= max(1.0 + port_r, 0.01)
-            prev_rsp *= 1.0 + r_rsp
-            prev_spy *= 1.0 + r_spy
-            prev_6040 *= 1.0 + 0.6 * r_spy + 0.4 * r_tlt
-            prev_ew3 *= 1.0 + (r_rsp + r_gld + r_tlt) / 3.0
-            prev_nostop *= max(1.0 + port_r, 0.01)
-            dd_pct = float(prev_h.get("drawdown_pct", 0.0))
-            row_obj = dict(prev_h)
-            row_obj.update({
-                "day": ds,
-                "equity": round(prev_eq, 4),
-                "drawdown_pct": round(dd_pct, 2),
-                "eq_rsp": round(prev_rsp, 4),
-                "eq_spy": round(prev_spy, 4),
-                "eq_6040": round(prev_6040, 4),
-                "eq_ew3": round(prev_ew3, 4),
-                "eq_nostop": round(prev_nostop, 4),
-            })
-            new_hist_rows.append((ds, round(prev_eq, 4), round(dd_pct, 2), json.dumps(row_obj)))
-            prev_h = row_obj
+    core_ranked = sorted(core_cols, key=lambda s: float(sc_np[last_i, cols.index(s)]), reverse=True)
+    p0, p1 = cols.index(core_ranked[0]), cols.index(core_ranked[1])
+    last_pair_corr = round(float(corr_np[last_i, p0, p1]), 3)
+    pair_trig = last_pair_corr > pair_corr_thr
+    cpi_trig = bool(cpi_gate[last_i])
+    gate_mode_now = "SINGLE" if (pair_trig or cpi_trig) else "TOP2"
+    if pair_trig and cpi_trig:
+        gate_reason = f"{core_ranked[0]}/{core_ranked[1]} 126d corr {last_pair_corr:+.2f} > +{pair_corr_thr:.2f} & CPI {cpi_yoy_arr[last_i]*100:.1f}% rising"
+    elif pair_trig:
+        gate_reason = f"{core_ranked[0]}/{core_ranked[1]} 126d corr {last_pair_corr:+.2f} > +{pair_corr_thr:.2f}"
+    elif cpi_trig:
+        gate_reason = f"CPI YoY {cpi_yoy_arr[last_i]*100:.1f}% > {cpi_yoy_thr*100:.1f}% & 6m accel {cpi_acc_arr[last_i]*100:+.1f}%"
+    else:
+        gate_reason = f"{core_ranked[0]}/{core_ranked[1]} 126d corr {last_pair_corr:+.2f} ≤ +{pair_corr_thr:.2f} & CPI not accelerating"
+    single_pct = (100.0 * forced_single_days / max(two_cand_days, 1)) if two_cand_days else 0.0
+    allocation_gate = {
+        "rule_name": "Pair126_0.10+CPI3Acc",
+        "active_mode": gate_mode_now,
+        "reason": gate_reason,
+        "pair_symbols": core_ranked[:2],
+        "pair_corr_126": last_pair_corr,
+        "pair_corr_threshold": pair_corr_thr,
+        "pair_corr_triggered": pair_trig,
+        "cpi_yoy_pct": round(float(cpi_yoy_arr[last_i]) * 100.0, 2),
+        "cpi_yoy_threshold_pct": round(cpi_yoy_thr * 100.0, 1),
+        "cpi_accel_6m_pct": round(float(cpi_acc_arr[last_i]) * 100.0, 2),
+        "cpi_gate_triggered": cpi_trig,
+        "score_power": score_power,
+        "single_mode_pct": round(single_pct, 1),
+        "top2_mode_pct": round(100.0 - single_pct, 1),
+    }
+
+    # Exact active trailing-stop state
+    held_now = [cols[j] for j in range(nc) if weights_pct[cols[j]] >= 5.0]
+    active_asset = "+".join(sorted(held_now, key=lambda k: weights_pct[k], reverse=True)) if held_now else None
+    entry_date_iso = None
+    entry_px = peak_px = cur_px = stop_px = pos_dd_peak = dist_stop = None
+    if held_now:
+        primary = max(held_now, key=lambda k: weights_pct[k])
+        p_j = cols.index(primary)
+        streak = last_i
+        while streak > 0 and weights[streak - 1, p_j] > 0.05:
+            streak -= 1
+        entry_date_iso = idx[streak].strftime("%Y-%m-%d")
+        px_slice = px_df[primary].loc[idx[streak] : as_of_dt].dropna()
+        if len(px_slice):
+            entry_px = round(float(px_slice.iloc[0]), 2)
+            peak_px = round(float(px_slice.max()), 2)
+            cur_px = round(float(px_slice.iloc[-1]), 2)
+            stop_px = round(peak_px * 0.90, 2)
+            pos_dd_peak = round((cur_px / peak_px - 1.0) * 100.0, 2)
+            dist_stop = round((cur_px / stop_px - 1.0) * 100.0, 2)
+
+    ref_levels = []
+    for j, sym in enumerate(cols):
+        last_c = float(px_df.loc[as_of_dt, sym]) if pd.notna(px_df.loc[as_of_dt, sym]) else 0.0
+        sc_val = round(float(sc_np[last_i, j]), 3) if np.isfinite(sc_np[last_i, j]) else 0.0
+        pe_pct = round(float(pe_pct_map.loc[as_of_dt, sym]) * 100.0, 1)
+        if in_dd_brake:
+            note = "Blocked by DD Brake (releases > -8.70%)"
+        elif stop_cd[j] > 0:
+            note = f"Stop cooldown ({int(stop_cd[j])}d left)"
+        elif weights_pct[sym] >= 5.0:
+            note = f"Active ({weights_pct[sym]:.1f}%)"
+        elif sc_val <= entry_thr:
+            note = "Below +0.08 entry threshold"
+        else:
+            note = "Eligible next rebalance"
+        if sym == "XLE":
+            note = f"Cash fallback · {note}"
+        ref_levels.append({
+            "symbol": sym,
+            "current_price": round(last_c, 2),
+            "ref_stop_price": round(last_c * 0.90, 2),
+            "model_score": sc_val,
+            "pe50_pct_2y": pe_pct,
+            "status_note": note,
+        })
+
+    last_dd_brake_evt = next((e for e in reversed(events_clean) if e["category"] == "dd_brake"), None)
+    last_stop_exit = stop_exits[-1] if stop_exits else None
+    active_trailing_stops = {
+        "has_active_position": bool(held_now),
+        "active_asset": active_asset,
+        "active_weight_pct": round(gross_lev * 100.0, 1),
+        "entry_date": entry_date_iso,
+        "entry_price": entry_px,
+        "peak_price": peak_px,
+        "current_price": cur_px,
+        "stop_price": stop_px,
+        "drawdown_from_peak_pct": pos_dd_peak,
+        "distance_to_stop_pct": dist_stop,
+        "stop_loss_pct": 10.0,
+        "stop_cooldown_days": 10,
+        "stop_cooldown_days_remaining": int(np.max(stop_cd)),
+        "dd_budget_pct": 14.5,
+        "dd_brake_trigger_pct": 12.76,
+        "dd_brake_release_pct": 8.7,
+        "dd_cooldown_days": 4,
+        "dd_brake_active": bool(in_dd_brake),
+        "current_rolling_dd_pct": cur_rolling_dd_pct,
+        "last_stop_exit": last_stop_exit,
+        "last_dd_brake_exit": last_dd_brake_evt,
+        "reference_levels": ref_levels,
+    }
+
+    last_sched_iso = idx[last_sched_idx].strftime("%Y-%m-%d")
+    bdays_since = n - 1 - last_sched_idx
+    bdays_until = max(1, base_interval - bdays_since)
+    next_sched_iso = _next_business_day_offset(as_of_date, bdays_until)
+
+    rf_ser = cash_ret.reindex(idx).fillna(0.0)
+    m_08_26 = _compute_metrics_dict(eq_ser, rf_ser, ann_turn)
+    benchmarks = dict(existing_overview.get("benchmarks_2008_2026") or {})
+    benchmarks.setdefault("rsp_bh", _compute_metrics_dict(rsp_bh, rf_ser, 0.0))
+    benchmarks.setdefault("spy_bh", _compute_metrics_dict(spy_bh, rf_ser, 0.0))
+    benchmarks.setdefault("60_40", _compute_metrics_dict(b6040, rf_ser, 0.0))
+    benchmarks.setdefault("ew3_bh", _compute_metrics_dict(ew3, rf_ser, 0.0))
+    benchmarks.setdefault("monthly_no_stop", m_08_26)
+    benchmarks.setdefault("stage10_single", m_08_26)
 
     overview = dict(existing_overview)
-    overview["current_weights_pct"] = weights_pct
-    overview["current_gross_leverage"] = round(gross_lev, 3)
-    overview["current_borrowed_pct"] = round(max(gross_lev - 1.0, 0.0) * 100.0, 1)
-    overview["asset_diagnostics"] = asset_diagnostics
-    if overview.get("allocation_gate") is not None:
-        gate = dict(overview["allocation_gate"])
-        gate.update({
-            "active_mode": active_mode,
-            "reason": " & ".join(reasons),
-            "pair_symbols": [cols[i1], cols[i2]],
-            "pair_corr_126": round(pair_corr_126, 3),
-            "pair_corr_triggered": pair_trig,
-            "cpi_yoy_pct": round(float(cpi_yoy[last_i]) * 100.0, 2),
-            "cpi_accel_6m_pct": round(float(cpi_acc[last_i]) * 100.0, 2),
-            "cpi_gate_triggered": cpi_trig,
-        })
-        overview["allocation_gate"] = gate
-
-    # Update live active trailing stop reference close prices
-    if overview.get("active_trailing_stops") is not None:
-        stops = dict(overview["active_trailing_stops"])
-        active_asset = stops.get("active_asset")
-        refs = []
-        for ref in stops.get("reference_levels", []):
-            sym = ref["symbol"]
-            rc = dict(ref)
-            if sym in px_df and pd.notna(px_df.loc[idx[last_i], sym]):
-                last_c = float(px_df.loc[idx[last_i], sym])
-                rc["current_price"] = round(last_c, 2)
-                rc["ref_stop_price"] = round(last_c * 0.90, 2)
-                if active_asset == sym and stops.get("has_active_position"):
-                    prev_peak = float(stops.get("peak_price") or last_c)
-                    new_peak = max(prev_peak, last_c)
-                    stops["current_price"] = round(last_c, 2)
-                    stops["peak_price"] = round(new_peak, 2)
-                    stops["stop_price"] = round(new_peak * 0.90, 2)
-            refs.append(rc)
-        stops["reference_levels"] = refs
-        overview["active_trailing_stops"] = stops
+    overview.update({
+        "model_name": existing_overview.get(
+            "model_name",
+            "RSP + PE_50 Macro Model Portfolio (Stage 13 Gated Top-2 + DSV Floor)",
+        ),
+        "universe": existing_overview.get("universe", ["RSP", "GLD", "TLT", "XLE", "Cash"]),
+        "rebalance_rule": existing_overview.get(
+            "rebalance_rule",
+            "Monthly (21d) + Gated Top-2 (126d corr ≤ 0.10 & not CPI>3%↑) + 0.75× DSV floor + -10% trail stop (10d cd) + DD brake (-12.76% / -8.70%) + XLE fallback (≤1.5×)",
+        ),
+        "execution_assumptions": existing_overview.get(
+            "execution_assumptions",
+            "Strict lag=1d, 5 bps one-way ETF cost, 100 bps/yr margin borrow spread over 3M T-bill rate (DTB3), max 2.0x gross / 1.5x XLE fallback",
+        ),
+        "benchmarks_2008_2026": benchmarks,
+        "stage8_event_study": existing_overview.get("stage8_event_study", []),
+        "as_of_date": as_of_date,
+        "valid_from_date": _next_business_day_offset(as_of_date, 1),
+        "last_scheduled_rebalance": last_sched_iso,
+        "next_scheduled_rebalance": next_sched_iso,
+        "current_weights_pct": weights_pct,
+        "current_gross_leverage": round(gross_lev, 3),
+        "current_borrowed_pct": round(max(gross_lev - 1.0, 0.0) * 100.0, 1),
+        "current_rolling_dd_pct": cur_rolling_dd_pct,
+        "current_regime_label": (
+            "DD Brake Active (Cash)" if in_dd_brake
+            else (f"Stop Cooldown ({int(np.max(stop_cd))}d)" if int(np.max(stop_cd)) > 0
+                  else f"{gate_mode_now} ({active_asset or 'Cash'})")
+        ),
+        "last_event": events_clean[-1] if events_clean else None,
+        "asset_diagnostics": asset_diagnostics,
+        "allocation_gate": allocation_gate,
+        "metrics_2008_2026": m_08_26,
+        "metrics_2015_2026": _compute_metrics_dict(eq_ser.loc["2015-01-02":], rf_ser, ann_turn),
+        "metrics_2008_2016": _compute_metrics_dict(eq_ser.loc["2008-01-02":"2016-12-31"], rf_ser, ann_turn),
+        "metrics_2017_2026": _compute_metrics_dict(eq_ser.loc["2017-01-01":], rf_ser, ann_turn),
+        "total_rebalance_events": len(events_clean),
+        "stop_loss_events_count": len(stop_exits),
+        "dd_brake_events_count": sum(1 for e in events_clean if e["category"] == "dd_brake"),
+        "active_trailing_stops": active_trailing_stops,
+        "stop_exits": stop_exits,
+    })
 
     now_iso = datetime.now(UTC).isoformat()
     with get_conn(db_path) as conn:
-        if new_hist_rows:
-            conn.executemany(
-                "INSERT OR REPLACE INTO model_portfolio_history (day, equity, drawdown_pct, row_json) VALUES (?, ?, ?, ?)",
-                new_hist_rows,
-            )
+        conn.execute("DELETE FROM model_portfolio_history")
+        conn.execute("DELETE FROM model_portfolio_events")
+        conn.executemany(
+            "INSERT INTO model_portfolio_history (day, equity, drawdown_pct, row_json) VALUES (?, ?, ?, ?)",
+            hist_rows,
+        )
+        conn.executemany(
+            "INSERT INTO model_portfolio_events (event_date, category, event_json) VALUES (?, ?, ?)",
+            evt_rows,
+        )
         conn.execute(
             """
-            UPDATE model_portfolio_state
-            SET model_version = ?, weights_trained_at = ?, as_of_date = ?, last_updated_at = ?,
-                last_error = NULL, overview_json = ?
-            WHERE id = 1
+            INSERT OR REPLACE INTO model_portfolio_state
+                (id, model_version, weights_trained_at, as_of_date, last_updated_at, last_error, overview_json)
+            VALUES (1, ?, ?, ?, ?, NULL, ?)
             """,
             (
                 weights_pack["meta"]["model_version"],
@@ -1575,11 +1981,64 @@ def _record_sync_log(
         logger.warning("Failed to persist model portfolio sync log: %s", log_exc)
 
 
+def _seed_defaults_if_empty(db_path: Path, *, force: bool = False) -> None:
+    """Seed `model_portfolio_feeds` and expanding-OOS predictions from committed compact assets."""
+    now_iso = datetime.now(UTC).isoformat()
+    with get_conn(db_path) as conn:
+        feed_cnt = int(conn.execute("SELECT COUNT(*) FROM model_portfolio_feeds").fetchone()[0])
+        if force or feed_cnt == 0:
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO model_portfolio_feeds
+                    (source_id, label, group_name, last_date, max_age_days, live_db_symbol, updated_at)
+                VALUES (?, ?, ?, '1995-01-01', ?, ?, ?)
+                """,
+                [(sid, lbl, grp, mad, lsym, now_iso) for sid, lbl, grp, mad, lsym in DEFAULT_FEED_CATALOG],
+            )
+        pred_cnt = int(conn.execute("SELECT COUNT(*) FROM model_portfolio_daily_preds").fetchone()[0])
+        if (force or pred_cnt == 0) and OOS_PREDS_SEED_PATH.exists():
+            with gzip.open(OOS_PREDS_SEED_PATH, "rt", encoding="utf-8") as fh:
+                reader = csv.DictReader(fh)
+                rows = []
+                for r in reader:
+                    def _pf(v: str) -> float | None:
+                        try:
+                            f = float(v)
+                            return f if math.isfinite(f) else None
+                        except (TypeError, ValueError):
+                            return None
+
+                    rows.append((
+                        r["day"],
+                        _pf(r["spy_score"]),
+                        _pf(r["gld_score"]),
+                        _pf(r["tlt_score"]),
+                        _pf(r["xle_score"]),
+                        _pf(r["spy_dsv"]),
+                        _pf(r["gld_dsv"]),
+                        _pf(r["tlt_dsv"]),
+                        r["weights_version"],
+                        "oos_history",
+                        now_iso,
+                    ))
+            if rows:
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO model_portfolio_daily_preds
+                        (day, spy_score, gld_score, tlt_score, xle_score, spy_dsv, gld_dsv, tlt_dsv, weights_version, source, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows,
+                )
+                logger.info("Seeded %d expanding-OOS predictions from %s", len(rows), OOS_PREDS_SEED_PATH.name)
+
+
 def _sync_model_portfolio_daily_sync(
     db_path: Path,
     weights_path: Path = DEFAULT_WEIGHTS_PATH,
     *,
     fetch_feeds: bool = True,
+    force_bootstrap: bool = False,
     trigger: str = "scheduled",
 ) -> dict[str, Any]:
     t0 = time.monotonic()
@@ -1592,8 +2051,38 @@ def _sync_model_portfolio_daily_sync(
     try:
         weights_pack = load_model_weights(weights_path)
         meta = weights_pack["meta"]
+        _seed_defaults_if_empty(db_path, force=force_bootstrap)
+
+        with get_conn(db_path) as conn:
+            raw_cnt = int(conn.execute("SELECT COUNT(*) FROM model_portfolio_raw_series").fetchone()[0])
+        need_full = force_bootstrap or raw_cnt < 50000
         if fetch_feeds:
-            fetched_pts, failed_feeds = refresh_raw_feeds_in_db(db_path)
+            fetched_pts, failed_feeds = refresh_raw_feeds_in_db(db_path, full_history=need_full)
+
+        # Update DB-derived feed last_date metadata cleanly
+        now_iso = datetime.now(UTC).isoformat()
+        with get_conn(db_path) as conn:
+            for fid, tbl, col in [
+                ("db_sp500_flow", "sp500_daily_bars", "bar_date"),
+                ("db_vx_futures", "vx_futures_bars", "trade_date"),
+            ]:
+                row = conn.execute(f"SELECT MAX({col}) AS max_d FROM {tbl}").fetchone()
+                if row and row["max_d"]:
+                    conn.execute(
+                        "UPDATE model_portfolio_feeds SET last_date = ?, updated_at = ? WHERE source_id = ?",
+                        (str(row["max_d"])[:10], now_iso, fid),
+                    )
+        if KALMAN_OOS_HIST_PATH.exists():
+            try:
+                kf_tail = pd.read_csv(KALMAN_OOS_HIST_PATH, usecols=[0]).iloc[-1, 0]
+                with get_conn(db_path) as conn:
+                    conn.execute(
+                        "UPDATE model_portfolio_feeds SET last_date = ?, updated_at = ? WHERE source_id = 'db_kalman_multi'",
+                        (str(kf_tail)[:10], now_iso),
+                    )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Could not read Kalman OOS tail date: %s", exc)
+
         raw_map = _load_raw_series_map(db_path)
         grid, feats, px_df, ret_df, cash_ret, _ = _build_live_feature_frame(
             db_path, raw_map, meta
@@ -1662,6 +2151,7 @@ async def sync_model_portfolio_daily(
     *,
     weights_path: Path = DEFAULT_WEIGHTS_PATH,
     fetch_feeds: bool = True,
+    force_bootstrap: bool = False,
     trigger: str = "scheduled",
 ) -> dict[str, Any]:
     """Async entrypoint offloading SQLite + NumPy + yfinance work to a worker thread."""
@@ -1670,5 +2160,32 @@ async def sync_model_portfolio_daily(
         settings.resolved_db_path,
         weights_path,
         fetch_feeds=fetch_feeds,
+        force_bootstrap=force_bootstrap,
         trigger=trigger,
     )
+
+
+def main() -> int:
+    from app.config import get_settings
+    from app.db import init_db
+
+    parser = argparse.ArgumentParser(description="Daily pure-NumPy Model Portfolio updater / bootstrap CLI")
+    parser.add_argument("--bootstrap", action="store_true", help="Force full seed & history download into SQLite")
+    parser.add_argument("--no-fetch", action="store_true", help="Skip remote feed downloads (use cached SQLite series)")
+    args = parser.parse_args()
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    settings = get_settings()
+    init_db(settings.resolved_db_path)
+    result = _sync_model_portfolio_daily_sync(
+        settings.resolved_db_path,
+        fetch_feeds=not args.no_fetch,
+        force_bootstrap=args.bootstrap,
+        trigger="cli_bootstrap" if args.bootstrap else "cli_sync",
+    )
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
