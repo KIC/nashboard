@@ -392,3 +392,102 @@ def test_model_portfolio_api_and_admin_lockdown(tmp_path: Path, monkeypatch):
     assert ov["last_failed_feeds"] == ["fred:DTB3 (HTTP 503)"]
     assert ov["last_missing_features_count"] == 2
     assert any("sync completed with issues" in w.lower() for w in ov["stale_warnings"])
+
+
+def test_model_portfolio_live_drift_monitor_and_benchmarks(tmp_path: Path):
+    import pandas as pd
+
+    from app.models import ModelPortfolioDriftMonitor
+    from app.services.model_portfolio import model_portfolio_needs_monitor_backfill
+    from app.services.model_portfolio_daily import (
+        _compute_drift_monitor,
+        _compute_metrics_dict,
+        _simulate_strategy_variant,
+        _spearman_corr_np,
+    )
+
+    # 1. Pure-NumPy Spearman correlation (monotonic, anti-monotonic, ties, constant)
+    assert np.isclose(_spearman_corr_np(np.array([1.0, 2.0, 3.0, 4.0]), np.array([10.0, 20.0, 40.0, 80.0])), 1.0)
+    assert np.isclose(_spearman_corr_np(np.array([1.0, 2.0, 3.0, 4.0]), np.array([4.0, 3.0, 2.0, 1.0])), -1.0)
+    assert np.isnan(_spearman_corr_np(np.array([1.0, 1.0, 1.0]), np.array([1.0, 2.0, 3.0])))
+    tie_r = _spearman_corr_np(np.array([1.0, 2.0, 2.0, 3.0]), np.array([1.0, 2.0, 3.0, 4.0]))
+    assert 0.9 < tie_r < 1.0
+
+    # 2. Startup backfill detector
+    db_path = tmp_path / "mp_backfill.db"
+    assert model_portfolio_needs_monitor_backfill(db_path) is True
+    _seed_minimal_db(db_path)
+    assert model_portfolio_needs_monitor_backfill(db_path) is True  # missing monthly_no_stop
+    with get_conn(db_path) as conn:
+        ov = json.loads(conn.execute("SELECT overview_json FROM model_portfolio_state WHERE id = 1").fetchone()[0])
+        ov["drift_monitor"] = None
+        ov["benchmarks_2008_2026"]["monthly_no_stop"] = ov["metrics_2008_2026"]
+        conn.execute("UPDATE model_portfolio_state SET overview_json = ? WHERE id = 1", (json.dumps(ov),))
+    assert model_portfolio_needs_monitor_backfill(db_path) is True  # drift_monitor is None
+
+    # 3. Variant simulator, capture metrics & 4-layer drift monitor schema
+    rng = np.random.default_rng(42)
+    n = 600
+    idx = pd.bdate_range("2024-01-02", periods=n)
+    cols = ["RSP", "GLD", "TLT", "XLE"]
+    rets_all = pd.DataFrame(rng.normal(0.0004, 0.01, size=(n, 4)), index=idx, columns=cols)
+    cash_ret = pd.Series(0.00015, index=idx)
+    sc_df = pd.DataFrame(rng.normal(0.3, 0.25, size=(n, 4)), index=idx, columns=cols)
+    dsv_df = pd.DataFrame(0.12, index=idx, columns=cols)
+    feats = pd.DataFrame(rng.normal(0.0, 1.0, size=(n, 5)), index=idx, columns=[f"f{i}" for i in range(5)])
+    feats.iloc[-1, 0] = 4.5  # trigger an extreme feature outlier
+
+    risk_r = rets_all.to_numpy(dtype=np.float64)
+    cash_r = cash_ret.to_numpy(dtype=np.float64)
+    sc_np = sc_df.to_numpy(dtype=np.float64)
+    sv_np = dsv_df.to_numpy(dtype=np.float64)
+    cov_np = np.repeat(np.eye(4)[None, :, :] * (0.12 ** 2), n, axis=0)
+    corr_np = np.repeat(np.eye(4)[None, :, :], n, axis=0)
+    ones = np.ones(n, dtype=np.float64)
+    zeros = np.zeros(n, dtype=np.float64)
+    eq_s10_np, w_s10, turn_s10 = _simulate_strategy_variant(
+        sc_np=sc_np, sv_np=sv_np, risk_r=risk_r, cash_r=cash_r, rv_shock=sv_np,
+        pe_m_np=np.ones((n, 4)), cov_np=cov_np, corr_np=corr_np,
+        vix_t=ones * 0.06, vx_c=np.full(n, np.nan), vix_l=ones * 18.0,
+        kn_vp=ones * 0.5, fl_br=ones * 0.5, cpi_gate=zeros.astype(bool),
+        always_single=True, stop_loss_pct=0.10, use_dd_brake=True,
+    )
+    eq_ns_np, w_ns, turn_ns = _simulate_strategy_variant(
+        sc_np=sc_np, sv_np=sv_np, risk_r=risk_r, cash_r=cash_r, rv_shock=sv_np,
+        pe_m_np=np.ones((n, 4)), cov_np=cov_np, corr_np=corr_np,
+        vix_t=ones * 0.06, vx_c=np.full(n, np.nan), vix_l=ones * 18.0,
+        kn_vp=ones * 0.5, fl_br=ones * 0.5, cpi_gate=zeros.astype(bool),
+        always_single=False, stop_loss_pct=None, use_dd_brake=True,
+    )
+    assert len(eq_s10_np) == n and len(eq_ns_np) == n
+    assert np.all(np.isfinite(eq_s10_np)) and np.all(np.isfinite(eq_ns_np))
+    assert turn_s10 >= 0.0 and turn_ns >= 0.0
+
+    eq_s10 = pd.Series(eq_s10_np, index=idx)
+    eq_ew3 = (1.0 + rets_all[["RSP", "GLD", "TLT"]].mean(axis=1)).cumprod()
+    spy_r = rets_all["RSP"]
+    m_s10 = _compute_metrics_dict(eq_s10, cash_ret, turn_s10, bench_ret=spy_r, weights_mat=w_s10)
+    assert "upside_capture" in m_s10 and "downside_capture" in m_s10 and "top10_up_capture" in m_s10
+    assert "avg_gross" in m_s10 and "pct_levered" in m_s10
+
+    dm_raw = _compute_drift_monitor(
+        idx=idx, grid=idx, as_of_dt=idx[-1], sc_s=sc_df, dsv_all=dsv_df,
+        rets_all=rets_all, cash_ret=cash_ret, feats=feats,
+        eq_ser=pd.Series(eq_ns_np, index=idx), eq_s10=eq_s10, eq_ew3=eq_ew3, stop_exits=[],
+    )
+    dm = ModelPortfolioDriftMonitor.model_validate(dm_raw)
+    assert len(dm.signals) == 4
+    assert len(dm.per_asset_metrics) == 4
+    assert dm.extreme_features and dm.extreme_features[0].feature == "f0"
+    assert len(dm.series) > 20
+    assert dm.as_of_date == idx[-1].strftime("%Y-%m-%d")
+
+    # Save populated overview and verify backfill detector flips to False
+    with get_conn(db_path) as conn:
+        ov["drift_monitor"] = dm_raw
+        ov["benchmarks_2008_2026"]["stage10_single"] = m_s10
+        ov["benchmarks_2008_2026"]["monthly_no_stop"] = _compute_metrics_dict(
+            pd.Series(eq_ns_np, index=idx), cash_ret, turn_ns, bench_ret=spy_r, weights_mat=w_ns
+        )
+        conn.execute("UPDATE model_portfolio_state SET overview_json = ? WHERE id = 1", (json.dumps(ov),))
+    assert model_portfolio_needs_monitor_backfill(db_path) is False

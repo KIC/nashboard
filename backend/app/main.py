@@ -39,7 +39,10 @@ from app.services.conspiracy import (
     latest_conspiracy_created_at,
 )
 from app.services.heatmap import collect_snapshot, list_snapshots, warm_heatmap_caches
-from app.services.model_portfolio import latest_model_portfolio_as_of
+from app.services.model_portfolio import (
+    latest_model_portfolio_as_of,
+    model_portfolio_needs_monitor_backfill,
+)
 from app.services.model_portfolio_daily import sync_model_portfolio_daily
 from app.services.news_list import generate_briefing, latest_briefing_created_at
 from app.services.scheduler import (
@@ -235,7 +238,9 @@ async def lifespan(_app: FastAPI):
             logger.warning("Scheduled daily Model Portfolio sync failed: %s", exc)
 
     mp_as_of = latest_model_portfolio_as_of(settings.resolved_db_path)
-    mp_needs_bootstrap = mp_as_of is None
+    mp_needs_bootstrap = mp_as_of is None or model_portfolio_needs_monitor_backfill(
+        settings.resolved_db_path
+    )
     mp_stale = mp_needs_bootstrap or is_run_stale_for_schedule(
         f"{mp_as_of}T22:15:00+00:00",
         refresh_hours=24,
