@@ -25,6 +25,7 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DB_PATH = Path(os.environ.get("DB_PATH", str(REPO_ROOT / "data" / "nashboard.db")))
 KF_CACHE = REPO_ROOT / "research" / "kalman_net" / "cache"
+KALMAN_OOS_HIST_PATH = REPO_ROOT / "backend" / "app" / "assets" / "kalman_oos_history.csv.gz"
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 VX_DIR = DATA_DIR / "vx_futures"
 YF_DIR = DATA_DIR / "yf"
@@ -288,7 +289,11 @@ def _load_spy_ohlc() -> pd.DataFrame | None:
     return df if len(df) > 100 else None
 
 
-def load_kalman_oos_features(sec_ret: pd.DataFrame | None = None) -> pd.DataFrame:
+def load_kalman_oos_features(
+    sec_ret: pd.DataFrame | None = None,
+    *,
+    update_history: bool = False,
+) -> pd.DataFrame:
     """Load strictly purged expanding-window OOS Kalman-Net features (2008-2026).
 
     When `research/kalman_net/cache/` is absent (or `FORCE_KALMAN_NP=1`), falls back to
@@ -301,9 +306,43 @@ def load_kalman_oos_features(sec_ret: pd.DataFrame | None = None) -> pd.DataFram
 
         if sec_ret is None or sec_ret.empty:
             raise ValueError("sector_returns are required for pure-NumPy Kalman-Net fallback")
-        print("[KF] Using pure-NumPy inference from backend/app/assets/kalman_*.npz")
+        print("[KF] Computing live tail via pure-NumPy backend/app/assets/kalman_*.npz")
         df_np = compute_kalman_features_from_weights(sec_ret, spy_ohlc=_load_spy_ohlc())
-        print(f"[KF] Computed Kalman-Net features: {df_np.dropna(how='all').shape}")
+
+        if KALMAN_OOS_HIST_PATH.exists():
+            df_hist = pd.read_csv(KALMAN_OOS_HIST_PATH, index_col="bar_date", parse_dates=True)
+            # Align historical columns cleanly and keep every expanding-OOS bar bit-exact
+            last_oos_dt = df_hist.index.max()
+            df_tail = df_np.loc[df_np.index > last_oos_dt]
+            print(
+                f"[KF] Loaded exact OOS history ({len(df_hist)} rows through {last_oos_dt.date()}) "
+                f"+ {len(df_tail)} new live rows from kalman_np.py"
+            )
+            if len(df_tail):
+                stitched = pd.concat([df_hist, df_tail.reindex(columns=df_hist.columns)], axis=0).sort_index()
+                new_mask = stitched.index > last_oos_dt
+                # Recompute rolling derived columns causally across seam, updating ONLY new rows
+                stitched.loc[new_mask, "kn_disp_pct_3y"] = stitched["kn_disp_hat"].rolling(756, min_periods=63).rank(pct=True).loc[new_mask]
+                stitched.loc[new_mask, "kn_ew_vol_pct_3y"] = stitched["kn_ew_vol_hat"].rolling(756, min_periods=63).rank(pct=True).loc[new_mask]
+                stitched.loc[new_mask, "kn_disp_chg_21d"] = stitched["kn_disp_hat"].pct_change(21, fill_method=None).loc[new_mask]
+                stitched.loc[new_mask, "kn_ew_vol_chg_5d"] = stitched["kn_ew_vol_hat"].pct_change(5, fill_method=None).loc[new_mask]
+                stitched.loc[new_mask, "kn_corr_chg_21d"] = stitched["kn_avg_corr"].diff(21).loc[new_mask]
+                df_out = stitched
+                if update_history:
+                    KALMAN_OOS_HIST_PATH.parent.mkdir(parents=True, exist_ok=True)
+                    df_out.dropna(how="all").to_csv(
+                        KALMAN_OOS_HIST_PATH, index_label="bar_date", compression="gzip"
+                    )
+                    print(
+                        f"[KF] Updated {KALMAN_OOS_HIST_PATH} through {df_out.dropna(how='all').index.max().date()}"
+                    )
+            else:
+                df_out = df_hist
+            df_out = df_out.reindex(df_np.index.union(df_out.index)).sort_index()
+            print(f"[KF] Stitched Kalman-Net features: {df_out.dropna(how='all').shape}")
+            return df_out
+
+        print(f"[KF] Computed Kalman-Net features (no OOS history asset): {df_np.dropna(how='all').shape}")
         return df_np
 
     parts: list[pd.DataFrame] = []
@@ -397,21 +436,33 @@ def load_kalman_oos_features(sec_ret: pd.DataFrame | None = None) -> pd.DataFram
     return pd.concat(parts, axis=1)
 
 
-def load_all_db_bundle(db_path: Path = DB_PATH) -> dict[str, pd.DataFrame]:
+def load_all_db_bundle(
+    db_path: Path = DB_PATH,
+    *,
+    update_kalman_history: bool = False,
+) -> dict[str, pd.DataFrame]:
     flow, sec_ret = _load_sp500_flow_and_sectors(db_path=db_path)
     vx = load_vx_term_structure(db_path=db_path)
-    kf = load_kalman_oos_features(sec_ret=sec_ret)
+    kf = load_kalman_oos_features(sec_ret=sec_ret, update_history=update_kalman_history)
     return {"flow": flow, "sector_returns": sec_ret, "vx": vx, "kalman": kf}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build db_cache/*.pkl from Nashboard SQLite DB and Kalman-Net.")
     parser.add_argument("--db-path", type=Path, default=DB_PATH, help="Path to nashboard.db")
+    parser.add_argument(
+        "--update-kalman-history",
+        action="store_true",
+        help="Persist newly appended live Kalman rows into backend/app/assets/kalman_oos_history.csv.gz",
+    )
     args = parser.parse_args()
 
     out_dir = DATA_DIR / "db_cache"
     out_dir.mkdir(parents=True, exist_ok=True)
-    bundle = load_all_db_bundle(db_path=args.db_path)
+    bundle = load_all_db_bundle(
+        db_path=args.db_path,
+        update_kalman_history=args.update_kalman_history,
+    )
     for k, df in bundle.items():
         df.to_pickle(out_dir / f"{k}.pkl")
         print(f"Saved {k}.pkl: {df.shape}")

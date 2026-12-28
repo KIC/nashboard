@@ -112,13 +112,14 @@ def _build_source_manifest(ds: dict[str, Any]) -> list[dict[str, Any]]:
                 manifest.append({"source_id": sid, "label": label, "group": group, "last_date": d.index[-1].strftime("%Y-%m-%d"), "max_age_days": max_age, "live_db_symbol": None})
 
     # Key FRED macro series (daily / weekly / monthly / quarterly)
+    # Daily FRED H.15/ICE feeds use max_age_days=7 to avoid false-failing over long holiday weekends
     for sid, label, max_age in [
-        ("T10Y2Y", "Yield Curve 10Y-2Y (FRED)", 5),
-        ("DFII10", "10Y Real Yield TIPS (FRED)", 5),
-        ("BAMLH0A0HYM2", "High Yield OAS (FRED)", 6),
-        ("RRPONTSYD", "Overnight RRP Facility (FRED)", 6),
-        ("SOFR", "SOFR Overnight Rate (FRED)", 6),
-        ("DTB3", "3M T-Bill Cash Rate (FRED)", 6),
+        ("T10Y2Y", "Yield Curve 10Y-2Y (FRED)", 7),
+        ("DFII10", "10Y Real Yield TIPS (FRED)", 7),
+        ("BAMLH0A0HYM2", "High Yield OAS (FRED)", 7),
+        ("RRPONTSYD", "Overnight RRP Facility (FRED)", 7),
+        ("SOFR", "SOFR Overnight Rate (FRED)", 7),
+        ("DTB3", "3M T-Bill Cash Rate (FRED)", 7),
         ("WALCL", "Fed Balance Sheet H.4.1 (FRED)", 14),
         ("NFCI", "Chicago Fed NFCI (FRED)", 14),
         ("ICSA", "Initial Jobless Claims (FRED)", 14),

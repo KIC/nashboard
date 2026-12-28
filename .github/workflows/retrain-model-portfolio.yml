@@ -2,8 +2,8 @@ name: Retrain Model Portfolio
 
 on:
   schedule:
-    # Weekly Sunday 06:00 UTC — early-exit guard enforces ~63 trading-day quarterly cadence
-    - cron: '0 6 * * 0'
+    # Weekly Saturday 06:00 UTC (avoids Sunday/Monday holiday-weekend lag) — guard enforces ~63 trading days
+    - cron: '0 6 * * 6'
   workflow_dispatch:
     inputs:
       force:
@@ -138,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           uv run python src/fetch_data.py --refresh
-          uv run python src/load_db.py --db-path "${{ github.workspace }}/data/nashboard.db"
+          uv run python src/load_db.py --db-path "${{ github.workspace }}/data/nashboard.db" --update-kalman-history
           uv run python src/features.py
           uv run python src/retrain_production.py
           uv run python src/export_model_portfolio.py
@@ -179,7 +179,9 @@ jobs:
         with:
           branch: bot/model-portfolio-retrain
           delete-branch: true
-          add-paths: backend/app/assets/model_portfolio_bundle.json.gz
+          add-paths: |
+            backend/app/assets/model_portfolio_bundle.json.gz
+            backend/app/assets/kalman_oos_history.csv.gz
           commit-message: "chore(model-portfolio): quarterly retrain (${{ steps.validate.outputs.new_as_of }})"
           title: "chore(model-portfolio): quarterly retrain (${{ steps.validate.outputs.new_as_of }})"
           body-path: /tmp/retrain_pr_body.md
