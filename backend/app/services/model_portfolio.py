@@ -1,11 +1,13 @@
-"""Load and serve the RSP + PE_50 Model Portfolio bundle with live DB staleness checks.
+"""Load and serve the Stage 13 Model Portfolio directly from SQLite with live staleness checks.
 
-Runtime dependencies are pure stdlib (json, gzip, sqlite3, datetime) — zero PyTorch/SciPy.
+Runtime dependencies are pure stdlib (json, sqlite3, datetime) — zero PyTorch/SciPy and
+zero static `.json.gz` snapshot bundle. Quarterly model weights live in
+`backend/app/assets/model_portfolio_weights.npz`; all daily predictions, history, events,
+raw feeds, and overview state are cached inside SQLite (`data/nashboard.db`).
 """
 
 from __future__ import annotations
 
-import gzip
 import json
 import sqlite3
 import threading
@@ -18,37 +20,22 @@ from app.db import get_conn
 from app.models import (
     ModelPortfolioDataSourceStatus,
     ModelPortfolioResponse,
+    ModelPortfolioSyncLogEntry,
 )
 from app.services.http_cache import CachedJsonPayload, encode_json_payload
 
-DEFAULT_BUNDLE_PATH = (
-    Path(__file__).resolve().parent.parent / "assets" / "model_portfolio_bundle.json.gz"
-)
-
 _CACHE_LOCK = threading.Lock()
-_RAW_BUNDLE_CACHE: dict[Path, tuple[int, dict[str, Any]]] = {}
+_HTTP_CACHE: dict[tuple[Any, ...], CachedJsonPayload] = {}
 
 
-def load_raw_bundle(bundle_path: Path = DEFAULT_BUNDLE_PATH) -> dict[str, Any]:
-    """Load the gzipped JSON bundle from disk, caching by mtime_ns."""
-    if not bundle_path.exists():
-        raise FileNotFoundError(f"Model portfolio bundle not found at {bundle_path}")
-    mtime_ns = bundle_path.stat().st_mtime_ns
+def clear_model_portfolio_cache() -> None:
+    """Clear the in-memory Model Portfolio HTTP payload cache."""
     with _CACHE_LOCK:
-        cached = _RAW_BUNDLE_CACHE.get(bundle_path)
-        if cached is not None and cached[0] == mtime_ns:
-            return cached[1]
-    with gzip.open(bundle_path, "rb") as fh:
-        data = json.loads(fh.read().decode("utf-8"))
-    with _CACHE_LOCK:
-        _RAW_BUNDLE_CACHE[bundle_path] = (mtime_ns, data)
-    return data
+        _HTTP_CACHE.clear()
 
 
-def clear_bundle_cache() -> None:
-    """Clear the in-memory model portfolio bundle cache."""
-    with _CACHE_LOCK:
-        _RAW_BUNDLE_CACHE.clear()
+# Backwards-compatible alias
+clear_bundle_cache = clear_model_portfolio_cache
 
 
 def _parse_iso_date(value: str | None) -> date | None:
@@ -100,28 +87,154 @@ def _fetch_live_db_dates(db_path: Path) -> dict[str, str]:
     return live_dates
 
 
+def _load_state_from_db(db_path: Path) -> dict[str, Any]:
+    """Load the complete Stage 13 Model Portfolio state from SQLite tables."""
+    if not db_path.exists():
+        raise FileNotFoundError(f"Database not found at {db_path}")
+    with get_conn(db_path) as conn:
+        state_row = conn.execute(
+            "SELECT * FROM model_portfolio_state WHERE id = 1"
+        ).fetchone()
+        if state_row is None:
+            raise FileNotFoundError(
+                "Model portfolio state has not been initialized in SQLite yet. "
+                "Run the daily model portfolio updater to populate it."
+            )
+        hist_rows = conn.execute(
+            "SELECT row_json FROM model_portfolio_history ORDER BY day ASC"
+        ).fetchall()
+        evt_rows = conn.execute(
+            "SELECT event_json FROM model_portfolio_events ORDER BY event_date ASC, id ASC"
+        ).fetchall()
+        feed_rows = conn.execute(
+            """
+            SELECT source_id, label, group_name, last_date, max_age_days, live_db_symbol
+            FROM model_portfolio_feeds
+            ORDER BY source_id ASC
+            """
+        ).fetchall()
+
+    overview = json.loads(state_row["overview_json"])
+    overview["model_version"] = state_row["model_version"]
+    overview["as_of_date"] = state_row["as_of_date"]
+    overview["last_updated_at"] = state_row["last_updated_at"]
+    overview["weights_trained_at"] = state_row["weights_trained_at"]
+    overview["history"] = [json.loads(r["row_json"]) for r in hist_rows]
+    overview["events"] = [json.loads(r["event_json"]) for r in evt_rows]
+    overview["data_sources"] = [
+        {
+            "source_id": r["source_id"],
+            "label": r["label"],
+            "group": r["group_name"],
+            "last_date": r["last_date"],
+            "max_age_days": r["max_age_days"],
+            "live_db_symbol": r["live_db_symbol"],
+        }
+        for r in feed_rows
+    ]
+    return overview
+
+
+def latest_model_portfolio_as_of(db_path: Path) -> str | None:
+    """Return the latest stored `as_of_date` in `model_portfolio_state`, or None."""
+    if not db_path.exists():
+        return None
+    try:
+        with get_conn(db_path) as conn:
+            row = conn.execute(
+                "SELECT as_of_date FROM model_portfolio_state WHERE id = 1"
+            ).fetchone()
+            return str(row["as_of_date"])[:10] if row and row["as_of_date"] else None
+    except sqlite3.Error:
+        return None
+
+
+def get_model_portfolio_sync_logs(
+    db_path: Path,
+    limit: int = 20,
+) -> list[ModelPortfolioSyncLogEntry]:
+    """Return recent daily Model Portfolio sync logs (newest first)."""
+    if not db_path.exists():
+        return []
+    safe_limit = max(1, min(200, int(limit)))
+    try:
+        with get_conn(db_path) as conn:
+            has_tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_portfolio_sync_logs'"
+            ).fetchone()
+            if not has_tbl:
+                return []
+            rows = conn.execute(
+                """
+                SELECT id, started_at, finished_at, trigger, status, duration_ms,
+                       as_of_date, fetched_points, new_predictions,
+                       missing_features_count, missing_features_json,
+                       failed_feeds_json, error_message, traceback
+                FROM model_portfolio_sync_logs
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+    except sqlite3.Error:
+        return []
+    return [
+        ModelPortfolioSyncLogEntry(
+            id=int(r["id"]),
+            started_at=str(r["started_at"]),
+            finished_at=str(r["finished_at"]),
+            trigger=str(r["trigger"]),
+            status=r["status"],
+            duration_ms=int(r["duration_ms"]),
+            as_of_date=r["as_of_date"],
+            fetched_points=int(r["fetched_points"]),
+            new_predictions=int(r["new_predictions"]),
+            missing_features_count=int(r["missing_features_count"]),
+            missing_features=json.loads(r["missing_features_json"] or "[]"),
+            failed_feeds=json.loads(r["failed_feeds_json"] or "[]"),
+            error_message=r["error_message"],
+            traceback=r["traceback"],
+        )
+        for r in rows
+    ]
+
+
+def latest_model_portfolio_updated_at(db_path: Path) -> str | None:
+    """Return the latest `last_updated_at` timestamp in `model_portfolio_state`, or None."""
+    if not db_path.exists():
+        return None
+    try:
+        with get_conn(db_path) as conn:
+            row = conn.execute(
+                "SELECT last_updated_at FROM model_portfolio_state WHERE id = 1"
+            ).fetchone()
+            return str(row["last_updated_at"]) if row and row["last_updated_at"] else None
+    except sqlite3.Error:
+        return None
+
+
 def build_model_portfolio_response(
     settings: Settings,
     *,
-    bundle_path: Path = DEFAULT_BUNDLE_PATH,
     today: date | None = None,
 ) -> ModelPortfolioResponse:
-    """Build the full Model Portfolio payload enriched with live staleness diagnostics."""
-    raw = load_raw_bundle(bundle_path)
+    """Build the full Model Portfolio payload from SQLite enriched with live staleness diagnostics."""
+    db_path = settings.resolved_db_path
+    raw = _load_state_from_db(db_path)
     now_utc = datetime.now(UTC)
     ref_today = today or now_utc.date()
-    live_dates = _fetch_live_db_dates(settings.resolved_db_path)
+    live_dates = _fetch_live_db_dates(db_path)
 
     as_of_dt = _parse_iso_date(raw.get("as_of_date"))
     as_of_age_days = max(0, (ref_today - as_of_dt).days) if as_of_dt else 9999
 
     sources_out: list[ModelPortfolioDataSourceStatus] = []
     stale_sources: list[ModelPortfolioDataSourceStatus] = []
-    snapshot_behind_sources: list[str] = []
+    behind_sources: list[str] = []
 
     for src in raw.get("data_sources", []):
         source_id = str(src["source_id"])
-        bundle_last = str(src["last_date"])[:10]
+        db_last = str(src["last_date"])[:10]
         max_age = int(src.get("max_age_days", 7))
         live_sym = src.get("live_db_symbol")
 
@@ -129,19 +242,19 @@ def build_model_portfolio_response(
         if live_db_date is None and live_sym:
             live_db_date = live_dates.get(f"sym:{live_sym}")
 
-        bundle_dt = _parse_iso_date(bundle_last)
+        last_dt = _parse_iso_date(db_last)
         live_dt = _parse_iso_date(live_db_date)
-        age_days = max(0, (ref_today - bundle_dt).days) if bundle_dt else 9999
+        age_days = max(0, (ref_today - last_dt).days) if last_dt else 9999
         is_stale = age_days > max_age
 
-        if live_dt is not None and bundle_dt is not None and (live_dt - bundle_dt).days >= 4:
-            snapshot_behind_sources.append(f"{src['label']} (DB {live_db_date} vs snapshot {bundle_last})")
+        if live_dt is not None and last_dt is not None and (live_dt - last_dt).days >= 4:
+            behind_sources.append(f"{src['label']} (DB {live_db_date} vs portfolio {db_last})")
 
         entry = ModelPortfolioDataSourceStatus(
             source_id=source_id,
             label=str(src["label"]),
             group=str(src.get("group", "Other")),
-            last_date=bundle_last,
+            last_date=db_last,
             live_db_date=live_db_date,
             age_days=age_days,
             max_age_days=max_age,
@@ -156,18 +269,14 @@ def build_model_portfolio_response(
     stale_warnings: list[str] = []
     if as_of_age_days > 5:
         stale_warnings.append(
-            f"Model weights snapshot is {as_of_age_days} calendar days old "
-            f"(valid as of {raw.get('as_of_date')}). Rebuild the model bundle before executing trades."
+            f"Model portfolio daily state is {as_of_age_days} calendar days old "
+            f"(valid as of {raw.get('as_of_date')}). Check the daily model portfolio sync job."
         )
-    if snapshot_behind_sources:
-        sample = ", ".join(snapshot_behind_sources[:3])
-        extra = (
-            f" (+{len(snapshot_behind_sources) - 3} more)"
-            if len(snapshot_behind_sources) > 3
-            else ""
-        )
+    if behind_sources:
+        sample = ", ".join(behind_sources[:3])
+        extra = f" (+{len(behind_sources) - 3} more)" if len(behind_sources) > 3 else ""
         stale_warnings.append(
-            f"Live SQLite DB is ahead of the exported model snapshot for {len(snapshot_behind_sources)} "
+            f"Live SQLite DB is ahead of the model portfolio state for {len(behind_sources)} "
             f"feed(s): {sample}{extra}."
         )
     if stale_sources:
@@ -177,8 +286,36 @@ def build_model_portfolio_response(
             f"{len(stale_sources)} data feed(s) exceeded freshness threshold: {names}{extra}."
         )
 
+    recent_logs = get_model_portfolio_sync_logs(db_path, limit=1)
+    latest_log = recent_logs[0] if recent_logs else None
+    last_sync_status = latest_log.status if latest_log else "unknown"
+    last_sync_at = latest_log.finished_at if latest_log else raw.get("last_updated_at")
+    last_sync_error = latest_log.error_message if latest_log else None
+    last_failed_feeds = latest_log.failed_feeds if latest_log else []
+    last_missing_features_count = latest_log.missing_features_count if latest_log else 0
+
+    if latest_log and latest_log.status == "error":
+        stale_warnings.append(
+            f"Latest daily model sync failed ({latest_log.finished_at[:19]} UTC): "
+            f"{latest_log.error_message or 'unknown error'}."
+        )
+    elif latest_log and latest_log.status == "partial":
+        parts = []
+        if latest_log.failed_feeds:
+            parts.append(f"{len(latest_log.failed_feeds)} feed fetch error(s)")
+        if latest_log.missing_features_count > 0:
+            parts.append(f"{latest_log.missing_features_count} missing feature(s)")
+        if parts:
+            stale_warnings.append(
+                f"Latest daily model sync completed with issues: {', '.join(parts)}."
+            )
+
     has_stale = bool(stale_warnings)
-    if as_of_age_days > 14 or len(stale_sources) >= 5:
+    if (
+        as_of_age_days > 14
+        or len(stale_sources) >= 5
+        or last_sync_status == "error"
+    ):
         severity = "critical"
     elif has_stale:
         severity = "warning"
@@ -220,6 +357,11 @@ def build_model_portfolio_response(
         stale_count=len(stale_sources),
         staleness_severity=severity,
         stale_warnings=stale_warnings,
+        last_sync_status=last_sync_status,
+        last_sync_at=last_sync_at,
+        last_sync_error=last_sync_error,
+        last_failed_feeds=last_failed_feeds,
+        last_missing_features_count=last_missing_features_count,
         checked_at=now_utc.isoformat(),
         data_sources=sources_out,
         history=raw["history"],
@@ -228,6 +370,21 @@ def build_model_portfolio_response(
 
 
 def get_model_portfolio_payload(settings: Settings) -> CachedJsonPayload:
-    """Build and gzip-encode the Model Portfolio overview payload."""
+    """Build and gzip-encode the Model Portfolio overview payload with SQLite version caching."""
+    db_path = settings.resolved_db_path
+    today_iso = datetime.now(UTC).date().isoformat()
+    updated_at = latest_model_portfolio_updated_at(db_path)
+    recent_logs = get_model_portfolio_sync_logs(db_path, limit=1)
+    log_id = recent_logs[0].id if recent_logs else 0
+    key = (str(db_path), today_iso, updated_at, log_id)
+    with _CACHE_LOCK:
+        cached = _HTTP_CACHE.get(key)
+        if cached is not None:
+            return cached
     model = build_model_portfolio_response(settings)
-    return encode_json_payload(model, gzip_min_bytes=1000)
+    payload = encode_json_payload(model, gzip_min_bytes=1000)
+    with _CACHE_LOCK:
+        if len(_HTTP_CACHE) >= 8:
+            _HTTP_CACHE.clear()
+        _HTTP_CACHE[key] = payload
+    return payload

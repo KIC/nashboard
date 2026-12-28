@@ -42,7 +42,7 @@ nashboard/
 │   │   │   ├── kalman_single_weights.npz  # Exported float64 single-asset GRU Kalman-Net weights (~241 KB, no PyTorch)
 │   │   │   ├── kalman_multi_dcc_weights.npz # Exported float64 multivariate DCC Kalman-Net weights (~443 KB, no PyTorch/SciPy)
 │   │   │   ├── kalman_multi_dcc_oos_diag.npz # Strictly purged expanding-window OOS (2008-2026) daily vols & disp scales (~193 KB)
-│   │   │   └── model_portfolio_bundle.json.gz # Exported Stage 8 RSP + PE_50 + Trail10% stop portfolio bundle (~175 KB, zero PyTorch/SciPy)
+│   │   │   └── model_portfolio_weights.npz # Quarterly frozen Stage 13 pure-NumPy weights (~172 KB, zero PyTorch/SciPy)
 │   │   ├── routers/                       # news.py, conspiracy.py, heatmap.py, sp500.py, indices.py, volatility.py, model_portfolio.py
 │   │   └── services/
 │   │       ├── openrouter.py              # Web-search briefing + conspiracy Stage-2 + two-pass LLM clustering
@@ -59,7 +59,9 @@ nashboard/
 │   │       ├── indices.py                 # 18 world indices, Ichimoku, up-bar percentiles, Kalman cone & PE_50 attach
 │   │       ├── kalman_cone.py             # Pure-NumPy single-asset GRU Kalman-Net forward volatility cone
 │   │       ├── perm_entropy.py            # Exact Bandt-Pompe PE_50 (m=3, win=50) current regime & 2Y percentile
-│   │       ├── model_portfolio.py         # Pure-stdlib Model Portfolio bundle loader & live SQLite staleness checker
+│   │       ├── model_portfolio.py         # SQLite-backed Model Portfolio reader & live staleness checker
+│   │       ├── model_portfolio_np.py      # Pure-NumPy Stage 13 inference engine (linear + Soft-MoE + Mamba-Lite + XLE Ridge)
+│   │       ├── model_portfolio_daily.py   # Daily incremental feed fetcher, causal features & SQLite updater
 │   │       └── volatility.py              # SPY/ΔVIX rolling corr + CBOE VX futures contango
 │   └── tests/                             # pytest suite (..., test_model_portfolio, test_volatility, test_analytics_config)
 └── frontend/
@@ -139,8 +141,9 @@ nashboard/
 | `GET /api/indices/ratios` | Public | Quotes for configured ratios from `config/ratios.yaml` |
 | `GET /api/indices/ratios/{ratio_id}/history` | Public (`404` if not in `config/ratios.yaml`) | Synthetic OHLC ratio bars, Ichimoku lines/cloud, up-bar percentile markers |
 | `GET /api/volatility/overview` | Public | SPY/VIX daily corr buffer, CBOE VX M1/M2 contango history, VIX3M spread, M1–M6 curve |
-| `GET /api/model-portfolio/overview` | Public | Exported `RSP + PE_50 + Trail10%` current weights, diagnostics, 2008–2026 history, rebalance events, Stage 8 study & live SQLite staleness checks |
-| `POST /api/model-portfolio/refresh` | `X-Admin-Token` (`403` default) | Reload exported Model Portfolio bundle cache and re-evaluate live freshness |
+| `GET /api/model-portfolio/overview` | Public | SQLite-backed Stage 13 weights, diagnostics, 2008–present history, rebalance events, Stage 8 study, live staleness & sync health |
+| `GET /api/model-portfolio/logs` | `X-Admin-Token` (`403` default) | Recent daily Model Portfolio sync debug logs (failed feeds, missing features, errors & tracebacks) |
+| `POST /api/model-portfolio/refresh` | `X-Admin-Token` (`403` default) | Trigger daily pure-NumPy Model Portfolio sync & refresh SQLite state |
 
 ## SQLite Schema (`data/nashboard.db`, WAL mode)
 
@@ -158,4 +161,11 @@ nashboard/
 - **`conspiracy_editions`** (`id`, `edition_date`, `model`, `prompt_rendered`, `content_markdown`, `citations_json`, `cross_check_summary`, `primary_theory_slug`, `created_at`) — indexed on `(edition_date DESC, created_at DESC, id DESC)`.
 - **`conspiracy_theories`** (`slug PRIMARY KEY`, `title`, `endgame_summary`, `early_warnings_json`, `first_seen_edition_id`, `first_seen_date`, `last_seen_edition_id`, `last_seen_date`, `latest_likelihood`, `status`).
 - **`conspiracy_theory_scores`** (`id`, `edition_id`, `edition_date`, `theory_slug`, `title`, `likelihood_pct`, `prev_likelihood_pct`, `delta_pct`, `verdict`, `evidence_note`, `endgame_summary`, `early_warnings_json`, `is_primary`, `rank`, `UNIQUE(edition_id, theory_slug)`) — indexed on `(edition_id, rank)` and `(theory_slug, edition_date)`.
+- **`model_portfolio_state`** (`id = 1`, `model_version`, `weights_trained_at`, `as_of_date`, `last_updated_at`, `last_error`, `overview_json`) — singleton metadata, metrics, diagnostics, gate, stops, and drift monitor cached in SQLite.
+- **`model_portfolio_history`** (`day PRIMARY KEY`, `equity`, `drawdown_pct`, `row_json`) — daily equity curve, benchmarks, weights, and `PE_50`.
+- **`model_portfolio_events`** (`id`, `event_date`, `category`, `event_json`) — indexed on `(event_date, id)`.
+- **`model_portfolio_daily_preds`** (`day PRIMARY KEY`, `spy_score`, `gld_score`, `tlt_score`, `xle_score`, `spy_dsv`, `gld_dsv`, `tlt_dsv`, `weights_version`, `source`, `updated_at`) — preserves 2008–present `oos_history` plus daily `live_inference` rows.
+- **`model_portfolio_feeds`** (`source_id PRIMARY KEY`, `label`, `group_name`, `last_date`, `max_age_days`, `live_db_symbol`, `updated_at`).
+- **`model_portfolio_raw_series`** (`source_id`, `obs_date`, `value`, `PRIMARY KEY(source_id, obs_date)`) — incrementally updated FRED/CBOE/YF/SqueezeMetrics/Shiller daily cache.
+- **`model_portfolio_sync_logs`** (`id`, `started_at`, `finished_at`, `trigger`, `status`, `duration_ms`, `as_of_date`, `fetched_points`, `new_predictions`, `missing_features_count`, `missing_features_json`, `failed_feeds_json`, `error_message`, `traceback`) — automatically rotated to last 100 rows for low disk usage and token-gated debugging.
 - **`index_cache`** (`cache_key`, `fetched_at`, `payload_json`) — legacy cache table kept for backwards schema compatibility; `indices.py` now reads `market_bars`.

@@ -976,6 +976,11 @@ export interface ModelPortfolioResponse {
   stale_count: number;
   staleness_severity: "fresh" | "warning" | "critical";
   stale_warnings: string[];
+  last_sync_status?: "ok" | "partial" | "error" | "unknown";
+  last_sync_at?: string | null;
+  last_sync_error?: string | null;
+  last_failed_feeds?: string[];
+  last_missing_features_count?: number;
   checked_at: string;
   data_sources: ModelPortfolioDataSourceStatus[];
   history: ModelPortfolioHistoryPoint[];

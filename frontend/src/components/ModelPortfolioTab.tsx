@@ -1138,10 +1138,16 @@ export default function ModelPortfolioTab() {
             <div className="text-xs space-y-1">
               <div className="font-semibold">
                 {data.has_stale_data
-                  ? `Stale Data Warning (${data.stale_count} overdue feed${data.stale_count === 1 ? "" : "s"})`
+                  ? data.last_sync_status === "error"
+                    ? "Daily Sync Error & Data Warning"
+                    : data.stale_count > 0
+                      ? `Stale Data Warning (${data.stale_count} overdue feed${data.stale_count === 1 ? "" : "s"})`
+                      : data.last_sync_status === "partial"
+                        ? "Data & Sync Health Warning"
+                        : `Stale Data Warning`
                   : `All ${data.data_sources.length} upstream data feeds fresh`}
                 <span className="ml-2 font-normal opacity-80">
-                  Snapshot age: {data.as_of_age_days}d (as of {data.as_of_date})
+                  As of {data.as_of_date} ({data.as_of_age_days}d old)
                 </span>
               </div>
               {data.stale_warnings.length > 0 && (
@@ -1169,7 +1175,53 @@ export default function ModelPortfolioTab() {
         </div>
 
         {showSources && (
-          <div className="mt-3 pt-3 border-t border-current/15 overflow-x-auto">
+          <div className="mt-3 pt-3 border-t border-current/15 space-y-3 overflow-x-auto">
+            {/* Daily sync health diagnostics */}
+            <div className="rounded-lg border border-current/15 bg-black/5 dark:bg-white/5 p-2.5 text-xs space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold">
+                  Daily Inference Sync Status:{" "}
+                  <span
+                    className={
+                      data.last_sync_status === "error"
+                        ? "text-rose-700 dark:text-rose-300 uppercase"
+                        : data.last_sync_status === "partial"
+                          ? "text-amber-700 dark:text-amber-300 uppercase"
+                          : "text-emerald-700 dark:text-emerald-300 uppercase"
+                    }
+                  >
+                    {data.last_sync_status ?? "unknown"}
+                  </span>
+                </div>
+                {data.last_sync_at && (
+                  <span className="font-mono text-[11px] opacity-75">
+                    Last run: {new Date(data.last_sync_at).toLocaleString()}
+                  </span>
+                )}
+              </div>
+              {data.last_sync_error && (
+                <div className="rounded bg-rose-500/15 border border-rose-500/30 px-2.5 py-1.5 font-mono text-[11px] text-rose-900 dark:text-rose-200 break-words">
+                  {data.last_sync_error}
+                </div>
+              )}
+              {(data.last_failed_feeds?.length ?? 0) > 0 && (
+                <div className="text-[11px] space-y-0.5">
+                  <div className="font-medium opacity-90">
+                    Failed feed fetches ({data.last_failed_feeds!.length}):
+                  </div>
+                  <div className="font-mono text-[10.5px] opacity-80 break-words">
+                    {data.last_failed_feeds!.join(" · ")}
+                  </div>
+                </div>
+              )}
+              {(data.last_missing_features_count ?? 0) > 0 && (
+                <div className="text-[11px] opacity-90">
+                  Missing features on latest day:{" "}
+                  <span className="font-mono font-semibold">{data.last_missing_features_count}</span>
+                </div>
+              )}
+            </div>
+
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-left opacity-75 border-b border-current/10">
@@ -1747,7 +1799,9 @@ export default function ModelPortfolioTab() {
               All {data.stop_exits.length} Historical -10% Trailing Stop Exits (2008–2026)
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-              {data.stop_exits.map((sx) => (
+              {[...data.stop_exits]
+                .sort((a, b) => b.date.localeCompare(a.date))
+                .map((sx) => (
                 <div
                   key={`${sx.date}-${sx.asset}`}
                   className="rounded-lg border border-rose-500/25 bg-rose-500/5 px-2.5 py-1.5 text-[11px] space-y-0.5"
@@ -2214,18 +2268,6 @@ export default function ModelPortfolioTab() {
                 <code>&lt; 5%</code> normal), and <strong>2Y Sortino / Shadow P&amp;L</strong>{" "}
                 (compare live vs Stage 10 &amp; EW-3). Offline ML weights refit quarterly
                 (~63d); the 0.75× DSV floor needs no refit.
-              </>
-            ),
-          },
-          {
-            title: "Production Upgrade Path",
-            body: (
-              <>
-                Currently served from an exported pure-JSON bundle with live SQLite freshness
-                checks (zero PyTorch/SciPy in the API container). To automate daily live weights:
-                export frozen <code>.npz</code> Ridge/ENet/PLS/Soft-MoE matrices, add a
-                scheduled daily pure-NumPy updater fetching FRED/CBOE/SqueezeMetrics/RSP/TLT/XLE,
-                persist daily target weights &amp; rebalance events in SQLite, and alert on stale feeds.
               </>
             ),
           },

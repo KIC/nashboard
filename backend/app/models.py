@@ -978,10 +978,32 @@ class ModelPortfolioResponse(BaseModel):
     stale_count: int
     staleness_severity: Literal["fresh", "warning", "critical"]
     stale_warnings: list[str]
+    last_sync_status: Literal["ok", "partial", "error", "unknown"] = "unknown"
+    last_sync_at: str | None = None
+    last_sync_error: str | None = None
+    last_failed_feeds: list[str] = []
+    last_missing_features_count: int = 0
     checked_at: str
     data_sources: list[ModelPortfolioDataSourceStatus]
     history: list[ModelPortfolioHistoryPoint]
     events: list[ModelPortfolioEvent]
+
+
+class ModelPortfolioSyncLogEntry(BaseModel):
+    id: int
+    started_at: str
+    finished_at: str
+    trigger: str
+    status: Literal["ok", "partial", "error"]
+    duration_ms: int
+    as_of_date: str | None = None
+    fetched_points: int = 0
+    new_predictions: int = 0
+    missing_features_count: int = 0
+    missing_features: list[str] = []
+    failed_feeds: list[str] = []
+    error_message: str | None = None
+    traceback: str | None = None
 
 
 class ModelPortfolioRefreshResponse(BaseModel):

@@ -212,6 +212,84 @@ CREATE INDEX IF NOT EXISTS idx_conspiracy_scores_edition
     ON conspiracy_theory_scores(edition_id, rank);
 CREATE INDEX IF NOT EXISTS idx_conspiracy_scores_slug
     ON conspiracy_theory_scores(theory_slug, edition_date);
+
+CREATE TABLE IF NOT EXISTS model_portfolio_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    model_version TEXT NOT NULL,
+    weights_trained_at TEXT,
+    as_of_date TEXT NOT NULL,
+    last_updated_at TEXT NOT NULL,
+    last_error TEXT,
+    overview_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_portfolio_history (
+    day TEXT PRIMARY KEY,
+    equity REAL NOT NULL,
+    drawdown_pct REAL NOT NULL,
+    row_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_portfolio_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_date TEXT NOT NULL,
+    category TEXT NOT NULL,
+    event_json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mp_events_date
+    ON model_portfolio_events(event_date, id);
+
+CREATE TABLE IF NOT EXISTS model_portfolio_daily_preds (
+    day TEXT PRIMARY KEY,
+    spy_score REAL,
+    gld_score REAL,
+    tlt_score REAL,
+    xle_score REAL,
+    spy_dsv REAL,
+    gld_dsv REAL,
+    tlt_dsv REAL,
+    weights_version TEXT NOT NULL,
+    source TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_portfolio_feeds (
+    source_id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    group_name TEXT NOT NULL,
+    last_date TEXT NOT NULL,
+    max_age_days INTEGER NOT NULL,
+    live_db_symbol TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_portfolio_raw_series (
+    source_id TEXT NOT NULL,
+    obs_date TEXT NOT NULL,
+    value REAL NOT NULL,
+    PRIMARY KEY (source_id, obs_date)
+);
+
+CREATE TABLE IF NOT EXISTS model_portfolio_sync_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL,
+    trigger TEXT NOT NULL,
+    status TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    as_of_date TEXT,
+    fetched_points INTEGER NOT NULL DEFAULT 0,
+    new_predictions INTEGER NOT NULL DEFAULT 0,
+    missing_features_count INTEGER NOT NULL DEFAULT 0,
+    missing_features_json TEXT NOT NULL DEFAULT '[]',
+    failed_feeds_json TEXT NOT NULL DEFAULT '[]',
+    error_message TEXT,
+    traceback TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_mp_sync_logs_id
+    ON model_portfolio_sync_logs(id DESC);
 """
 
 

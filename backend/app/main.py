@@ -39,6 +39,8 @@ from app.services.conspiracy import (
     latest_conspiracy_created_at,
 )
 from app.services.heatmap import collect_snapshot, list_snapshots, warm_heatmap_caches
+from app.services.model_portfolio import latest_model_portfolio_as_of
+from app.services.model_portfolio_daily import sync_model_portfolio_daily
 from app.services.news_list import generate_briefing, latest_briefing_created_at
 from app.services.scheduler import (
     build_schedule_trigger,
@@ -225,6 +227,36 @@ async def lifespan(_app: FastAPI):
             catchup_delay_seconds=20,
             base_job_kwargs=base_job_kwargs,
         )
+
+    async def _scheduled_model_portfolio_sync():
+        try:
+            await sync_model_portfolio_daily(settings)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Scheduled daily Model Portfolio sync failed: %s", exc)
+
+    mp_as_of = latest_model_portfolio_as_of(settings.resolved_db_path)
+    mp_stale = (
+        is_run_stale_for_schedule(
+            f"{mp_as_of}T22:15:00+00:00" if mp_as_of else None,
+            refresh_hours=24,
+            reference_time="22:15",
+            timezone_name="UTC",
+        )
+        and mp_as_of is not None
+    )
+    _register_scheduled_job(
+        scheduler,
+        job_id="model_portfolio_daily_sync",
+        label="Model Portfolio",
+        func=_scheduled_model_portfolio_sync,
+        refresh_hours=24,
+        reference_time="22:15",
+        timezone_name="UTC",
+        model="stage13-numpy",
+        is_stale=mp_stale and not os.environ.get("PYTEST_CURRENT_TEST"),
+        catchup_delay_seconds=30,
+        base_job_kwargs=base_job_kwargs,
+    )
 
     if settings.api_key:
         if hm_cfg.refresh_hours > 0:
