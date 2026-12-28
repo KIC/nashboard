@@ -20,6 +20,7 @@ import type {
   ModelPortfolioDriftPoint,
   ModelPortfolioEvent,
   ModelPortfolioEventCategory,
+  ModelPortfolioForwardCone,
   ModelPortfolioHistoryPoint,
   ModelPortfolioResponse,
 } from "../types";
@@ -28,10 +29,11 @@ import { LoadingSpinner } from "./LoadingState";
 import PeRegimeBadge from "./PeRegimeBadge";
 import SegmentedControl from "./SegmentedControl";
 
-type RangeId = "1Y" | "3Y" | "5Y" | "10Y" | "MAX";
+type RangeId = "YTD" | "1Y" | "3Y" | "5Y" | "10Y" | "MAX";
 type EventFilterId = "all" | ModelPortfolioEventCategory;
 
 const RANGE_OPTIONS: Array<{ id: RangeId; label: string }> = [
+  { id: "YTD", label: "YTD" },
   { id: "1Y", label: "1Y" },
   { id: "3Y", label: "3Y" },
   { id: "5Y", label: "5Y" },
@@ -45,6 +47,7 @@ const SCALE_OPTIONS = [
 ] as const;
 
 const RANGE_DAYS: Record<RangeId, number> = {
+  YTD: 252,
   "1Y": 252,
   "3Y": 756,
   "5Y": 1260,
@@ -197,6 +200,8 @@ interface ChartProps {
   scaleMode: "log" | "linear";
   showBenchmarks: Record<string, boolean>;
   showMarkers: Record<ModelPortfolioEventCategory, boolean>;
+  forwardCone?: ModelPortfolioForwardCone | null;
+  showCone?: boolean;
   isDark: boolean;
 }
 
@@ -206,6 +211,8 @@ function ModelPortfolioChart({
   scaleMode,
   showBenchmarks,
   showMarkers,
+  forwardCone,
+  showCone = false,
   isDark,
 }: ChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -225,9 +232,17 @@ function ModelPortfolioChart({
   const computed = useMemo(() => {
     if (history.length < 2) return null;
     const base = history[0];
+    const baseEq = Math.max(base.equity, 1e-9);
     const n = history.length;
 
-    const eqModel = history.map((d) => d.equity / Math.max(base.equity, 1e-9));
+    const conePts =
+      showCone && forwardCone && forwardCone.points.length > 1
+        ? forwardCone.points
+        : null;
+    const coneFwd = conePts ? conePts.length - 1 : 0;
+    const totalSlots = Math.max(n - 1 + coneFwd, 1);
+
+    const eqModel = history.map((d) => d.equity / baseEq);
     const eqNostop = history.map((d) => d.eq_nostop / Math.max(base.eq_nostop, 1e-9));
     const eqRsp = history.map((d) => d.eq_rsp / Math.max(base.eq_rsp, 1e-9));
     const eqSpy = history.map((d) => d.eq_spy / Math.max(base.eq_spy, 1e-9));
@@ -240,6 +255,13 @@ function ModelPortfolioChart({
     if (showBenchmarks.spy) vals.push(...eqSpy);
     if (showBenchmarks.b6040) vals.push(...eq6040);
     if (showBenchmarks.ew3) vals.push(...eqEw3);
+    if (conePts) {
+      for (const p of conePts) {
+        vals.push(p.lower_2s / baseEq, p.upper_2s / baseEq);
+        if (p.unbraked_lower_1s !== null) vals.push(p.unbraked_lower_1s / baseEq);
+        if (p.unbraked_upper_1s !== null) vals.push(p.unbraked_upper_1s / baseEq);
+      }
+    }
 
     const rawMin = Math.max(0.05, Math.min(...vals));
     const rawMax = Math.max(rawMin * 1.1, Math.max(...vals));
@@ -248,8 +270,63 @@ function ModelPortfolioChart({
     const yMaxT = tx(rawMax);
     const ySpan = Math.max(yMaxT - yMinT, 1e-6);
 
-    const xOf = (i: number) => PAD_L + (i / (n - 1)) * PLOT_W;
+    const xOf = (i: number) => PAD_L + (i / totalSlots) * PLOT_W;
     const yEq = (v: number) => PAD_T + H_EQ - ((tx(v) - yMinT) / ySpan) * H_EQ;
+
+    // Cone SVG paths (anchored at history[n - 1])
+    let coneBand2s = "";
+    let coneBand1s = "";
+    let coneMedian = "";
+    let coneUnbraked1s = "";
+    let coneUnbrakedUpper = "";
+    let coneUnbrakedLower = "";
+    let ddStopY: number | null = null;
+    let ddRelY: number | null = null;
+    if (conePts && forwardCone) {
+      const m = conePts.length;
+      const fwdX = (k: number) => xOf(n - 1 + k);
+      const poly = (loKey: "lower_1s" | "lower_2s", hiKey: "upper_1s" | "upper_2s") => {
+        let d = `M${fwdX(0).toFixed(1)},${yEq(conePts[0][hiKey] / baseEq).toFixed(1)}`;
+        for (let k = 1; k < m; k++) {
+          d += `L${fwdX(k).toFixed(1)},${yEq(conePts[k][hiKey] / baseEq).toFixed(1)}`;
+        }
+        for (let k = m - 1; k >= 0; k--) {
+          d += `L${fwdX(k).toFixed(1)},${yEq(conePts[k][loKey] / baseEq).toFixed(1)}`;
+        }
+        return d + "Z";
+      };
+      coneBand2s = poly("lower_2s", "upper_2s");
+      coneBand1s = poly("lower_1s", "upper_1s");
+      coneMedian = conePts
+        .map((p, k) => `${k === 0 ? "M" : "L"}${fwdX(k).toFixed(1)},${yEq(p.median / baseEq).toFixed(1)}`)
+        .join("");
+      const hasUnbraked = conePts.every(
+        (p) => p.unbraked_lower_1s !== null && p.unbraked_upper_1s !== null
+      );
+      if (hasUnbraked) {
+        let du = `M${fwdX(0).toFixed(1)},${yEq((conePts[0].unbraked_upper_1s as number) / baseEq).toFixed(1)}`;
+        let uTop = du;
+        let uBot = `M${fwdX(0).toFixed(1)},${yEq((conePts[0].unbraked_lower_1s as number) / baseEq).toFixed(1)}`;
+        for (let k = 1; k < m; k++) {
+          const ux = fwdX(k).toFixed(1);
+          const uy = yEq((conePts[k].unbraked_upper_1s as number) / baseEq).toFixed(1);
+          const ly = yEq((conePts[k].unbraked_lower_1s as number) / baseEq).toFixed(1);
+          du += `L${ux},${uy}`;
+          uTop += `L${ux},${uy}`;
+          uBot += `L${ux},${ly}`;
+        }
+        for (let k = m - 1; k >= 0; k--) {
+          du += `L${fwdX(k).toFixed(1)},${yEq((conePts[k].unbraked_lower_1s as number) / baseEq).toFixed(1)}`;
+        }
+        coneUnbraked1s = du + "Z";
+        coneUnbrakedUpper = uTop;
+        coneUnbrakedLower = uBot;
+      }
+      const sY = yEq(forwardCone.dd_brake_stop_equity / baseEq);
+      if (sY >= PAD_T && sY <= PAD_T + H_EQ) ddStopY = sY;
+      const rY = yEq(forwardCone.dd_brake_release_equity / baseEq);
+      if (rY >= PAD_T && rY <= PAD_T + H_EQ) ddRelY = rY;
+    }
 
     // Downsample polyline points slightly for very long MAX windows (keeps SVG ultra crisp)
     const step = n > 1600 ? Math.floor(n / 900) : 1;
@@ -347,6 +424,18 @@ function ModelPortfolioChart({
 
     return {
       n,
+      baseEq,
+      conePts,
+      coneFwd,
+      totalSlots,
+      coneBand2s,
+      coneBand1s,
+      coneMedian,
+      coneUnbraked1s,
+      coneUnbrakedUpper,
+      coneUnbrakedLower,
+      ddStopY,
+      ddRelY,
       eqModel,
       eqNostop,
       eqRsp,
@@ -373,7 +462,7 @@ function ModelPortfolioChart({
       xOf,
       yEq,
     };
-  }, [history, eventsByDay, scaleMode, showBenchmarks, showMarkers]);
+  }, [history, eventsByDay, scaleMode, showBenchmarks, showMarkers, forwardCone, showCone]);
 
   if (!computed) {
     return (
@@ -387,18 +476,27 @@ function ModelPortfolioChart({
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = ((e.clientX - rect.left) / rect.width) * W;
     const clamped = Math.max(0, Math.min(PLOT_W, relX - PAD_L));
-    const idx = Math.round((clamped / PLOT_W) * (computed.n - 1));
-    setHoverIdx(idx);
+    const idx = Math.round((clamped / PLOT_W) * computed.totalSlots);
+    setHoverIdx(Math.min(computed.totalSlots, Math.max(0, idx)));
   };
 
   const gridColor = isDark ? "rgba(148,163,184,0.12)" : "rgba(100,116,139,0.14)";
   const textColor = isDark ? "#94a3b8" : "#64748b";
   const modelColor = isDark ? "#34d399" : "#059669";
+  const coneAccent =
+    forwardCone?.basis === "active_weights" ? modelColor : isDark ? "#38bdf8" : "#0284c7";
+  const unbrakedStroke = isDark ? "#fbbf24" : "#d97706";
 
-  const hoverPt = hoverIdx !== null ? history[hoverIdx] : null;
+  const hoverIsCone =
+    hoverIdx !== null && computed.conePts !== null && hoverIdx >= computed.n;
+  const hoverConePt =
+    hoverIsCone && computed.conePts
+      ? computed.conePts[Math.min(computed.conePts.length - 1, hoverIdx - computed.n + 1)]
+      : null;
+  const hoverPt = hoverIdx !== null && hoverIdx < computed.n ? history[hoverIdx] : null;
   const hoverEvs = hoverPt ? eventsByDay.get(hoverPt.day) ?? [] : [];
   const hoverX = hoverIdx !== null ? computed.xOf(hoverIdx) : 0;
-  const tooltipOnRight = hoverIdx !== null && hoverIdx < computed.n * 0.6;
+  const tooltipOnRight = hoverIdx !== null && hoverIdx < computed.totalSlots * 0.6;
 
   return (
     <div ref={containerRef} className="relative select-none">
@@ -488,6 +586,74 @@ function ModelPortfolioChart({
           stroke={modelColor}
           strokeWidth="2.2"
         />
+
+        {/* Bottom-up 21d Forward Portfolio Cone */}
+        {computed.conePts && forwardCone && (
+          <g>
+            {/* Today divider */}
+            <line
+              x1={computed.xOf(computed.n - 1)}
+              x2={computed.xOf(computed.n - 1)}
+              y1={PAD_T}
+              y2={computed.ddTop + H_DD}
+              stroke={isDark ? "rgba(148,163,184,0.38)" : "rgba(71,85,105,0.32)"}
+              strokeDasharray="3 3"
+            />
+            <text
+              x={computed.xOf(computed.n - 1) + 4}
+              y={PAD_T + 10}
+              fontSize="9"
+              fontWeight="600"
+              fill={textColor}
+            >
+              +{forwardCone.horizon_days}d CONE
+            </text>
+
+            {/* Unbraked signal ±1σ ghost band when Cash due to DD brake / cooldown */}
+            {computed.coneUnbraked1s && (
+              <>
+                <path d={computed.coneUnbraked1s} fill={unbrakedStroke} fillOpacity={isDark ? 0.11 : 0.1} />
+                <path d={computed.coneUnbrakedUpper} fill="none" stroke={unbrakedStroke} strokeWidth="1" strokeDasharray="3 2" strokeOpacity="0.8" />
+                <path d={computed.coneUnbrakedLower} fill="none" stroke={unbrakedStroke} strokeWidth="1" strokeDasharray="3 2" strokeOpacity="0.8" />
+              </>
+            )}
+
+            {/* Active portfolio ±2σ & ±1σ fans */}
+            <path d={computed.coneBand2s} fill={coneAccent} fillOpacity={isDark ? 0.12 : 0.1} />
+            <path d={computed.coneBand1s} fill={coneAccent} fillOpacity={isDark ? 0.22 : 0.19} />
+            <path
+              d={computed.coneMedian}
+              fill="none"
+              stroke={coneAccent}
+              strokeWidth="1.8"
+              strokeDasharray="4 2"
+            />
+
+            {/* DD-brake guardrail levels inside forward cone window */}
+            {computed.ddRelY !== null && (
+              <line
+                x1={computed.xOf(computed.n - 1)}
+                x2={W - PAD_R}
+                y1={computed.ddRelY}
+                y2={computed.ddRelY}
+                stroke="#10b981"
+                strokeOpacity="0.55"
+                strokeDasharray="3 3"
+              />
+            )}
+            {computed.ddStopY !== null && (
+              <line
+                x1={computed.xOf(computed.n - 1)}
+                x2={W - PAD_R}
+                y1={computed.ddStopY}
+                y2={computed.ddStopY}
+                stroke="#f43f5e"
+                strokeOpacity="0.6"
+                strokeDasharray="3 2"
+              />
+            )}
+          </g>
+        )}
 
         {/* DD Brake & Stop-loss vertical exit lines */}
         {computed.markers
@@ -741,9 +907,13 @@ function ModelPortfolioChart({
             />
             <circle
               cx={hoverX}
-              cy={computed.yEq(computed.eqModel[hoverIdx])}
+              cy={computed.yEq(
+                hoverConePt
+                  ? hoverConePt.median / computed.baseEq
+                  : computed.eqModel[Math.min(computed.n - 1, hoverIdx)]
+              )}
               r={4.2}
-              fill={modelColor}
+              fill={hoverConePt ? coneAccent : modelColor}
               stroke={isDark ? "#131722" : "#ffffff"}
               strokeWidth="1.5"
             />
@@ -752,6 +922,42 @@ function ModelPortfolioChart({
       </svg>
 
       {/* Floating hover tooltip */}
+      {hoverConePt && forwardCone && (
+        <div
+          className={`pointer-events-none absolute top-3 z-20 w-64 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0f1420]/95 p-3 shadow-lg backdrop-blur text-xs space-y-1.5 ${
+            tooltipOnRight ? "right-4" : "left-16"
+          }`}
+        >
+          <div className="flex items-center justify-between font-semibold text-slate-900 dark:text-slate-100">
+            <span>{hoverConePt.day} (est.)</span>
+            <span className="text-sky-600 dark:text-sky-400">
+              {(hoverConePt.median / computed.baseEq).toFixed(2)}×
+            </span>
+          </div>
+          <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+            {forwardCone.basis_label} · {forwardCone.ann_vol_pct.toFixed(1)}% ann vol
+          </div>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+            <span>±1σ range:</span>
+            <span className="text-right font-mono">
+              {(hoverConePt.lower_1s / computed.baseEq).toFixed(2)}–{(hoverConePt.upper_1s / computed.baseEq).toFixed(2)}×
+            </span>
+            <span>±2σ range:</span>
+            <span className="text-right font-mono">
+              {(hoverConePt.lower_2s / computed.baseEq).toFixed(2)}–{(hoverConePt.upper_2s / computed.baseEq).toFixed(2)}×
+            </span>
+            {hoverConePt.unbraked_lower_1s !== null && hoverConePt.unbraked_upper_1s !== null && (
+              <>
+                <span className="text-amber-600 dark:text-amber-400">If re-entered ±1σ:</span>
+                <span className="text-right font-mono text-amber-600 dark:text-amber-400">
+                  {(hoverConePt.unbraked_lower_1s / computed.baseEq).toFixed(2)}–{(hoverConePt.unbraked_upper_1s / computed.baseEq).toFixed(2)}×
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {hoverPt && hoverIdx !== null && (
         <div
           className={`pointer-events-none absolute top-3 z-20 w-64 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-[#0f1420]/95 p-3 shadow-lg backdrop-blur text-xs space-y-1.5 ${
@@ -931,6 +1137,7 @@ export default function ModelPortfolioTab() {
 
   const [range, setRange] = useState<RangeId>("MAX");
   const [scaleMode, setScaleMode] = useState<"log" | "linear">("log");
+  const [showCone, setShowCone] = useState(true);
   const [showSources, setShowSources] = useState(false);
   const [showDrift, setShowDrift] = useState(false);
   const [eventFilter, setEventFilter] = useState<EventFilterId>("all");
@@ -978,11 +1185,18 @@ export default function ModelPortfolioTab() {
   }, []);
 
   const visibleHistory = useMemo(() => {
-    if (!data) return [];
+    if (!data || data.history.length === 0) return [];
+    if (range === "YTD") {
+      const yearPrefix = data.history[data.history.length - 1].day.slice(0, 4);
+      const ytd = data.history.filter((p) => p.day.startsWith(yearPrefix));
+      return ytd.length >= 2 ? ytd : data.history.slice(-2);
+    }
     const n = RANGE_DAYS[range];
     if (n >= data.history.length) return data.history;
     return data.history.slice(data.history.length - n);
   }, [data, range]);
+
+  const coneAllowed = range === "YTD" || range === "1Y" || range === "3Y";
 
   const eventsByDay = useMemo(() => {
     const map = new Map<string, ModelPortfolioEvent[]>();
@@ -1055,52 +1269,44 @@ export default function ModelPortfolioTab() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              Model Portfolio
-            </h1>
-            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-              RSP · GLD · TLT · XLE · Cash
-            </span>
-            {data.allocation_gate && (
-              <span
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                  data.allocation_gate.active_mode === "TOP2"
-                    ? "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                    : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                }`}
-              >
-                Gate: {data.allocation_gate.active_mode}
-              </span>
-            )}
-            <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-              Trail -10% Stop Active
-            </span>
-            <span className="rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-2.5 py-0.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
-              {data.model_version}
-            </span>
-          </div>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            {data.rebalance_rule}. Equal-weight S&amp;P 500 (RSP) version for simple 3-ETF execution.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] px-3 py-1.5">
-            <Clock className="h-3.5 w-3.5 text-sky-500" />
+      <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            Model Portfolio
+          </h1>
+          <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
+            <Clock className="h-3 w-3 text-sky-500" />
             <span>
               Valid as of <strong className="font-mono">{data.valid_from_date}</strong>
             </span>
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] px-3 py-1.5">
-            <Database className="h-3.5 w-3.5 text-slate-400" />
+          <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-300">
+            <Database className="h-3 w-3 text-slate-400" />
             <span>
               Next sched: <strong className="font-mono">{data.next_scheduled_rebalance}</strong>
             </span>
           </span>
+          {data.allocation_gate && (
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                data.allocation_gate.active_mode === "TOP2"
+                  ? "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                  : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+              }`}
+            >
+              Gate: {data.allocation_gate.active_mode}
+            </span>
+          )}
+          <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+            Trail -10% Stop Active
+          </span>
+          <span className="rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-2.5 py-0.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+            {data.model_version}
+          </span>
         </div>
+        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+          {data.rebalance_rule}. Equal-weight S&amp;P 500 (RSP) version for simple 3-ETF execution.
+        </p>
       </div>
 
       {/* Prominent Educational / Legal Disclaimer */}
@@ -1138,10 +1344,16 @@ export default function ModelPortfolioTab() {
             <div className="text-xs space-y-1">
               <div className="font-semibold">
                 {data.has_stale_data
-                  ? `Stale Data Warning (${data.stale_count} overdue feed${data.stale_count === 1 ? "" : "s"})`
+                  ? data.last_sync_status === "error"
+                    ? "Daily Sync Error & Data Warning"
+                    : data.stale_count > 0
+                      ? `Stale Data Warning (${data.stale_count} overdue feed${data.stale_count === 1 ? "" : "s"})`
+                      : data.last_sync_status === "partial"
+                        ? "Data & Sync Health Warning"
+                        : `Stale Data Warning`
                   : `All ${data.data_sources.length} upstream data feeds fresh`}
                 <span className="ml-2 font-normal opacity-80">
-                  Snapshot age: {data.as_of_age_days}d (as of {data.as_of_date})
+                  As of {data.as_of_date} ({data.as_of_age_days}d old)
                 </span>
               </div>
               {data.stale_warnings.length > 0 && (
@@ -1169,7 +1381,53 @@ export default function ModelPortfolioTab() {
         </div>
 
         {showSources && (
-          <div className="mt-3 pt-3 border-t border-current/15 overflow-x-auto">
+          <div className="mt-3 pt-3 border-t border-current/15 space-y-3 overflow-x-auto">
+            {/* Daily sync health diagnostics */}
+            <div className="rounded-lg border border-current/15 bg-black/5 dark:bg-white/5 p-2.5 text-xs space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold">
+                  Daily Inference Sync Status:{" "}
+                  <span
+                    className={
+                      data.last_sync_status === "error"
+                        ? "text-rose-700 dark:text-rose-300 uppercase"
+                        : data.last_sync_status === "partial"
+                          ? "text-amber-700 dark:text-amber-300 uppercase"
+                          : "text-emerald-700 dark:text-emerald-300 uppercase"
+                    }
+                  >
+                    {data.last_sync_status ?? "unknown"}
+                  </span>
+                </div>
+                {data.last_sync_at && (
+                  <span className="font-mono text-[11px] opacity-75">
+                    Last run: {new Date(data.last_sync_at).toLocaleString()}
+                  </span>
+                )}
+              </div>
+              {data.last_sync_error && (
+                <div className="rounded bg-rose-500/15 border border-rose-500/30 px-2.5 py-1.5 font-mono text-[11px] text-rose-900 dark:text-rose-200 break-words">
+                  {data.last_sync_error}
+                </div>
+              )}
+              {(data.last_failed_feeds?.length ?? 0) > 0 && (
+                <div className="text-[11px] space-y-0.5">
+                  <div className="font-medium opacity-90">
+                    Failed feed fetches ({data.last_failed_feeds!.length}):
+                  </div>
+                  <div className="font-mono text-[10.5px] opacity-80 break-words">
+                    {data.last_failed_feeds!.join(" · ")}
+                  </div>
+                </div>
+              )}
+              {(data.last_missing_features_count ?? 0) > 0 && (
+                <div className="text-[11px] opacity-90">
+                  Missing features on latest day:{" "}
+                  <span className="font-mono font-semibold">{data.last_missing_features_count}</span>
+                </div>
+              )}
+            </div>
+
             <table className="w-full text-xs">
               <thead>
                 <tr className="text-left opacity-75 border-b border-current/10">
@@ -1677,6 +1935,20 @@ export default function ModelPortfolioTab() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {data.forward_cone && coneAllowed && (
+              <button
+                type="button"
+                onClick={() => setShowCone((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 transition mr-1 ${
+                  showCone
+                    ? "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 font-medium"
+                    : "border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500"
+                }`}
+              >
+                <span className="h-2 w-2 rounded-full bg-sky-500" style={{ opacity: showCone ? 1 : 0.35 }} />
+                21d Cone
+              </button>
+            )}
             <span className="text-slate-500 dark:text-slate-400 mr-1 font-medium">
               Markers:
             </span>
@@ -1715,8 +1987,32 @@ export default function ModelPortfolioTab() {
           scaleMode={scaleMode}
           showBenchmarks={showBenchmarks}
           showMarkers={showMarkers}
+          forwardCone={data.forward_cone}
+          showCone={showCone && coneAllowed}
           isDark={isDark}
         />
+
+        {data.forward_cone && showCone && coneAllowed && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] px-3 py-1.5 text-slate-600 dark:text-slate-300">
+            <span className="font-semibold text-slate-800 dark:text-slate-100">
+              21d Cone (EWMA-126 cov · T-bill drift):
+            </span>
+            <span>
+              {data.forward_cone.basis_label} · <strong className="font-mono">{data.forward_cone.ann_vol_pct.toFixed(1)}%</strong> ann vol · drift <strong className="font-mono">{data.forward_cone.daily_drift_ann_pct >= 0 ? "+" : ""}{data.forward_cone.daily_drift_ann_pct.toFixed(1)}%</strong>
+            </span>
+            {data.forward_cone.unbraked_label && data.forward_cone.unbraked_ann_vol_pct !== null && (
+              <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
+                <span className="h-0.5 w-3 border-t border-dashed border-amber-500 inline-block" />
+                If re-entered ({data.forward_cone.unbraked_label}): <strong className="font-mono">{data.forward_cone.unbraked_ann_vol_pct.toFixed(1)}%</strong> ann vol (±1σ)
+              </span>
+            )}
+          </div>
+        )}
+        {data.forward_cone && !coneAllowed && (
+          <div className="text-[11px] text-slate-400 dark:text-slate-500">
+            Switch to <strong>YTD</strong>, <strong>1Y</strong>, or <strong>3Y</strong> to view the bottom-up 21d forward portfolio cone.
+          </div>
+        )}
 
         {/* Asset Legend */}
         <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
@@ -1747,7 +2043,9 @@ export default function ModelPortfolioTab() {
               All {data.stop_exits.length} Historical -10% Trailing Stop Exits (2008–2026)
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-              {data.stop_exits.map((sx) => (
+              {[...data.stop_exits]
+                .sort((a, b) => b.date.localeCompare(a.date))
+                .map((sx) => (
                 <div
                   key={`${sx.date}-${sx.asset}`}
                   className="rounded-lg border border-rose-500/25 bg-rose-500/5 px-2.5 py-1.5 text-[11px] space-y-0.5"
@@ -2214,18 +2512,6 @@ export default function ModelPortfolioTab() {
                 <code>&lt; 5%</code> normal), and <strong>2Y Sortino / Shadow P&amp;L</strong>{" "}
                 (compare live vs Stage 10 &amp; EW-3). Offline ML weights refit quarterly
                 (~63d); the 0.75× DSV floor needs no refit.
-              </>
-            ),
-          },
-          {
-            title: "Production Upgrade Path",
-            body: (
-              <>
-                Currently served from an exported pure-JSON bundle with live SQLite freshness
-                checks (zero PyTorch/SciPy in the API container). To automate daily live weights:
-                export frozen <code>.npz</code> Ridge/ENet/PLS/Soft-MoE matrices, add a
-                scheduled daily pure-NumPy updater fetching FRED/CBOE/SqueezeMetrics/RSP/TLT/XLE,
-                persist daily target weights &amp; rebalance events in SQLite, and alert on stale feeds.
               </>
             ),
           },

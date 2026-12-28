@@ -33,11 +33,14 @@ from app.routers import (
     sp500,
     volatility,
 )
+from app.services.april_fools import is_april_fools_date
 from app.services.conspiracy import (
     generate_conspiracy_edition,
     latest_conspiracy_created_at,
 )
 from app.services.heatmap import collect_snapshot, list_snapshots, warm_heatmap_caches
+from app.services.model_portfolio import latest_model_portfolio_as_of
+from app.services.model_portfolio_daily import sync_model_portfolio_daily
 from app.services.news_list import generate_briefing, latest_briefing_created_at
 from app.services.scheduler import (
     build_schedule_trigger,
@@ -225,6 +228,34 @@ async def lifespan(_app: FastAPI):
             base_job_kwargs=base_job_kwargs,
         )
 
+    async def _scheduled_model_portfolio_sync():
+        try:
+            await sync_model_portfolio_daily(settings, trigger="scheduled")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Scheduled daily Model Portfolio sync failed: %s", exc)
+
+    mp_as_of = latest_model_portfolio_as_of(settings.resolved_db_path)
+    mp_needs_bootstrap = mp_as_of is None
+    mp_stale = mp_needs_bootstrap or is_run_stale_for_schedule(
+        f"{mp_as_of}T22:15:00+00:00",
+        refresh_hours=24,
+        reference_time="22:15",
+        timezone_name="UTC",
+    )
+    _register_scheduled_job(
+        scheduler,
+        job_id="model_portfolio_daily_sync",
+        label="Model Portfolio",
+        func=_scheduled_model_portfolio_sync,
+        refresh_hours=24,
+        reference_time="22:15",
+        timezone_name="UTC",
+        model="stage13-numpy",
+        is_stale=mp_stale and not os.environ.get("PYTEST_CURRENT_TEST"),
+        catchup_delay_seconds=15 if mp_needs_bootstrap else 30,
+        base_job_kwargs=base_job_kwargs,
+    )
+
     if settings.api_key:
         if hm_cfg.refresh_hours > 0:
             async def _scheduled_collect():
@@ -262,10 +293,17 @@ async def lifespan(_app: FastAPI):
                         .date()
                         .isoformat()
                     )
+                    if is_april_fools_date(today_iso):
+                        logger.info(
+                            "Skipping scheduled daily briefing on April 1 (%s) to prevent April Fools' jokes",
+                            today_iso,
+                        )
+                        return
                     await generate_briefing(settings, briefing_date=today_iso, force=True)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Scheduled news briefing failed: %s", exc)
 
+            news_today = datetime.now(resolve_timezone(news_cfg.schedule_timezone)).date()
             news_stale = is_briefing_stale(
                 settings.resolved_db_path,
                 news_cfg.refresh_hours,
@@ -281,7 +319,7 @@ async def lifespan(_app: FastAPI):
                 reference_time=news_cfg.schedule_reference_time,
                 timezone_name=news_cfg.schedule_timezone,
                 model=news_cfg.model,
-                is_stale=news_stale,
+                is_stale=news_stale and not is_april_fools_date(news_today),
                 catchup_delay_seconds=25,
                 base_job_kwargs=base_job_kwargs,
             )
@@ -295,12 +333,21 @@ async def lifespan(_app: FastAPI):
                         .date()
                         .isoformat()
                     )
+                    if is_april_fools_date(today_iso):
+                        logger.info(
+                            "Skipping scheduled conspiratorial dossier on April 1 (%s) to prevent April Fools' jokes",
+                            today_iso,
+                        )
+                        return
                     await generate_conspiracy_edition(
                         settings, edition_date=today_iso, force=True
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Scheduled conspiracy macro-synthesis failed: %s", exc)
 
+            conspiracy_today = datetime.now(
+                resolve_timezone(conspiracy_cfg.schedule_timezone)
+            ).date()
             conspiracy_stale = is_conspiracy_stale(
                 settings.resolved_db_path,
                 conspiracy_cfg.refresh_hours,
@@ -317,7 +364,9 @@ async def lifespan(_app: FastAPI):
                 reference_time=conspiracy_cfg.schedule_reference_time,
                 timezone_name=conspiracy_cfg.schedule_timezone,
                 model=conspiracy_cfg.model,
-                is_stale=conspiracy_stale and not os.environ.get("PYTEST_CURRENT_TEST"),
+                is_stale=conspiracy_stale
+                and not os.environ.get("PYTEST_CURRENT_TEST")
+                and not is_april_fools_date(conspiracy_today),
                 catchup_delay_seconds=35,
                 base_job_kwargs=base_job_kwargs,
                 day_of_week=conspiracy_cfg.schedule_day_of_week,

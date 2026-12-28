@@ -5,11 +5,12 @@ from __future__ import annotations
 import math
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from app.models import KalmanConePayload, KalmanConePoint, TimeValuePoint
+if TYPE_CHECKING:
+    from app.models import KalmanConePayload
 
 _WEIGHTS_PATH = Path(__file__).resolve().parents[1] / "assets" / "kalman_single_weights.npz"
 _MIN_BARS = 30
@@ -321,6 +322,41 @@ def _run_single_kf_np(
     }
 
 
+def _run_single_ensemble_np(
+    close: np.ndarray,
+    high: np.ndarray,
+    low: np.ndarray,
+    bundle: dict[str, Any],
+    *,
+    horizons: list[int],
+    var_window: slice,
+) -> tuple[dict[int, dict[str, np.ndarray]], np.ndarray, np.ndarray]:
+    """Run multi-seed pure-NumPy single-asset Kalman-Net ensemble across requested horizons."""
+    feats, v20, v60, r = _build_static_features_np(close, high, low)
+    y = np.log(np.maximum(close, 1e-12))
+    y_rel = y - y[0]
+    r_fin = r[np.isfinite(r)]
+    var0 = max(float(np.var(r_fin[var_window])) if len(r_fin) >= 20 else 2e-4, 1e-7)
+    L = int(bundle["L"])
+    T = len(close)
+
+    ens: dict[int, dict[str, np.ndarray]] = {}
+    for h in horizons:
+        em_r = bundle["em_ratios"][h]
+        Q0 = np.diag([max(var0 * em_r[0], 1e-9), max(var0 * em_r[1], 1e-11)])
+        R0 = max(var0 * em_r[2], 1e-9)
+        seed_models = bundle["models"][h]
+        n_s = float(len(seed_models))
+        acc = {k: np.zeros(T, dtype=np.float64) for k in ("level", "slope", "trend_z", "logvar", "z_hat", "tp_logit")}
+        for p in seed_models:
+            f_sc = np.clip((feats - p["scaler_mean"]) / p["scaler_std"], -6.0, 6.0)
+            out = _run_single_kf_np(y_rel, f_sc, v20, Q0, R0, p, L=L, h=h)
+            for k in acc:
+                acc[k] += np.clip(out[k], -25.0, 5.0) if k == "logvar" else out[k]
+        ens[h] = {k: (v / n_s) + (y[0] if k == "level" else 0.0) for k, v in acc.items()}
+    return ens, v20, v60
+
+
 def compute_kalman_cone(
     raw_bars: list[dict[str, Any]],
     future_times: list[str],
@@ -328,6 +364,8 @@ def compute_kalman_cone(
     cutoff_time: str | None = None,
 ) -> KalmanConePayload | None:
     """Compute pure-NumPy Single-Asset Kalman-Net projection cone along Ichimoku forward dates."""
+    from app.models import KalmanConePayload, KalmanConePoint, TimeValuePoint
+
     bundle = _load_bundle()
     if bundle is None or not raw_bars:
         return None
@@ -341,43 +379,9 @@ def compute_kalman_cone(
     high = np.array([float(b["high"]) for b in clean_bars], dtype=np.float64)
     low = np.array([float(b["low"]) for b in clean_bars], dtype=np.float64)
 
-    feats, v20, v60, r = _build_static_features_np(close, high, low)
-    y = np.log(close)
-    y_rel = y - y[0]
-    r_fin = r[np.isfinite(r)]
-    var0 = max(float(np.var(r_fin[-504:])) if len(r_fin) >= 20 else 2e-4, 1e-7)
-    L = int(bundle["L"])
-
-    ens: dict[int, dict[str, np.ndarray]] = {}
-    for h in bundle["horizons"]:
-        em_r = bundle["em_ratios"][h]
-        Q0 = np.diag([max(var0 * em_r[0], 1e-9), max(var0 * em_r[1], 1e-11)])
-        R0 = max(var0 * em_r[2], 1e-9)
-        seed_models = bundle["models"][h]
-        n_s = float(len(seed_models))
-        acc_lvl = np.zeros(len(close), dtype=np.float64)
-        acc_slp = np.zeros(len(close), dtype=np.float64)
-        acc_tz = np.zeros(len(close), dtype=np.float64)
-        acc_lv = np.zeros(len(close), dtype=np.float64)
-        acc_zh = np.zeros(len(close), dtype=np.float64)
-        acc_tp = np.zeros(len(close), dtype=np.float64)
-        for p in seed_models:
-            f_sc = np.clip((feats - p["scaler_mean"]) / p["scaler_std"], -6.0, 6.0)
-            out = _run_single_kf_np(y_rel, f_sc, v20, Q0, R0, p, L=L, h=h)
-            acc_lvl += out["level"]
-            acc_slp += out["slope"]
-            acc_tz += out["trend_z"]
-            acc_lv += out["logvar"]
-            acc_zh += out["z_hat"]
-            acc_tp += out["tp_logit"]
-        ens[h] = {
-            "level": (acc_lvl / n_s) + y[0],
-            "slope": acc_slp / n_s,
-            "trend_z": acc_tz / n_s,
-            "logvar": acc_lv / n_s,
-            "z_hat": acc_zh / n_s,
-            "tp_logit": acc_tp / n_s,
-        }
+    ens, v20, v60 = _run_single_ensemble_np(
+        close, high, low, bundle, horizons=bundle["horizons"], var_window=slice(-504, None)
+    )
 
     p21 = ens[21]
     p5 = ens[5]
@@ -476,3 +480,24 @@ def compute_kalman_cone(
         historical_vol_ann_pct=hist_vols,
         cone=cone,
     )
+
+
+def compute_single_kalman_h21_features(
+    close: np.ndarray,
+    high: np.ndarray,
+    low: np.ndarray,
+) -> dict[str, np.ndarray] | None:
+    """Compute h=21 ensemble (`s2_hat`, `trend_z`, `z_hat`) using the expanding-style r[:1260] anchor."""
+    bundle = _load_bundle()
+    if bundle is None or len(close) < _MIN_BARS or 21 not in bundle["models"]:
+        return None
+    ens, _, _ = _run_single_ensemble_np(
+        np.asarray(close, dtype=np.float64),
+        np.asarray(high, dtype=np.float64),
+        np.asarray(low, dtype=np.float64),
+        bundle,
+        horizons=[21],
+        var_window=slice(None, 1260),
+    )
+    p21 = ens[21]
+    return {"s2_hat": np.exp(p21["logvar"]), "trend_z": p21["trend_z"], "z_hat": p21["z_hat"]}

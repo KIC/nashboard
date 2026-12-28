@@ -1,12 +1,12 @@
 # The Nashboard — Project Instructions & Memory
 
 **The Nashboard** (`KIC/nashboard`) is a public-safe, Dockerized news & market aggregation dashboard with 7 tabs:
-1. **News as List** — Scheduled international briefing (`openrouter:web_search`, `prompts/news.prompt`, `config/news.yaml`).
+1. **Daily Briefing** — Scheduled international briefing (`openrouter:web_search`, `prompts/news.prompt`, `config/news.yaml`).
 2. **News Heatmap** — Scheduled RSS story clustering & sentiment disagreement Treemap + SVG Streamgraph (`config/heatmap.yaml`).
 3. **S&P 500 Flow** — Scheduled S&P 500 Finviz-style Treemap + Streamgraph sized by relative dollar volume vs market cap (`config/sp500.yaml`).
 4. **Indices** — 18 Yahoo Finance world indices + YAML-configurable Ratios (`config/ratios.yaml`) with TradingView `lightweight-charts` v5 candlesticks, custom Ichimoku Kumo cloud, and up-bar percentile markers.
 5. **Volatility** — Rolling SPY-return vs ΔVIX Pearson correlation + historical CBOE VX futures (`M2 - M1`) Contango/Backwardation charts.
-6. **Model Portfolio** — Exported Stage 13 `RSP` / `GLD` / `TLT` / `XLE` (Cash-only fallback) / `Cash` macro-factor + `Pair126_0.10+CPI3Acc` gated Top-2 + `0.75×` DSV floor + `PE_50` + trailing `-10%` stop + DD-brake hysteresis (`-12.76% / -8.70%`) portfolio with rebalance markers, live gate & drift telemetry, and SQLite stale-data warnings.
+6. **Model Portfolio** — Stage 13 `RSP` / `GLD` / `TLT` / `XLE` (Cash-only fallback) / `Cash` macro-factor + `Pair126_0.10+CPI3Acc` gated Top-2 + `0.75×` DSV floor + `PE_50` + trailing `-10%` stop + DD-brake hysteresis (`-12.76% / -8.70%`) portfolio running daily pure-NumPy inference from frozen quarterly `model_portfolio_weights.npz` with all results cached in SQLite.
 7. **Conspiratorial** — Weekly OSINT sci-fi worldbuilding macro-synthesis & top-5 competing theories cross-check Streamgraph (`prompts/conspiracy.prompt`, `config/conspiracy.yaml`).
 
 ## Non-Negotiable Rules & Constraints
@@ -36,7 +36,7 @@ Directory-scoped agent rules load automatically via `AGENTS.md`, `backend/AGENTS
 - [memory/architecture.md](memory/architecture.md) — Directory layout, API surface, and SQLite schema.
 - [memory/decisions.md](memory/decisions.md) — Architectural decision log (model pinning, clustering, RSS freshness, classic Docker, etc.).
 - [memory/operations.md](memory/operations.md) — YAML configs, bind mounts, backups, scheduler mechanics, local/prod Compose, and GHCR CI/CD.
-- [memory/domains/news-briefing.md](memory/domains/news-briefing.md) — Tab 1 (**News as List**) pipeline & `[DATE]` / `[TODAY]` lookback rules.
+- [memory/domains/news-briefing.md](memory/domains/news-briefing.md) — Tab 1 (**Daily Briefing**) pipeline, `[DATE]` / `[TODAY]` lookback, and April 1st exclusion rules.
 - [memory/domains/heatmap.md](memory/domains/heatmap.md) — Tab 2 (**News Heatmap**) RSS outlets, two-pass clustering, Treemap & Streamgraph specs.
 - [memory/domains/sp500-flow.md](memory/domains/sp500-flow.md) — Tab 3 (**S&P 500 Flow**) constituent/bar sync, relative $-volume flow math, Treemap & Streamgraph specs.
 - [memory/domains/markets-volatility.md](memory/domains/markets-volatility.md) — Tabs 4 & 5 (**Indices** & **Volatility**) incremental SQLite bar store and CBOE VX futures sync.

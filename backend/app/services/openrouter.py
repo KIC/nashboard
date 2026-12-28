@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from app.models import Citation
+from app.services.april_fools import APRIL_FOOLS_RULE_PROMPT
 
 logger = logging.getLogger("nashboard.openrouter")
 
@@ -84,6 +85,7 @@ BRIEFING_SYSTEM_PROMPT = (
     "beats, primary sources, and world regions rather than relying on 1–2 generic headline-roundup "
     "queries. Synthesize a strictly neutral, zero-redundancy Markdown briefing using `## ` section "
     "headings, flat `- ` bullets, and inline source links in a single response. "
+    f"{APRIL_FOOLS_RULE_PROMPT} "
     "Never ask for permission, confirmation, or clarification."
 )
 
@@ -96,6 +98,7 @@ CONSPIRACY_SYSTEM_PROMPT = (
     "source links. Deliver the complete 5-section confidential strategy memo in crisp Markdown "
     "using `## ` headings and inline source links in a single response. Keep the tone sober, "
     "analytical, and institutional—never esoteric or sensationalist. "
+    f"{APRIL_FOOLS_RULE_PROMPT} "
     "Never ask for permission, confirmation, or clarification."
 )
 

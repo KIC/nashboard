@@ -1,6 +1,9 @@
+import json
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock
 
+import numpy as np
 from fastapi.testclient import TestClient
 
 from app.config import Settings
@@ -8,9 +11,9 @@ from app.db import get_conn, init_db
 from app.main import app
 from app.services.model_portfolio import (
     build_model_portfolio_response,
-    clear_bundle_cache,
-    load_raw_bundle,
+    clear_model_portfolio_cache,
 )
+from app.services.model_portfolio_np import infer_stage13_day, load_model_weights
 
 
 def _make_settings(tmp_path: Path, admin_api_token: str = "") -> Settings:
@@ -20,19 +23,232 @@ def _make_settings(tmp_path: Path, admin_api_token: str = "") -> Settings:
     )
 
 
-def test_build_model_portfolio_fresh_and_stale(tmp_path: Path):
-    clear_bundle_cache()
-    raw = load_raw_bundle()
-    as_of_str = raw["as_of_date"]
+def _seed_minimal_db(db_path: Path, as_of_str: str = "2026-12-23") -> None:
+    init_db(db_path)
+    overview = {
+        "model_name": "Stage 13 RSP Macro-Factor",
+        "universe": ["RSP", "GLD", "TLT", "XLE", "Cash"],
+        "valid_from_date": "2026-12-24",
+        "last_scheduled_rebalance": "2026-12-01",
+        "next_scheduled_rebalance": "2026-12-31",
+        "rebalance_rule": "21 trading days + -10% trail stop + DD brake -12.76%/-8.70%",
+        "execution_assumptions": "lag=1d, 5 bps cost, 100 bps borrow",
+        "current_weights_pct": {"RSP": 50.0, "GLD": 50.0, "TLT": 0.0, "XLE": 0.0, "Cash": 0.0},
+        "current_gross_leverage": 1.0,
+        "current_borrowed_pct": 0.0,
+        "current_rolling_dd_pct": -1.2,
+        "current_regime_label": "Neutral",
+        "last_event": None,
+        "asset_diagnostics": [
+            {
+                "symbol": sym,
+                "target_weight_pct": 50.0 if sym in ("RSP", "GLD") else 0.0,
+                "model_score": 0.5,
+                "pe50_raw": 0.92,
+                "pe50_pct_2y": 40.0,
+                "pe50_regime": "neutral",
+                "pe50_multiplier": 1.05,
+                "pred_downside_vol_pct": 12.0,
+            }
+            for sym in ("RSP", "GLD", "TLT", "XLE")
+        ],
+        "allocation_gate": {
+            "rule_name": "Pair126_0.10+CPI3Acc",
+            "active_mode": "SINGLE",
+            "reason": "RSP/GLD 126d corr +0.46 > +0.10",
+            "pair_symbols": ["RSP", "GLD"],
+            "pair_corr_126": 0.462,
+            "pair_corr_threshold": 0.1,
+            "pair_corr_triggered": True,
+            "cpi_yoy_pct": 3.73,
+            "cpi_yoy_threshold_pct": 3.0,
+            "cpi_accel_6m_pct": -0.43,
+            "cpi_gate_triggered": False,
+            "score_power": 2.0,
+            "single_mode_pct": 60.5,
+            "top2_mode_pct": 39.5,
+        },
+        "metrics_2008_2026": {
+            "cagr_pct": 22.24,
+            "ann_vol_pct": 14.0,
+            "sharpe": 1.295,
+            "sortino": 1.975,
+            "max_dd_pct": -17.4,
+            "calmar": 1.28,
+            "ann_turnover": 19.16,
+        },
+        "metrics_2015_2026": {
+            "cagr_pct": 20.0,
+            "ann_vol_pct": 13.5,
+            "sharpe": 1.25,
+            "sortino": 1.9,
+            "max_dd_pct": -16.5,
+            "calmar": 1.21,
+            "ann_turnover": 18.5,
+        },
+        "metrics_2008_2016": {
+            "cagr_pct": 20.0,
+            "ann_vol_pct": 14.0,
+            "sharpe": 1.2,
+            "sortino": 1.79,
+            "max_dd_pct": -17.4,
+            "calmar": 1.15,
+            "ann_turnover": 19.0,
+        },
+        "metrics_2017_2026": {
+            "cagr_pct": 24.0,
+            "ann_vol_pct": 14.0,
+            "sharpe": 1.35,
+            "sortino": 2.13,
+            "max_dd_pct": -16.0,
+            "calmar": 1.5,
+            "ann_turnover": 19.3,
+        },
+        "benchmarks_2008_2026": {
+            "stage10_single": {
+                "cagr_pct": 20.1,
+                "ann_vol_pct": 14.5,
+                "sharpe": 1.1,
+                "sortino": 1.708,
+                "max_dd_pct": -20.0,
+                "calmar": 1.0,
+                "ann_turnover": 19.8,
+            }
+        },
+        "stage8_event_study": [],
+        "total_rebalance_events": 1,
+        "stop_loss_events_count": 0,
+        "dd_brake_events_count": 0,
+        "active_trailing_stops": {
+            "has_active_position": True,
+            "active_asset": "RSP",
+            "active_weight_pct": 50.0,
+            "entry_date": as_of_str,
+            "entry_price": 100.0,
+            "peak_price": 105.0,
+            "current_price": 100.0,
+            "stop_price": 94.5,
+            "drawdown_from_peak_pct": -4.76,
+            "distance_to_stop_pct": 5.5,
+            "stop_loss_pct": 10.0,
+            "stop_cooldown_days": 10,
+            "stop_cooldown_days_remaining": 0,
+            "dd_budget_pct": 14.5,
+            "dd_brake_trigger_pct": 12.76,
+            "dd_brake_release_pct": 8.7,
+            "dd_cooldown_days": 4,
+            "dd_brake_active": False,
+            "current_rolling_dd_pct": -1.2,
+            "reference_levels": [
+                {
+                    "symbol": sym,
+                    "current_price": 100.0,
+                    "ref_stop_price": 90.0,
+                    "model_score": 0.5,
+                    "pe50_pct_2y": 40.0,
+                    "status_note": "ok",
+                }
+                for sym in ("RSP", "GLD", "TLT", "XLE")
+            ],
+        },
+        "stop_exits": [],
+        "drift_monitor": {
+            "overall_status": "healthy",
+            "as_of_date": as_of_str,
+            "refit_cadence_note": "Daily SQLite inference; quarterly weight refit via GHA.",
+            "signals": [
+                {"key": "ic", "label": "252d IC", "value": "+0.137", "healthy_band": "> +0.01", "status": "healthy", "detail": "ok"},
+                {"key": "dsv", "label": "DSV Calib", "value": "1.22x", "healthy_band": "0.65-1.35x", "status": "healthy", "detail": "ok"},
+                {"key": "cov", "label": "|z|>3", "value": "0.6%", "healthy_band": "< 5%", "status": "healthy", "detail": "ok"},
+                {"key": "perf", "label": "2Y Sortino", "value": "1.51", "healthy_band": "> 0.5", "status": "healthy", "detail": "ok"},
+            ],
+            "per_asset_metrics": [
+                {"symbol": sym, "ic_126": 0.1, "ic_252": 0.12, "ic_full": 0.1, "dsv_ratio_252": 1.1, "dsv_status": "healthy"}
+                for sym in ("RSP", "GLD", "TLT", "XLE")
+            ],
+            "extreme_features": [],
+            "shadow_252d": {
+                "stage12_ret_pct": 12.9,
+                "stage10_ret_pct": 11.0,
+                "ew3_ret_pct": 8.0,
+                "stage12_dd_pct": -10.0,
+                "stage10_dd_pct": -12.0,
+                "ew3_dd_pct": -14.0,
+                "stops_1y": 1,
+            },
+            "series": [],
+        },
+    }
+    hist_row = {
+        "day": as_of_str,
+        "equity": 15.0,
+        "drawdown_pct": -1.2,
+        "eq_rsp": 4.0,
+        "eq_spy": 4.5,
+        "eq_6040": 3.0,
+        "eq_ew3": 3.2,
+        "eq_nostop": 14.0,
+        "w_rsp": 50.0,
+        "w_gld": 50.0,
+        "w_tlt": 0.0,
+        "w_xle": 0.0,
+        "w_cash": 0.0,
+        "gross_lev": 1.0,
+    }
+    evt_row = {
+        "date": as_of_str,
+        "trigger": "Scheduled",
+        "category": "scheduled",
+        "prev_asset": "RSP",
+        "next_asset": "RSP+GLD",
+        "prev_w": {"RSP": 100.0, "GLD": 0.0, "TLT": 0.0, "XLE": 0.0, "Cash": 0.0},
+        "next_w": {"RSP": 50.0, "GLD": 50.0, "TLT": 0.0, "XLE": 0.0, "Cash": 0.0},
+        "turnover_pct": 50.0,
+        "gross_lev": 1.0,
+        "rolling_dd_pct": -1.2,
+    }
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO model_portfolio_state
+                (id, model_version, weights_trained_at, as_of_date, last_updated_at, last_error, overview_json)
+            VALUES (1, 'stage13-rsp-pe50-trail10-hyst60-xle-pair126-cpi3acc-dsv75-v1', ?, ?, ?, NULL, ?)
+            """,
+            (as_of_str, as_of_str, f"{as_of_str}T22:15:00+00:00", json.dumps(overview)),
+        )
+        conn.execute(
+            "INSERT INTO model_portfolio_history (day, equity, drawdown_pct, row_json) VALUES (?, ?, ?, ?)",
+            (as_of_str, 15.0, -1.2, json.dumps(hist_row)),
+        )
+        conn.execute(
+            "INSERT INTO model_portfolio_events (event_date, category, event_json) VALUES (?, ?, ?)",
+            (as_of_str, "scheduled", json.dumps(evt_row)),
+        )
+        conn.executemany(
+            """
+            INSERT INTO model_portfolio_feeds
+                (source_id, label, group_name, last_date, max_age_days, live_db_symbol, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                ("yf_SPY", "S&P 500 ETF (SPY)", "Equities", as_of_str, 7, "SPY", f"{as_of_str}T22:15:00+00:00"),
+                ("db_sp500_flow", "S&P 500 Money Flow", "DB", as_of_str, 7, None, f"{as_of_str}T22:15:00+00:00"),
+                ("db_vx_futures", "VX Futures Curve", "DB", as_of_str, 7, None, f"{as_of_str}T22:15:00+00:00"),
+            ],
+        )
+
+
+def test_build_model_portfolio_from_sqlite_fresh_and_stale(tmp_path: Path):
+    clear_model_portfolio_cache()
+    as_of_str = "2026-12-23"
     as_of_dt = date.fromisoformat(as_of_str)
     live_bar_str = (as_of_dt + timedelta(days=1)).isoformat()
     fresh_today = as_of_dt + timedelta(days=2)
     stale_today = as_of_dt + timedelta(days=23)
 
     settings = _make_settings(tmp_path)
-    init_db(settings.resolved_db_path)
+    _seed_minimal_db(settings.resolved_db_path, as_of_str=as_of_str)
 
-    # Seed newer live DB bars for SPY, sp500_daily_bars, and vx_futures_bars
     with get_conn(settings.resolved_db_path) as conn:
         conn.execute(
             "INSERT INTO market_bars (symbol, interval, bar_date, open, high, low, close, volume) "
@@ -49,39 +265,14 @@ def test_build_model_portfolio_fresh_and_stale(tmp_path: Path):
             "VALUES ('2027-01-20', ?, 'UXF27', 17.5)",
             (live_bar_str,),
         )
-        conn.commit()
 
-    # Fresh evaluation (2 days after bundle as_of_date)
     fresh = build_model_portfolio_response(settings, today=fresh_today)
     assert fresh.universe == ["RSP", "GLD", "TLT", "XLE", "Cash"]
     assert fresh.as_of_date == as_of_str
     assert fresh.as_of_age_days == 2
-    assert fresh.staleness_severity in ("fresh", "warning")
-    assert fresh.metrics_2008_2026.sortino >= 1.5
-    assert len(fresh.history) > 4000
-    assert len(fresh.events) > 500
-    assert fresh.stop_loss_events_count >= 10
-    assert fresh.dd_brake_events_count >= 3
-    assert len(fresh.stop_exits) == fresh.stop_loss_events_count
+    assert fresh.staleness_severity == "fresh"
     assert fresh.allocation_gate is not None
     assert fresh.allocation_gate.rule_name == "Pair126_0.10+CPI3Acc"
-    assert fresh.allocation_gate.active_mode in ("SINGLE", "TOP2")
-    assert isinstance(fresh.allocation_gate.pair_corr_triggered, bool)
-    assert isinstance(fresh.allocation_gate.cpi_gate_triggered, bool)
-    assert len(fresh.allocation_gate.pair_symbols) == 2
-    assert fresh.drift_monitor is not None
-    assert fresh.drift_monitor.overall_status in ("healthy", "warning", "critical")
-    assert len(fresh.drift_monitor.signals) == 4
-    assert len(fresh.drift_monitor.per_asset_metrics) == 4
-    assert len(fresh.drift_monitor.series) >= 100
-    assert fresh.active_trailing_stops is not None
-    assert fresh.active_trailing_stops.stop_loss_pct == 10.0
-    assert fresh.active_trailing_stops.dd_brake_release_pct == 8.7
-    assert isinstance(fresh.active_trailing_stops.dd_brake_active, bool)
-    assert len(fresh.active_trailing_stops.reference_levels) == 4
-    assert len(fresh.asset_diagnostics) == 4
-    assert fresh.metrics_2008_2026.max_dd_pct >= -25.0
-    assert "stage10_single" in fresh.benchmarks_2008_2026
     assert abs(sum(fresh.current_weights_pct.values()) - 100.0) <= 0.2
 
     by_id = {s.source_id: s for s in fresh.data_sources}
@@ -90,7 +281,6 @@ def test_build_model_portfolio_fresh_and_stale(tmp_path: Path):
     assert by_id["db_sp500_flow"].live_db_date == live_bar_str
     assert by_id["db_vx_futures"].live_db_date == live_bar_str
 
-    # Simulated stale evaluation (23 days later)
     stale = build_model_portfolio_response(settings, today=stale_today)
     assert stale.has_stale_data is True
     assert stale.staleness_severity == "critical"
@@ -98,26 +288,53 @@ def test_build_model_portfolio_fresh_and_stale(tmp_path: Path):
     assert len(stale.stale_warnings) >= 2
 
 
+def test_pure_numpy_weights_inference():
+    pack = load_model_weights()
+    meta = pack["meta"]
+    seq_len = int(meta["ssm_seq_len"])
+    out = infer_stage13_day(
+        x_full_row=np.zeros(len(meta["full_cols"]), dtype=np.float64),
+        x_ns_row=np.zeros(len(meta["ns_cols"]), dtype=np.float64),
+        router_row=np.zeros(len(meta["router_cols"]), dtype=np.float64),
+        risk_seq=np.zeros((seq_len, len(meta["risk_cols"])), dtype=np.float64),
+        xle_row=np.zeros(len(meta["xle_cols"]), dtype=np.float64),
+        ewma_dsv_row=np.array([0.15, 0.12, 0.10], dtype=np.float64),
+        weights_pack=pack,
+    )
+    assert set(out.keys()) == {
+        "spy_score",
+        "gld_score",
+        "tlt_score",
+        "xle_score",
+        "spy_dsv",
+        "gld_dsv",
+        "tlt_dsv",
+    }
+    assert all(np.isfinite(v) for v in out.values())
+    assert out["spy_dsv"] >= 0.035
+    assert out["gld_dsv"] >= 0.035
+    assert out["tlt_dsv"] >= 0.035
+
+
 def test_model_portfolio_api_and_admin_lockdown(tmp_path: Path, monkeypatch):
     from app.routers import model_portfolio as mp_router
 
     settings = _make_settings(tmp_path, admin_api_token="secret-admin-token")
-    init_db(settings.resolved_db_path)
+    _seed_minimal_db(settings.resolved_db_path)
 
     monkeypatch.setattr(mp_router, "get_settings", lambda: settings)
     monkeypatch.setattr("app.security.get_settings", lambda: settings)
+    monkeypatch.setattr(mp_router, "sync_model_portfolio_daily", AsyncMock(return_value={"as_of_date": "2026-12-23"}))
+
     client = TestClient(app)
     resp = client.get("/api/model-portfolio/overview")
     assert resp.status_code == 200
     body = resp.json()
     assert body["model_version"] == "stage13-rsp-pe50-trail10-hyst60-xle-pair126-cpi3acc-dsv75-v1"
     assert body["allocation_gate"]["rule_name"] == "Pair126_0.10+CPI3Acc"
-    assert "drift_monitor" in body and len(body["drift_monitor"]["signals"]) == 4
-    assert "history" in body and len(body["history"]) > 4000
-    assert "events" in body and len(body["events"]) > 100
-    assert "data_sources" in body and len(body["data_sources"]) >= 20
+    assert len(body["history"]) == 1
+    assert len(body["events"]) == 1
 
-    # Public lockdown check: must reject missing or wrong token
     assert client.post("/api/model-portfolio/refresh").status_code == 403
     assert (
         client.post(
@@ -132,3 +349,46 @@ def test_model_portfolio_api_and_admin_lockdown(tmp_path: Path, monkeypatch):
     )
     assert ok.status_code == 200
     assert ok.json()["status"] == "reloaded"
+
+    # Admin-only sync logs endpoint check
+    assert client.get("/api/model-portfolio/logs").status_code == 403
+    assert (
+        client.get(
+            "/api/model-portfolio/logs",
+            headers={"X-Admin-Token": "wrong"},
+        ).status_code
+        == 403
+    )
+    with get_conn(settings.resolved_db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO model_portfolio_sync_logs (
+                started_at, finished_at, trigger, status, duration_ms,
+                as_of_date, fetched_points, new_predictions,
+                missing_features_count, missing_features_json,
+                failed_feeds_json, error_message, traceback
+            ) VALUES (
+                '2026-12-28T22:15:00+00:00', '2026-12-28T22:15:05+00:00', 'scheduled',
+                'partial', 5000, '2026-12-28', 100, 1,
+                2, '[\"feat_a\", \"feat_b\"]', '[\"fred:DTB3 (HTTP 503)\"]', NULL, NULL
+            )
+            """
+        )
+    logs_resp = client.get(
+        "/api/model-portfolio/logs?limit=5",
+        headers={"X-Admin-Token": "secret-admin-token"},
+    )
+    assert logs_resp.status_code == 200
+    logs = logs_resp.json()
+    assert len(logs) == 1
+    assert logs[0]["status"] == "partial"
+    assert logs[0]["failed_feeds"] == ["fred:DTB3 (HTTP 503)"]
+    assert logs[0]["missing_features_count"] == 2
+    assert logs[0]["missing_features"] == ["feat_a", "feat_b"]
+
+    # Overview should surface the partial sync failure inside stale_warnings & sync fields
+    ov = client.get("/api/model-portfolio/overview").json()
+    assert ov["last_sync_status"] == "partial"
+    assert ov["last_failed_feeds"] == ["fred:DTB3 (HTTP 503)"]
+    assert ov["last_missing_features_count"] == 2
+    assert any("sync completed with issues" in w.lower() for w in ov["stale_warnings"])

@@ -21,7 +21,7 @@ class LegalConfigResponse(BaseModel):
     contact_email: str = ""
 
 
-# --- News as List ---
+# --- Daily Briefing ---
 
 class Citation(BaseModel):
     url: str
@@ -814,7 +814,7 @@ class ModelPortfolioDataSourceStatus(BaseModel):
     age_days: int
     max_age_days: int
     is_stale: bool
-    source_origin: Literal["bundle_snapshot", "db_live"] = "bundle_snapshot"
+    source_origin: Literal["feed_sync", "db_live"] = "feed_sync"
     status: Literal["fresh", "stale"] = "fresh"
 
 
@@ -943,6 +943,32 @@ class ModelPortfolioDriftMonitor(BaseModel):
     series: list[ModelPortfolioDriftPoint]
 
 
+class ModelPortfolioConePoint(BaseModel):
+    day: str
+    median: float
+    lower_1s: float
+    upper_1s: float
+    lower_2s: float
+    upper_2s: float
+    unbraked_lower_1s: float | None = None
+    unbraked_upper_1s: float | None = None
+
+
+class ModelPortfolioForwardCone(BaseModel):
+    horizon_days: int = 21
+    as_of_date: str
+    basis: Literal["active_weights", "cash_dd_brake", "cash_cooldown", "cash_neutral"]
+    basis_label: str
+    ann_vol_pct: float
+    daily_drift_ann_pct: float
+    unbraked_label: str | None = None
+    unbraked_ann_vol_pct: float | None = None
+    unbraked_weights_pct: dict[str, float] | None = None
+    dd_brake_stop_equity: float
+    dd_brake_release_equity: float
+    points: list[ModelPortfolioConePoint]
+
+
 class ModelPortfolioResponse(BaseModel):
     model_name: str
     model_version: str
@@ -974,14 +1000,37 @@ class ModelPortfolioResponse(BaseModel):
     active_trailing_stops: ModelPortfolioActiveTrailingStops | None = None
     stop_exits: list[ModelPortfolioStopExit] = []
     drift_monitor: ModelPortfolioDriftMonitor | None = None
+    forward_cone: ModelPortfolioForwardCone | None = None
     has_stale_data: bool
     stale_count: int
     staleness_severity: Literal["fresh", "warning", "critical"]
     stale_warnings: list[str]
+    last_sync_status: Literal["ok", "partial", "error", "unknown"] = "unknown"
+    last_sync_at: str | None = None
+    last_sync_error: str | None = None
+    last_failed_feeds: list[str] = []
+    last_missing_features_count: int = 0
     checked_at: str
     data_sources: list[ModelPortfolioDataSourceStatus]
     history: list[ModelPortfolioHistoryPoint]
     events: list[ModelPortfolioEvent]
+
+
+class ModelPortfolioSyncLogEntry(BaseModel):
+    id: int
+    started_at: str
+    finished_at: str
+    trigger: str
+    status: Literal["ok", "partial", "error"]
+    duration_ms: int
+    as_of_date: str | None = None
+    fetched_points: int = 0
+    new_predictions: int = 0
+    missing_features_count: int = 0
+    missing_features: list[str] = []
+    failed_feeds: list[str] = []
+    error_message: str | None = None
+    traceback: str | None = None
 
 
 class ModelPortfolioRefreshResponse(BaseModel):

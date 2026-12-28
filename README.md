@@ -6,7 +6,7 @@
 
 ## Features
 
-### 1. News as List
+### 1. Daily Briefing
 - Scheduled international news briefings powered by OpenRouter `web_search` and `prompts/news.prompt` (`[DATE]` / `[TODAY]` lookback window, defaulting to `t-1` through `t`).
 - Pinned single model and wall-clock cadence via `config/news.yaml`.
 - Multi-edition archive preserving same-day briefings alongside clickable source citations.

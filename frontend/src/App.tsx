@@ -48,7 +48,7 @@ type TabId =
   | "conspiracy";
 
 const TABS: Array<{ id: TabId; label: string; icon: typeof Newspaper }> = [
-  { id: "news", label: "News as List", icon: Newspaper },
+  { id: "news", label: "Daily Briefing", icon: Newspaper },
   { id: "heatmap", label: "News Heatmap", icon: Flame },
   { id: "sp500", label: "S&P 500 Flow", icon: BarChart3 },
   { id: "indices", label: "Indices", icon: CandlestickChart },

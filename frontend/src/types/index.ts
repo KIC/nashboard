@@ -16,7 +16,7 @@ export interface LegalConfigResponse {
   contact_email: string;
 }
 
-// --- News as List ---
+// --- Daily Briefing ---
 
 export interface Citation {
   url: string;
@@ -793,7 +793,7 @@ export interface ModelPortfolioDataSourceStatus {
   age_days: number;
   max_age_days: number;
   is_stale: boolean;
-  source_origin: "bundle_snapshot" | "db_live";
+  source_origin: "feed_sync" | "db_live";
   status: "fresh" | "stale";
 }
 
@@ -941,6 +941,32 @@ export interface ModelPortfolioDriftMonitor {
   series: ModelPortfolioDriftPoint[];
 }
 
+export interface ModelPortfolioConePoint {
+  day: string;
+  median: number;
+  lower_1s: number;
+  upper_1s: number;
+  lower_2s: number;
+  upper_2s: number;
+  unbraked_lower_1s: number | null;
+  unbraked_upper_1s: number | null;
+}
+
+export interface ModelPortfolioForwardCone {
+  horizon_days: number;
+  as_of_date: string;
+  basis: "active_weights" | "cash_dd_brake" | "cash_cooldown" | "cash_neutral";
+  basis_label: string;
+  ann_vol_pct: number;
+  daily_drift_ann_pct: number;
+  unbraked_label: string | null;
+  unbraked_ann_vol_pct: number | null;
+  unbraked_weights_pct: Record<string, number> | null;
+  dd_brake_stop_equity: number;
+  dd_brake_release_equity: number;
+  points: ModelPortfolioConePoint[];
+}
+
 export interface ModelPortfolioResponse {
   model_name: string;
   model_version: string;
@@ -972,10 +998,16 @@ export interface ModelPortfolioResponse {
   active_trailing_stops: ModelPortfolioActiveTrailingStops | null;
   stop_exits: ModelPortfolioStopExit[];
   drift_monitor?: ModelPortfolioDriftMonitor | null;
+  forward_cone?: ModelPortfolioForwardCone | null;
   has_stale_data: boolean;
   stale_count: number;
   staleness_severity: "fresh" | "warning" | "critical";
   stale_warnings: string[];
+  last_sync_status?: "ok" | "partial" | "error" | "unknown";
+  last_sync_at?: string | null;
+  last_sync_error?: string | null;
+  last_failed_feeds?: string[];
+  last_missing_features_count?: number;
   checked_at: string;
   data_sources: ModelPortfolioDataSourceStatus[];
   history: ModelPortfolioHistoryPoint[];
