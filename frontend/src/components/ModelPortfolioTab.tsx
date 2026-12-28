@@ -1055,52 +1055,44 @@ export default function ModelPortfolioTab() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              Model Portfolio
-            </h1>
-            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-              RSP · GLD · TLT · XLE · Cash
-            </span>
-            {data.allocation_gate && (
-              <span
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                  data.allocation_gate.active_mode === "TOP2"
-                    ? "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                    : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                }`}
-              >
-                Gate: {data.allocation_gate.active_mode}
-              </span>
-            )}
-            <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-              Trail -10% Stop Active
-            </span>
-            <span className="rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-2.5 py-0.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
-              {data.model_version}
-            </span>
-          </div>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            {data.rebalance_rule}. Equal-weight S&amp;P 500 (RSP) version for simple 3-ETF execution.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] px-3 py-1.5">
-            <Clock className="h-3.5 w-3.5 text-sky-500" />
+      <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            Model Portfolio
+          </h1>
+          <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
+            <Clock className="h-3 w-3 text-sky-500" />
             <span>
               Valid as of <strong className="font-mono">{data.valid_from_date}</strong>
             </span>
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] px-3 py-1.5">
-            <Database className="h-3.5 w-3.5 text-slate-400" />
+          <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-300">
+            <Database className="h-3 w-3 text-slate-400" />
             <span>
               Next sched: <strong className="font-mono">{data.next_scheduled_rebalance}</strong>
             </span>
           </span>
+          {data.allocation_gate && (
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                data.allocation_gate.active_mode === "TOP2"
+                  ? "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                  : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+              }`}
+            >
+              Gate: {data.allocation_gate.active_mode}
+            </span>
+          )}
+          <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+            Trail -10% Stop Active
+          </span>
+          <span className="rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-2.5 py-0.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+            {data.model_version}
+          </span>
         </div>
+        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+          {data.rebalance_rule}. Equal-weight S&amp;P 500 (RSP) version for simple 3-ETF execution.
+        </p>
       </div>
 
       {/* Prominent Educational / Legal Disclaimer */}
