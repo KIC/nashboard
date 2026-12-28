@@ -759,7 +759,7 @@ def build_dataset() -> dict[str, Any]:
 
     summary = {k: len(v) for k, v in block_map.items()}
     print(f"[FEAT] Built {X_all.shape[1]} features across {len(blocks)} blocks: {summary}")
-    return {
+    ds = {
         "grid": grid,
         "prices": px_df,
         "returns": ret_df,
@@ -773,6 +773,17 @@ def build_dataset() -> dict[str, Any]:
         "yf_tr": yf_tr_df,
         "yf_px": yf_px_df,
     }
+
+    # --- 11. CAUSAL GRANGER LEAD-LAG & NOWCAST BLOCK (matches production feature_dataset.pkl) ---
+    from granger import build_causal_granger_features
+
+    b_granger = build_causal_granger_features(ds)
+    blocks["granger"] = b_granger
+    block_map["granger"] = list(b_granger.columns)
+    X_all = pd.concat([X_all, b_granger], axis=1).replace([np.inf, -np.inf], np.nan)
+    ds["features"] = X_all
+    print(f"[FEAT] Final feature count with granger block: {X_all.shape[1]} across {len(blocks)} blocks")
+    return ds
 
 
 if __name__ == "__main__":
