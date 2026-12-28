@@ -40,16 +40,18 @@ from app.services.indices import (
     _build_history_response,
     _ichimoku_warmup_days,
     _normalize_interval,
+    _resolve_pe50_bars,
 )
 from app.services.market_store import (
+    _row_to_bar,
     _safe_float,
     compute_period_start_date,
     get_incremental_bars,
+    get_loop_lock,
     load_recent_market_bars,
     needs_recent_delta_sync,
     normalize_period,
 )
-from app.services.perm_entropy import PE_HISTORY_BARS_NEEDED
 from app.services.scheduler import is_run_stale_for_schedule
 
 logger = logging.getLogger("nashboard.sp500")
@@ -89,7 +91,6 @@ SP500_HISTORY_ALIASES: dict[str, str] = {
 }
 _YEARS_RE = re.compile(r"^(\d+)y$")
 
-_SYNC_LOCKS: dict[int, asyncio.Lock] = {}
 _SYNC_IN_PROGRESS: bool = False
 _CACHE_LOCK = threading.Lock()
 _RANKED_CACHE: dict[
@@ -136,12 +137,7 @@ def _sync_data_version(sync_status: Sp500SyncStatus) -> tuple[Any, ...]:
 
 
 def _get_sync_lock() -> asyncio.Lock:
-    loop_id = id(asyncio.get_running_loop())
-    lock = _SYNC_LOCKS.get(loop_id)
-    if lock is None:
-        lock = asyncio.Lock()
-        _SYNC_LOCKS[loop_id] = lock
-    return lock
+    return get_loop_lock("sp500_sync")
 
 
 def normalize_sp500_timeframe(timeframe: str) -> tuple[str, int]:
@@ -1928,17 +1924,7 @@ def _load_sp500_stock_bars_sync(
         "name": str(const["name"]),
         "sector": str(const["sector"]),
     }
-    raw_bars = [
-        {
-            "time": r["bar_date"],
-            "open": float(r["open"]),
-            "high": float(r["high"]),
-            "low": float(r["low"]),
-            "close": float(r["close"]),
-            "volume": float(r["volume"]),
-        }
-        for r in rows
-    ]
+    raw_bars = [_row_to_bar(r) for r in rows]
     return meta, raw_bars
 
 
@@ -1958,17 +1944,7 @@ def _load_recent_sp500_daily_bars_sync(
             """,
             (canonical_symbol, limit),
         ).fetchall()
-    return [
-        {
-            "time": r["bar_date"],
-            "open": float(r["open"]),
-            "high": float(r["high"]),
-            "low": float(r["low"]),
-            "close": float(r["close"]),
-            "volume": float(r["volume"]),
-        }
-        for r in reversed(rows)
-    ]
+    return [_row_to_bar(r) for r in reversed(rows)]
 
 
 async def get_sp500_stock_history(
@@ -2013,23 +1989,11 @@ async def get_sp500_stock_history(
         if norm_interval == "1d":
             daily_source_bars = raw_bars
 
-    pe50_bars: list[dict[str, Any]] | None = None
-    if daily_source_bars and len(daily_source_bars) >= PE_HISTORY_BARS_NEEDED:
-        pe50_bars = daily_source_bars
-    else:
-        recent_daily = await asyncio.to_thread(
-            _load_recent_sp500_daily_bars_sync, db_path, meta["symbol"], 600
-        )
-        if not recent_daily:
-            recent_daily = await asyncio.to_thread(
-                load_recent_market_bars, db_path, meta["symbol"], "1d", 600
-            )
-        if recent_daily and (
-            norm_interval != "1d" or len(recent_daily) >= len(daily_source_bars or [])
-        ):
-            pe50_bars = recent_daily
-        elif daily_source_bars:
-            pe50_bars = daily_source_bars
+    async def _fallback_stock_daily() -> list[dict[str, Any]] | None:
+        recent = await asyncio.to_thread(_load_recent_sp500_daily_bars_sync, db_path, meta["symbol"], 600)
+        return recent or await asyncio.to_thread(load_recent_market_bars, db_path, meta["symbol"], "1d", 600)
+
+    pe50_bars = await _resolve_pe50_bars(daily_source_bars, norm_interval, _fallback_stock_daily)
 
     return _build_history_response(
         raw_bars or [],
@@ -2100,19 +2064,11 @@ async def get_sp500_sector_etf_history(
         extra_warmup_days=extra_warmup_days,
     )
 
-    pe50_bars: list[dict[str, Any]] | None = None
-    if norm_interval == "1d" and raw_bars and len(raw_bars) >= PE_HISTORY_BARS_NEEDED:
-        pe50_bars = raw_bars
-    else:
-        recent_daily = await asyncio.to_thread(
-            load_recent_market_bars,
-            settings.resolved_db_path,
-            etf_symbol,
-            "1d",
-            600,
-        )
-        if recent_daily and (norm_interval != "1d" or len(recent_daily) >= len(raw_bars or [])):
-            pe50_bars = recent_daily
+    pe50_bars = await _resolve_pe50_bars(
+        raw_bars if norm_interval == "1d" else None,
+        norm_interval,
+        lambda: asyncio.to_thread(load_recent_market_bars, settings.resolved_db_path, etf_symbol, "1d", 600),
+    )
 
     return _build_history_response(
         raw_bars or [],

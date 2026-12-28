@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import calendar
 import csv
 import datetime as dt
 import gzip
@@ -56,10 +55,10 @@ from app.services.model_portfolio_np import (
     load_model_weights,
     rolling_price_perm_entropy_np,
 )
+from app.services.volatility import _third_friday, vx_expiry_candidates
 
 logger = logging.getLogger("nashboard.model_portfolio_daily")
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
 KALMAN_OOS_HIST_PATH = (
     Path(__file__).resolve().parent.parent / "assets" / "kalman_oos_history.csv.gz"
 )
@@ -169,15 +168,42 @@ def _pct_rank(s: pd.Series, win: int = 252, min_p: int = 63) -> pd.Series:
     return s.rolling(win, min_periods=min_p).rank(pct=True)
 
 
-def _third_friday(year: int, month: int) -> dt.date:
-    cal = calendar.monthcalendar(year, month)
-    fridays = [w[calendar.FRIDAY] for w in cal if w[calendar.FRIDAY] != 0]
-    return dt.date(year, month, fridays[2])
-
-
 def _vix_expiry(year: int, month: int) -> dt.date:
-    ny, nm = (year + 1, 1) if month == 12 else (year, month + 1)
-    return _third_friday(ny, nm) - dt.timedelta(days=30)
+    return vx_expiry_candidates(year, month)[0]
+
+
+def _fetch_csv_series_delta(
+    client: httpx.Client,
+    url: str,
+    source_id: str,
+    *,
+    full_history: bool = False,
+    delta_days: int = 180,
+    match_col: str | None = None,
+) -> tuple[str | None, list[tuple[str, str, float]]]:
+    try:
+        r = client.get(url, timeout=25.0)
+        if r.status_code != 200 or not r.text.strip():
+            return f"{source_id} (HTTP {r.status_code})", []
+        df = pd.read_csv(io.StringIO(r.text))
+        if df.shape[1] < 2:
+            return f"{source_id} (malformed CSV)", []
+        val_col = df.columns[1]
+        if match_col is not None:
+            close_cols = [c for c in df.columns if "close" in c.lower() or c.lower() == match_col.lower()]
+            val_col = close_cols[0] if close_cols else df.columns[-1]
+        dates = pd.to_datetime(df[df.columns[0]], errors="coerce")
+        vals = pd.to_numeric(df[val_col], errors="coerce")
+        cutoff = pd.Timestamp("1990-01-01") if full_history else pd.Timestamp.now() - pd.Timedelta(days=delta_days)
+        rows: list[tuple[str, str, float]] = [
+            (source_id, d.strftime("%Y-%m-%d"), float(v))
+            for d, v in zip(dates, vals, strict=True)
+            if pd.notna(d) and d >= cutoff and pd.notna(v) and math.isfinite(float(v))
+        ]
+        return None, rows
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("CSV fetch failed for %s: %s", source_id, exc)
+        return f"{source_id} ({str(exc)[:80]})", []
 
 
 def _fetch_fred_delta(
@@ -186,25 +212,13 @@ def _fetch_fred_delta(
     *,
     full_history: bool = False,
 ) -> tuple[str | None, list[tuple[str, str, float]]]:
-    url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}"
-    try:
-        r = client.get(url, timeout=25.0)
-        if r.status_code != 200 or not r.text.strip():
-            return f"fred:{sid} (HTTP {r.status_code})", []
-        df = pd.read_csv(io.StringIO(r.text))
-        if df.shape[1] < 2:
-            return f"fred:{sid} (malformed CSV)", []
-        dates = pd.to_datetime(df[df.columns[0]], errors="coerce")
-        vals = pd.to_numeric(df[df.columns[1]], errors="coerce")
-        cutoff = pd.Timestamp("1990-01-01") if full_history else pd.Timestamp.now() - pd.Timedelta(days=180)
-        rows: list[tuple[str, str, float]] = []
-        for d, v in zip(dates, vals, strict=True):
-            if pd.notna(d) and d >= cutoff and pd.notna(v) and math.isfinite(float(v)):
-                rows.append((f"fred:{sid}", d.strftime("%Y-%m-%d"), float(v)))
-        return None, rows
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("FRED fetch failed for %s: %s", sid, exc)
-        return f"fred:{sid} ({str(exc)[:80]})", []
+    return _fetch_csv_series_delta(
+        client,
+        f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}",
+        f"fred:{sid}",
+        full_history=full_history,
+        delta_days=180,
+    )
 
 
 def _fetch_cboe_delta(
@@ -213,27 +227,14 @@ def _fetch_cboe_delta(
     *,
     full_history: bool = False,
 ) -> tuple[str | None, list[tuple[str, str, float]]]:
-    url = f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{sym}_History.csv"
-    try:
-        r = client.get(url, timeout=25.0)
-        if r.status_code != 200 or not r.text.strip():
-            return f"cboe:{sym} (HTTP {r.status_code})", []
-        df = pd.read_csv(io.StringIO(r.text))
-        if df.shape[1] < 2:
-            return f"cboe:{sym} (malformed CSV)", []
-        close_cols = [c for c in df.columns if "close" in c.lower() or c.lower() == sym.lower()]
-        val_col = close_cols[0] if close_cols else df.columns[-1]
-        dates = pd.to_datetime(df[df.columns[0]], errors="coerce")
-        vals = pd.to_numeric(df[val_col], errors="coerce")
-        cutoff = pd.Timestamp("1990-01-01") if full_history else pd.Timestamp.now() - pd.Timedelta(days=90)
-        rows: list[tuple[str, str, float]] = []
-        for d, v in zip(dates, vals, strict=True):
-            if pd.notna(d) and d >= cutoff and pd.notna(v) and math.isfinite(float(v)):
-                rows.append((f"cboe:{sym}", d.strftime("%Y-%m-%d"), float(v)))
-        return None, rows
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("CBOE fetch failed for %s: %s", sym, exc)
-        return f"cboe:{sym} ({str(exc)[:80]})", []
+    return _fetch_csv_series_delta(
+        client,
+        f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{sym}_History.csv",
+        f"cboe:{sym}",
+        full_history=full_history,
+        delta_days=90,
+        match_col=sym,
+    )
 
 
 def _fetch_dix_delta(
@@ -431,13 +432,17 @@ def _load_raw_series_map(db_path: Path) -> dict[str, pd.Series]:
     return out
 
 
-def _align_fred_pit(series: pd.Series | None, sid: str, grid: pd.DatetimeIndex) -> pd.Series:
+def _align_pit(series: pd.Series | None, lag_days: int, grid: pd.DatetimeIndex) -> pd.Series:
     if series is None or series.empty:
         return pd.Series(np.nan, index=grid, dtype=float)
     s = series.copy()
-    lag = FRED_LAG_DAYS.get(sid, 45)
-    s.index = s.index + pd.Timedelta(days=lag)
+    s.index = s.index + pd.Timedelta(days=lag_days)
+    s = s[~s.index.duplicated(keep="last")].sort_index()
     return s.reindex(grid.union(s.index)).sort_index().ffill().reindex(grid)
+
+
+def _align_fred_pit(series: pd.Series | None, sid: str, grid: pd.DatetimeIndex) -> pd.Series:
+    return _align_pit(series, FRED_LAG_DAYS.get(sid, 45), grid)
 
 
 def _load_vx_features_from_db(db_path: Path, grid: pd.DatetimeIndex) -> pd.DataFrame:
@@ -884,19 +889,10 @@ def _build_live_feature_frame(
     b_macro["corp_profits_6m"] = fred_df["corp_profits"].pct_change(126, fill_method=None).clip(-0.6, 1.0)
 
     # Shiller PIT-lagged S&P 500 earnings / CAPE / ERP (from SQLite model_portfolio_raw_series)
-    def _align_shiller(sid: str, lag_days: int) -> pd.Series:
-        s = raw_map.get(sid)
-        if s is None or s.empty:
-            return pd.Series(np.nan, index=grid, dtype=float)
-        sc = s.copy()
-        sc.index = sc.index + pd.Timedelta(days=lag_days)
-        sc = sc[~sc.index.duplicated(keep="last")].sort_index()
-        return sc.reindex(grid.union(sc.index)).sort_index().ffill().reindex(grid)
-
-    sh_eps = _align_shiller("misc:shiller_earnings", 90)
-    sh_div = _align_shiller("misc:shiller_dividend", 60)
-    sh_cape = _align_shiller("misc:shiller_pe10", 90)
-    sh_reps = _align_shiller("misc:shiller_real_earnings", 90)
+    sh_eps = _align_pit(raw_map.get("misc:shiller_earnings"), 90, grid)
+    sh_div = _align_pit(raw_map.get("misc:shiller_dividend"), 60, grid)
+    sh_cape = _align_pit(raw_map.get("misc:shiller_pe10"), 90, grid)
+    sh_reps = _align_pit(raw_map.get("misc:shiller_real_earnings"), 90, grid)
     b_macro["earn_eps_yoy"] = sh_eps.pct_change(252, fill_method=None).clip(-1.0, 2.0)
     b_macro["earn_eps_6m"] = sh_eps.pct_change(126, fill_method=None).clip(-0.8, 1.5)
     b_macro["earn_eps_accel"] = b_macro["earn_eps_6m"] - b_macro["earn_eps_yoy"] / 2.0
@@ -1196,41 +1192,30 @@ def _build_live_feature_frame(
         gr["gr_sloos_lead_9m"] = feats["sloos"].shift(189)
 
     # Growth, inflation & liquidity-stress composites (exact granger.py formulas)
-    g_parts = []
-    for col, sgn in [
+    def _weighted_z_impulse(specs: list[tuple[str, float]]) -> pd.Series:
+        parts = []
+        for col, sgn in specs:
+            if col in feats:
+                sd = feats[col].rolling(504, min_periods=63).std().replace(0.0, np.nan)
+                z = (feats[col] - feats[col].rolling(504, min_periods=63).mean()) / sd
+                parts.append(z.clip(-3, 3) * sgn)
+        return pd.concat(parts, axis=1).mean(axis=1) if parts else pd.Series(np.nan, index=grid)
+
+    gr["gr_growth_impulse"] = _weighted_z_impulse([
         ("pmi_proxy_comp", 1.0), ("pmi_proxy_chg_3m", 1.0), ("icsa_yoy", -1.0),
         ("cu_au_z252", 1.0), ("lumber_gld_z252", 1.0), ("sec_xly_xlp_z252", 1.0),
         ("hy_oas_z252", -1.0),
-    ]:
-        if col in feats:
-            sd = feats[col].rolling(504, min_periods=63).std().replace(0.0, np.nan)
-            z = (feats[col] - feats[col].rolling(504, min_periods=63).mean()) / sd
-            g_parts.append(z.clip(-3, 3) * sgn)
-    gr["gr_growth_impulse"] = pd.concat(g_parts, axis=1).mean(axis=1) if g_parts else np.nan
+    ])
     gr["gr_growth_impulse_chg63"] = gr["gr_growth_impulse"].diff(63)
-
-    i_parts = []
-    for col, sgn in [
+    gr["gr_inflation_impulse"] = _weighted_z_impulse([
         ("cpi_accel_6m", 1.0), ("be10y_chg_63", 1.0), ("oil_ret_126", 1.0),
         ("dxy_ret_63", -0.5), ("y10y_chg_63", 0.5),
-    ]:
-        if col in feats:
-            sd = feats[col].rolling(504, min_periods=63).std().replace(0.0, np.nan)
-            z = (feats[col] - feats[col].rolling(504, min_periods=63).mean()) / sd
-            i_parts.append(z.clip(-3, 3) * sgn)
-    gr["gr_inflation_impulse"] = pd.concat(i_parts, axis=1).mean(axis=1) if i_parts else np.nan
+    ])
     gr["gr_inflation_impulse_chg63"] = gr["gr_inflation_impulse"].diff(63)
-
-    l_parts = []
-    for col, sgn in [
+    gr["gr_liq_stress_composite"] = _weighted_z_impulse([
         ("net_liq_z252", 1.0), ("nfci", -1.0), ("hy_oas_z252", -1.0),
         ("flow_vwap_breadth_z252", 1.0), ("vix_term_3m_1m", 1.0), ("vvix_z252", -0.5),
-    ]:
-        if col in feats:
-            sd = feats[col].rolling(504, min_periods=63).std().replace(0.0, np.nan)
-            z = (feats[col] - feats[col].rolling(504, min_periods=63).mean()) / sd
-            l_parts.append(z.clip(-3, 3) * sgn)
-    gr["gr_liq_stress_composite"] = pd.concat(l_parts, axis=1).mean(axis=1) if l_parts else np.nan
+    ])
 
     # Expanding pure-NumPy Ridge 2-stage macro nowcasts (monthly -> ffill daily)
     m_dates = grid.to_series().resample("ME").last().dropna()

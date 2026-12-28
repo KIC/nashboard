@@ -654,59 +654,82 @@ def _run_purged_oos_validation(
     if len(r_ls) < 20:
         return None, [], None, []
 
-    ls_sh, ls_ret, ls_dd = _compute_sharpe_ann_maxdd(r_ls)
-    ls_so = _compute_sortino(r_ls)
-    _, lo_ret, _ = _compute_sharpe_ann_maxdd(r_lo)
-    lo_so = _compute_sortino(r_lo)
-    _, bench_ret, _ = _compute_sharpe_ann_maxdd(r_bench)
-    flow_sh, _, _ = _compute_sharpe_ann_maxdd(r_flow)
-    price_sh, _, _ = _compute_sharpe_ann_maxdd(r_price)
+    def _build_validation_stats(
+        ls: pd.Series,
+        lo: pd.Series,
+        bm: pd.Series,
+        fl: pd.Series,
+        px: pd.Series,
+        extra: dict[str, Any] | None = None,
+    ) -> SectorRotationValidationStats:
+        sh, ret, dd = _compute_sharpe_ann_maxdd(ls)
+        so = _compute_sortino(ls)
+        _, lo_ret, _ = _compute_sharpe_ann_maxdd(lo)
+        lo_so = _compute_sortino(lo)
+        _, bm_ret, _ = _compute_sharpe_ann_maxdd(bm)
+        fl_sh, _, _ = _compute_sharpe_ann_maxdd(fl)
+        px_sh, _, _ = _compute_sharpe_ann_maxdd(px)
+        ex = lo - bm.reindex(lo.index).fillna(0.0)
+        ex_sd = float(ex.std(ddof=1))
+        lo_ir = float((ex.mean() / ex_sd) * math.sqrt(252.0)) if ex_sd > 1e-12 else 0.0
+        rec = ls[ls.index.year >= 2020]
+        rec_sh = _compute_sharpe_ann_maxdd(rec)[0] if len(rec) >= 60 else None
+        rec_so = _compute_sortino(rec) if len(rec) >= 60 else None
+        return SectorRotationValidationStats(
+            oos_start_date=ls.index[0].strftime("%Y-%m-%d"),
+            oos_end_date=ls.index[-1].strftime("%Y-%m-%d"),
+            oos_years=round(len(ls) / 252.0, 1),
+            mean_rank_ic=round(mean_ic, 4),
+            ic_t_stat=round(ic_t, 2),
+            ls_top3_net_sharpe=round(sh, 2),
+            ls_top3_net_sortino=round(so, 2),
+            ls_top3_ann_ret_pct=round(ret, 2),
+            ls_top3_max_dd_pct=round(dd, 1),
+            ls_sharpe_recent=round(rec_sh, 2) if rec_sh is not None else None,
+            ls_sortino_recent=round(rec_so, 2) if rec_so is not None else None,
+            lo_top3_info_ratio=round(lo_ir, 2),
+            lo_top3_sortino=round(lo_so, 2),
+            lo_top3_ann_ret_pct=round(lo_ret, 2),
+            ew_bench_ann_ret_pct=round(bm_ret, 2),
+            price_only_ls_sharpe=round(px_sh, 2),
+            flow_only_ls_sharpe=round(fl_sh, 2),
+            **(extra or {}),
+        )
 
-    ex = r_lo - r_bench.reindex(r_lo.index).fillna(0.0)
-    ex_sd = float(ex.std(ddof=1))
-    lo_ir = float((ex.mean() / ex_sd) * math.sqrt(252.0)) if ex_sd > 1e-12 else 0.0
+    def _sample_idx(length: int) -> list[int]:
+        idx = list(range(0, length, 5))
+        if idx and idx[-1] != length - 1:
+            idx.append(length - 1)
+        return idx
 
-    r_recent = r_ls[r_ls.index.year >= 2020]
-    recent_sh = _compute_sharpe_ann_maxdd(r_recent)[0] if len(r_recent) >= 60 else None
-    recent_so = _compute_sortino(r_recent) if len(r_recent) >= 60 else None
+    def _sample_curve(
+        eq_ls_s: pd.Series,
+        eq_lo_s: pd.Series,
+        eq_bm_s: pd.Series,
+        eq_ls_k: pd.Series | None = None,
+        eq_lo_k: pd.Series | None = None,
+    ) -> tuple[list[int], list[SectorRotationBacktestPoint]]:
+        idx = _sample_idx(len(eq_ls_s))
+        pts = [
+            SectorRotationBacktestPoint(
+                day=eq_ls_s.index[i].strftime("%Y-%m-%d"),
+                ls_equity=round(float(eq_ls_s.iloc[i]), 4),
+                lo_top3_equity=round(float(eq_lo_s.iloc[i]), 4),
+                ew_bench_equity=round(float(eq_bm_s.iloc[i]), 4),
+                ls_equity_kalman=round(float(eq_ls_k.iloc[i]), 4) if eq_ls_k is not None else None,
+                lo_top3_equity_kalman=round(float(eq_lo_k.iloc[i]), 4) if eq_lo_k is not None else None,
+            )
+            for i in idx
+        ]
+        return idx, pts
 
-    stats = SectorRotationValidationStats(
-        oos_start_date=r_ls.index[0].strftime("%Y-%m-%d"),
-        oos_end_date=r_ls.index[-1].strftime("%Y-%m-%d"),
-        oos_years=round(len(r_ls) / 252.0, 1),
-        mean_rank_ic=round(mean_ic, 4),
-        ic_t_stat=round(ic_t, 2),
-        ls_top3_net_sharpe=round(ls_sh, 2),
-        ls_top3_net_sortino=round(ls_so, 2),
-        ls_top3_ann_ret_pct=round(ls_ret, 2),
-        ls_top3_max_dd_pct=round(ls_dd, 1),
-        ls_sharpe_recent=round(recent_sh, 2) if recent_sh is not None else None,
-        ls_sortino_recent=round(recent_so, 2) if recent_so is not None else None,
-        lo_top3_info_ratio=round(lo_ir, 2),
-        lo_top3_sortino=round(lo_so, 2),
-        lo_top3_ann_ret_pct=round(lo_ret, 2),
-        ew_bench_ann_ret_pct=round(bench_ret, 2),
-        price_only_ls_sharpe=round(price_sh, 2),
-        flow_only_ls_sharpe=round(flow_sh, 2),
-    )
+    stats = _build_validation_stats(r_ls, r_lo, r_bench, r_flow, r_price)
 
     # Weekly-sampled cumulative equity curves for lightweight UI plotting
     eq_ls = (1.0 + r_ls).cumprod()
     eq_lo = (1.0 + r_lo).cumprod().reindex(eq_ls.index).ffill().fillna(1.0)
     eq_bm = (1.0 + r_bench).cumprod().reindex(eq_ls.index).ffill().fillna(1.0)
-    sample_idx = list(range(0, len(eq_ls), 5))
-    if sample_idx and sample_idx[-1] != len(eq_ls) - 1:
-        sample_idx.append(len(eq_ls) - 1)
-
-    curve = [
-        SectorRotationBacktestPoint(
-            day=eq_ls.index[i].strftime("%Y-%m-%d"),
-            ls_equity=round(float(eq_ls.iloc[i]), 4),
-            lo_top3_equity=round(float(eq_lo.iloc[i]), 4),
-            ew_bench_equity=round(float(eq_bm.iloc[i]), 4),
-        )
-        for i in sample_idx
-    ]
+    sample_idx, curve = _sample_curve(eq_ls, eq_lo, eq_bm)
 
     # Strictly purged expanding-window OOS InvVol + DispScale validation (2008-2026)
     validation_sized: SectorRotationValidationStats | None = None
@@ -749,20 +772,6 @@ def _run_purged_oos_validation(
                 long_only=True, cost_bps=5.0, eval_start=eval_start_dt,
             )
             if len(r_ls_sz) >= 60 and len(r_ls_ew_ref) >= 60:
-                sz_sh, sz_ret, sz_dd = _compute_sharpe_ann_maxdd(r_ls_sz)
-                sz_so = _compute_sortino(r_ls_sz)
-                _, sz_lo_ret, _ = _compute_sharpe_ann_maxdd(r_lo_sz)
-                sz_lo_so = _compute_sortino(r_lo_sz)
-                _, sz_bm_ret, _ = _compute_sharpe_ann_maxdd(r_bm_sz)
-                sz_fl_sh, _, _ = _compute_sharpe_ann_maxdd(r_fl_sz)
-                sz_px_sh, _, _ = _compute_sharpe_ann_maxdd(r_px_sz)
-                ex_sz = r_lo_sz - r_bm_sz.reindex(r_lo_sz.index).fillna(0.0)
-                ex_sz_sd = float(ex_sz.std(ddof=1))
-                sz_lo_ir = float((ex_sz.mean() / ex_sz_sd) * math.sqrt(252.0)) if ex_sz_sd > 1e-12 else 0.0
-                r_sz_rec = r_ls_sz[r_ls_sz.index.year >= 2020]
-                sz_rec_sh = _compute_sharpe_ann_maxdd(r_sz_rec)[0] if len(r_sz_rec) >= 60 else None
-                sz_rec_so = _compute_sortino(r_sz_rec) if len(r_sz_rec) >= 60 else None
-
                 ref_sh, _, ref_dd = _compute_sharpe_ann_maxdd(r_ls_ew_ref)
                 ref_so = _compute_sortino(r_ls_ew_ref)
                 ref_lo_so = _compute_sortino(r_lo_ew_ref)
@@ -770,30 +779,16 @@ def _run_purged_oos_validation(
                 ref_rec_sh = _compute_sharpe_ann_maxdd(r_ref_rec)[0] if len(r_ref_rec) >= 60 else None
                 ref_rec_so = _compute_sortino(r_ref_rec) if len(r_ref_rec) >= 60 else None
 
-                validation_sized = SectorRotationValidationStats(
-                    oos_start_date=r_ls_sz.index[0].strftime("%Y-%m-%d"),
-                    oos_end_date=r_ls_sz.index[-1].strftime("%Y-%m-%d"),
-                    oos_years=round(len(r_ls_sz) / 252.0, 1),
-                    mean_rank_ic=round(mean_ic, 4),
-                    ic_t_stat=round(ic_t, 2),
-                    ls_top3_net_sharpe=round(sz_sh, 2),
-                    ls_top3_net_sortino=round(sz_so, 2),
-                    ls_top3_ann_ret_pct=round(sz_ret, 2),
-                    ls_top3_max_dd_pct=round(sz_dd, 1),
-                    ls_sharpe_recent=round(sz_rec_sh, 2) if sz_rec_sh is not None else None,
-                    ls_sortino_recent=round(sz_rec_so, 2) if sz_rec_so is not None else None,
-                    lo_top3_info_ratio=round(sz_lo_ir, 2),
-                    lo_top3_sortino=round(sz_lo_so, 2),
-                    lo_top3_ann_ret_pct=round(sz_lo_ret, 2),
-                    ew_bench_ann_ret_pct=round(sz_bm_ret, 2),
-                    price_only_ls_sharpe=round(sz_px_sh, 2),
-                    flow_only_ls_sharpe=round(sz_fl_sh, 2),
-                    compare_ls_sharpe=round(ref_sh, 2),
-                    compare_ls_sortino=round(ref_so, 2),
-                    compare_lo_sortino=round(ref_lo_so, 2),
-                    compare_max_dd_pct=round(ref_dd, 1),
-                    compare_ls_sharpe_recent=round(ref_rec_sh, 2) if ref_rec_sh is not None else None,
-                    compare_ls_sortino_recent=round(ref_rec_so, 2) if ref_rec_so is not None else None,
+                validation_sized = _build_validation_stats(
+                    r_ls_sz, r_lo_sz, r_bm_sz, r_fl_sz, r_px_sz,
+                    extra={
+                        "compare_ls_sharpe": round(ref_sh, 2),
+                        "compare_ls_sortino": round(ref_so, 2),
+                        "compare_lo_sortino": round(ref_lo_so, 2),
+                        "compare_max_dd_pct": round(ref_dd, 1),
+                        "compare_ls_sharpe_recent": round(ref_rec_sh, 2) if ref_rec_sh is not None else None,
+                        "compare_ls_sortino_recent": round(ref_rec_so, 2) if ref_rec_so is not None else None,
+                    },
                 )
 
                 eq_ls_s = (1.0 + r_ls_sz).cumprod()
@@ -821,20 +816,9 @@ def _run_purged_oos_validation(
                         if np.isfinite(kv_lo):
                             pt.lo_top3_equity_kalman = round(float(kv_lo), 4)
 
-                s_idx = list(range(0, len(eq_ls_s), 5))
-                if s_idx and s_idx[-1] != len(eq_ls_s) - 1:
-                    s_idx.append(len(eq_ls_s) - 1)
-                curve_sized = [
-                    SectorRotationBacktestPoint(
-                        day=eq_ls_s.index[i].strftime("%Y-%m-%d"),
-                        ls_equity=round(float(eq_ls_ew_ref.iloc[i]), 4),
-                        lo_top3_equity=round(float(eq_lo_ew_ref.iloc[i]), 4),
-                        ew_bench_equity=round(float(eq_bm_s.iloc[i]), 4),
-                        ls_equity_kalman=round(float(eq_ls_s.iloc[i]), 4),
-                        lo_top3_equity_kalman=round(float(eq_lo_s.iloc[i]), 4),
-                    )
-                    for i in s_idx
-                ]
+                _, curve_sized = _sample_curve(
+                    eq_ls_ew_ref, eq_lo_ew_ref, eq_bm_s, eq_ls_s, eq_lo_s
+                )
 
     return stats, curve, validation_sized, curve_sized
 

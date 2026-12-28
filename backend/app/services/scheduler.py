@@ -132,6 +132,24 @@ def compute_schedule_slots(
     return most_recent, next_slot, [f"{ref_h:02d}:{ref_m:02d} (+{cadence}h)"]
 
 
+def compute_schedule_preview(
+    refresh_hours: int,
+    reference_time: str = "06:00",
+    timezone_name: str = "UTC",
+    day_of_week: str | None = None,
+) -> tuple[list[str], str | None]:
+    """Return (slot_labels, next_run_at_iso) for config API responses."""
+    if refresh_hours <= 0:
+        return [], None
+    _, next_slot, slots = compute_schedule_slots(
+        refresh_hours,
+        reference_time=reference_time,
+        timezone_name=timezone_name,
+        day_of_week=day_of_week,
+    )
+    return slots, next_slot.isoformat()
+
+
 def build_schedule_trigger(
     refresh_hours: int,
     reference_time: str = "06:00",

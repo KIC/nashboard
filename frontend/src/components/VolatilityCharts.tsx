@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BaselineSeries,
-  ColorType,
-  CrosshairMode,
   LineSeries,
   LineStyle,
   createChart,
@@ -18,7 +16,8 @@ import type {
   VolatilityDailyPoint,
   VvixPoint,
 } from "../types";
-import { usePrefersDark } from "../hooks/useTheme";
+import { useMediaQuery, usePrefersDark } from "../hooks/useTheme";
+import { getBaseChartThemeOptions } from "./chartTheme";
 
 export interface UnifiedVolatilityChartProps {
   alignedDates: string[];
@@ -91,21 +90,11 @@ export function UnifiedVolatilityChart({
   showVvixVixOverlay,
 }: UnifiedVolatilityChartProps) {
   const isDark = usePrefersDark();
-  const [isCompact, setIsCompact] = useState<boolean>(() =>
-    typeof window !== "undefined" ? window.matchMedia("(max-width: 639px)").matches : false
-  );
+  const isCompact = useMediaQuery("(max-width: 639px)");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const savedRangeRef = useRef<LogicalRange | null>(null);
   const [hoveredTime, setHoveredTime] = useState<string | null>(null);
-
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 639px)");
-    const onChange = (e: MediaQueryListEvent) => setIsCompact(e.matches);
-    setIsCompact(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
 
   useEffect(() => {
     savedRangeRef.current = null;
@@ -182,14 +171,14 @@ export function UnifiedVolatilityChart({
 
     const borderColor = isDark ? "#1e293b" : "#e2e8f0";
     const vixColor = isDark ? "rgba(244, 114, 182, 0.85)" : "rgba(219, 39, 119, 0.85)";
+    const baseTheme = getBaseChartThemeOptions(isDark, 0.65);
 
     const chart = createChart(container, {
+      ...baseTheme,
       width: container.clientWidth,
       height: chartHeight,
       layout: {
-        background: { type: ColorType.Solid, color: isDark ? "#0f1420" : "#ffffff" },
-        textColor: isDark ? "#94a3b8" : "#475569",
-        fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
+        ...baseTheme.layout,
         panes: {
           enableResize: true,
           separatorColor: isDark ? "#1e293b" : "#cbd5e1",
@@ -198,31 +187,8 @@ export function UnifiedVolatilityChart({
             : "rgba(2, 132, 199, 0.45)",
         },
       },
-      grid: {
-        vertLines: { color: isDark ? "rgba(30, 41, 59, 0.65)" : "rgba(226, 232, 240, 0.9)" },
-        horzLines: { color: isDark ? "rgba(30, 41, 59, 0.65)" : "rgba(226, 232, 240, 0.9)" },
-      },
-      crosshair: {
-        mode: CrosshairMode.Normal,
-        vertLine: {
-          visible: true,
-          color: isDark ? "rgba(148, 163, 184, 0.75)" : "rgba(100, 116, 139, 0.7)",
-          width: 1,
-          style: LineStyle.Dashed,
-          labelVisible: true,
-          labelBackgroundColor: "#0284c7",
-        },
-        horzLine: {
-          visible: true,
-          color: isDark ? "rgba(148, 163, 184, 0.75)" : "rgba(100, 116, 139, 0.7)",
-          width: 1,
-          style: LineStyle.Dashed,
-          labelVisible: true,
-          labelBackgroundColor: "#0284c7",
-        },
-      },
       rightPriceScale: {
-        borderColor,
+        ...baseTheme.rightPriceScale,
         scaleMargins: { top: 0.12, bottom: 0.1 },
       },
       leftPriceScale: {
@@ -231,7 +197,7 @@ export function UnifiedVolatilityChart({
         scaleMargins: { top: 0.12, bottom: 0.1 },
       },
       timeScale: {
-        borderColor,
+        ...baseTheme.timeScale,
         timeVisible: false,
         rightOffset: 6,
       },

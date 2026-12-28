@@ -15,9 +15,7 @@ import type {
   LegalConfigResponse,
   ModelPortfolioResponse,
   NewsConfigResponse,
-  OutletInfo,
   RatioQuote,
-  SnapshotSummary,
   Sp500ConfigResponse,
   Sp500HeatmapResponse,
   Sp500HistoryResponse,
@@ -102,8 +100,6 @@ export const api = {
 
   // Tab 2: Heatmap (read-only scheduled archive)
   getHeatmapConfig: () => requestJson<HeatmapConfigResponse>("/api/heatmap/config"),
-  listOutlets: () => requestJson<OutletInfo[]>("/api/heatmap/outlets"),
-  listSnapshots: () => requestJson<SnapshotSummary[]>("/api/heatmap/snapshots"),
   getHeatmapMatrix: (params: {
     timeframe_days: number;
     group_by: "region" | "outlet";

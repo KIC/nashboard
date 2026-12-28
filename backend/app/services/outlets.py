@@ -186,5 +186,3 @@ DEFAULT_OUTLETS: list[OutletInfo] = [
         homepage_url="https://www.batimes.com.ar/",
     ),
 ]
-
-WORLD_OUTLETS: list[OutletInfo] = DEFAULT_OUTLETS

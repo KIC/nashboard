@@ -18,6 +18,7 @@ import HeatmapTab from "./components/HeatmapTab";
 import IndicesTab from "./components/IndicesTab";
 import LegalModal, { type LegalSection } from "./components/LegalModal";
 import { LoadingSpinner } from "./components/LoadingState";
+import { useEscapeKey, useMediaQuery } from "./hooks/useTheme";
 import ModelPortfolioTab from "./components/ModelPortfolioTab";
 import NewsListTab from "./components/NewsListTab";
 import Sp500Tab from "./components/Sp500Tab";
@@ -160,27 +161,12 @@ export default function App() {
     setCookieBannerOpen(true);
   };
 
-  useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMobileMenuOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [mobileMenuOpen]);
+  useEscapeKey(mobileMenuOpen, () => setMobileMenuOpen(false));
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia("(min-width: 1024px)");
-    const handleChange = (event: MediaQueryListEvent) => {
-      if (event.matches) {
-        setMobileMenuOpen(false);
-      }
-    };
-    mediaQuery.addEventListener("change", handleChange);
-    return () => mediaQuery.removeEventListener("change", handleChange);
-  }, []);
+    if (isDesktop) setMobileMenuOpen(false);
+  }, [isDesktop]);
 
   const handleSelectTab = (tabId: TabId) => {
     setActiveTab(tabId);

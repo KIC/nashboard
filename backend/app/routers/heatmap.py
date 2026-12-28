@@ -22,7 +22,7 @@ from app.services.heatmap import (
 )
 from app.services.http_cache import build_cached_json_response
 from app.services.openrouter import OpenRouterError
-from app.services.scheduler import compute_schedule_slots
+from app.services.scheduler import compute_schedule_preview
 
 router = APIRouter(prefix="/api/heatmap", tags=["heatmap"])
 
@@ -36,15 +36,11 @@ def api_list_outlets():
 def api_heatmap_config():
     settings = get_settings()
     cfg = load_heatmap_config(settings)
-    slots: list[str] = []
-    next_run_at: str | None = None
-    if cfg.refresh_hours > 0:
-        _, next_slot, slots = compute_schedule_slots(
-            cfg.refresh_hours,
-            reference_time=cfg.schedule_reference_time,
-            timezone_name=cfg.schedule_timezone,
-        )
-        next_run_at = next_slot.isoformat()
+    slots, next_run_at = compute_schedule_preview(
+        cfg.refresh_hours,
+        cfg.schedule_reference_time,
+        cfg.schedule_timezone,
+    )
     return HeatmapConfigResponse(
         model=cfg.model,
         refresh_hours=cfg.refresh_hours,

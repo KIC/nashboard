@@ -56,13 +56,57 @@ function subtractPeriodIso(anchorIso: string, period: DispersionPeriod): string 
   return dt.toISOString().slice(0, 10);
 }
 
+import { formatSigned as fmtSigned } from "../utils/format";
+
+const DISPERSION_REGIME_STYLE = {
+  extreme: {
+    badge: "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+    fill: "bg-rose-500/75",
+    dot: "bg-rose-500 dark:bg-rose-400",
+    tooltip: "Extreme regime (> 20% ann.): crisis-level cross-sector spread; historically rare stress environment.",
+  },
+  wide: {
+    badge: "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+    fill: "bg-emerald-500/70",
+    dot: "bg-emerald-500 dark:bg-emerald-400",
+    tooltip: "Wide regime: cross-sector spread is elevated vs trailing 3Y range, favoring sector selection.",
+  },
+  compressed: {
+    badge: "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300",
+    fill: "bg-amber-500/70",
+    dot: "bg-amber-500 dark:bg-amber-400",
+    tooltip: "Compressed regime: tight cross-sector spread vs trailing 3Y range; sectors move closely together.",
+  },
+  normal: {
+    badge: "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300",
+    fill: "bg-sky-500/70",
+    dot: "bg-sky-500 dark:bg-sky-400",
+    tooltip: "Normal regime: cross-sector spread is near the middle of its trailing 3Y range.",
+  },
+} as const;
+
+const BASKET_STYLES = {
+  overweight: {
+    card: "border-emerald-500/30 bg-emerald-500/5",
+    heading: "text-emerald-700 dark:text-emerald-300",
+    itemIdle: "border-emerald-500/25 bg-white/80 dark:bg-[#0b0f19]/90 hover:border-emerald-500/60",
+    pill: "bg-emerald-500/15 border-emerald-500/30 text-emerald-700 dark:text-emerald-300",
+    value: "text-emerald-600 dark:text-emerald-400",
+    divider: "border-emerald-500/15",
+  },
+  underweight: {
+    card: "border-rose-500/30 bg-rose-500/5",
+    heading: "text-rose-700 dark:text-rose-300",
+    itemIdle: "border-rose-500/25 bg-white/80 dark:bg-[#0b0f19]/90 hover:border-rose-500/60",
+    pill: "bg-rose-500/15 border-rose-500/30 text-rose-700 dark:text-rose-300",
+    value: "text-rose-600 dark:text-rose-400",
+    divider: "border-rose-500/15",
+  },
+} as const;
+
 interface SectorRotationPredictorProps {
   selectedSector: string | null;
   onSelectSector: (sector: string, scrollIntoView?: boolean) => void;
-}
-
-function fmtSigned(val: number, digits = 2, suffix = ""): string {
-  return `${val >= 0 ? "+" : ""}${val.toFixed(digits)}${suffix}`;
 }
 
 function signalBadgeClass(sig: SectorRotationItem["signal"]): string {
@@ -550,14 +594,7 @@ function DispersionOscillatorChart({
             : "wide"
         : null;
   const showExtremeLine = minVal <= EXTREME_DISP_PCT && maxVal >= EXTREME_DISP_PCT;
-  const regimeClass =
-    activeRegime === "extreme"
-      ? "text-rose-700 dark:text-rose-300 border-rose-500/40 bg-rose-500/15"
-      : activeRegime === "wide"
-        ? "text-emerald-700 dark:text-emerald-300 border-emerald-500/35 bg-emerald-500/10"
-        : activeRegime === "compressed"
-          ? "text-amber-700 dark:text-amber-300 border-amber-500/35 bg-amber-500/10"
-          : "text-sky-700 dark:text-sky-300 border-sky-500/35 bg-sky-500/10";
+  const regimeClass = DISPERSION_REGIME_STYLE[activeRegime ?? "normal"].badge;
 
   return (
     <div className="w-full rounded-lg border border-violet-500/25 bg-slate-50/70 dark:bg-[#0b0f19] px-3 py-2 space-y-2">
@@ -1032,30 +1069,10 @@ export default function SectorRotationPredictor({
                     ((kRisk.pred_dispersion_ann_pct - kRisk.dispersion_min_3y_pct) / dispSpan) * 100
                   )
                 );
-                const dispFillClass =
-                  kRisk.dispersion_regime === "extreme"
-                    ? "bg-rose-500/75"
-                    : kRisk.dispersion_regime === "wide"
-                      ? "bg-emerald-500/70"
-                      : kRisk.dispersion_regime === "compressed"
-                        ? "bg-amber-500/70"
-                        : "bg-sky-500/70";
-                const dispDotClass =
-                  kRisk.dispersion_regime === "extreme"
-                    ? "bg-rose-500 dark:bg-rose-400"
-                    : kRisk.dispersion_regime === "wide"
-                      ? "bg-emerald-500 dark:bg-emerald-400"
-                      : kRisk.dispersion_regime === "compressed"
-                        ? "bg-amber-500 dark:bg-amber-400"
-                        : "bg-sky-500 dark:bg-sky-400";
-                const dispTooltip =
-                  kRisk.dispersion_regime === "extreme"
-                    ? "Extreme regime (> 20% ann.): crisis-level cross-sector spread; historically rare stress environment."
-                    : kRisk.dispersion_regime === "wide"
-                      ? "Wide regime: cross-sector spread is elevated vs trailing 3Y range, favoring sector selection."
-                      : kRisk.dispersion_regime === "compressed"
-                        ? "Compressed regime: tight cross-sector spread vs trailing 3Y range; sectors move closely together."
-                        : "Normal regime: cross-sector spread is near the middle of its trailing 3Y range.";
+                const dispStyle = DISPERSION_REGIME_STYLE[kRisk.dispersion_regime];
+                const dispFillClass = dispStyle.fill;
+                const dispDotClass = dispStyle.dot;
+                const dispTooltip = dispStyle.tooltip;
                 return (
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
                   <div
@@ -1065,15 +1082,7 @@ export default function SectorRotationPredictor({
                     <div className="flex items-center justify-between gap-1 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       <span>21d Dispersion Regime</span>
                       <span
-                        className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide ${
-                          kRisk.dispersion_regime === "extreme"
-                            ? "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                            : kRisk.dispersion_regime === "wide"
-                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : kRisk.dispersion_regime === "compressed"
-                                ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                                : "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
-                        }`}
+                        className={`rounded border px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide ${dispStyle.badge}`}
                       >
                         {kRisk.dispersion_regime}
                       </span>
@@ -1229,127 +1238,95 @@ export default function SectorRotationPredictor({
 
               {/* Top 3 Overweight vs Bottom 3 Underweight Basket Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                      Top 3 Overweight ({data.horizon.toUpperCase()} / {data.horizon_days}d)
-                    </span>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Click to inspect ETF chart
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {overweight.map((item) => (
-                      <button
-                        key={item.sector}
-                        type="button"
-                        onClick={() => onSelectSector(item.sector, true)}
-                        className={`text-left rounded-lg border p-2.5 transition ${
-                          selectedSector === item.sector
-                            ? "border-sky-500 bg-sky-500/10"
-                            : "border-emerald-500/25 bg-white/80 dark:bg-[#0b0f19]/90 hover:border-emerald-500/60"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100">
-                            #{item.rank} {item.etf_symbol ?? ""}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            {useDispSizing && kRisk && (
-                              <span
-                                title={
-                                  item.cash_weight_pct !== null && item.cash_weight_pct !== undefined
-                                    ? `InvVol × disp_scale (LO cash mode: +${item.cash_weight_pct.toFixed(1)}%)`
-                                    : "InvVol × disp_scale"
-                                }
-                                className="rounded bg-emerald-500/15 border border-emerald-500/30 px-1 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-300"
-                              >
-                                {fmtSigned(item.target_weight_pct ?? kRisk.scaled_leg_weight_pct, 1, "%")}
+                {(
+                  [
+                    {
+                      kind: "overweight" as const,
+                      title: `Top 3 Overweight (${data.horizon.toUpperCase()} / ${data.horizon_days}d)`,
+                      subtitle: "Click to inspect ETF chart",
+                      items: overweight,
+                      isShort: false,
+                    },
+                    {
+                      kind: "underweight" as const,
+                      title: `Bottom 3 Underweight (${data.horizon.toUpperCase()} / ${data.horizon_days}d)`,
+                      subtitle: "Short leg / underweight candidates",
+                      items: underweight,
+                      isShort: true,
+                    },
+                  ] as const
+                ).map(({ kind, title, subtitle, items, isShort }) => {
+                  const st = BASKET_STYLES[kind];
+                  return (
+                    <div key={kind} className={`rounded-xl border ${st.card} p-3 space-y-2`}>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className={`font-semibold ${st.heading}`}>{title}</span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {subtitle}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {items.map((item) => (
+                          <button
+                            key={item.sector}
+                            type="button"
+                            onClick={() => onSelectSector(item.sector, true)}
+                            className={`text-left rounded-lg border p-2.5 transition ${
+                              selectedSector === item.sector
+                                ? "border-sky-500 bg-sky-500/10"
+                                : st.itemIdle
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100">
+                                #{item.rank} {item.etf_symbol ?? ""}
                               </span>
+                              <div className="flex items-center gap-1.5">
+                                {useDispSizing && kRisk && (
+                                  <span
+                                    title={
+                                      isShort
+                                        ? "InvVol × disp_scale (short leg)"
+                                        : item.cash_weight_pct !== null && item.cash_weight_pct !== undefined
+                                          ? `InvVol × disp_scale (LO cash mode: +${item.cash_weight_pct.toFixed(1)}%)`
+                                          : "InvVol × disp_scale"
+                                    }
+                                    className={`rounded border px-1 py-0.5 font-mono text-[9.5px] font-semibold ${st.pill}`}
+                                  >
+                                    {fmtSigned(
+                                      item.target_weight_pct ??
+                                        (isShort ? -kRisk.scaled_leg_weight_pct : kRisk.scaled_leg_weight_pct),
+                                      1,
+                                      "%"
+                                    )}
+                                  </span>
+                                )}
+                                <span className={`font-mono text-[11px] font-semibold ${st.value}`}>
+                                  {fmtSigned(item.expected_excess_pct, 2, "%")}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">
+                              {item.sector}
+                            </div>
+                            <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono text-slate-500">
+                              <span>Flow {fmtSigned(item.flow_score, 1)}</span>
+                              <span>Px {fmtSigned(item.price_score, 1)}</span>
+                            </div>
+                            {showKalmanRisk && item.pred_vol_21d_pct !== null && item.pred_vol_21d_pct !== undefined && (
+                              <div className={`mt-1 flex items-center justify-between text-[10px] font-mono text-violet-700/80 dark:text-violet-300/80 border-t ${st.divider} pt-1`}>
+                                <span>Vol 21d {item.pred_vol_21d_pct.toFixed(1)}%</span>
+                                {item.implied_beta !== null && item.implied_beta !== undefined && (
+                                  <span>β {item.implied_beta.toFixed(2)}</span>
+                                )}
+                              </div>
                             )}
-                            <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                              {fmtSigned(item.expected_excess_pct, 2, "%")}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">
-                          {item.sector}
-                        </div>
-                        <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono text-slate-500">
-                          <span>Flow {fmtSigned(item.flow_score, 1)}</span>
-                          <span>Px {fmtSigned(item.price_score, 1)}</span>
-                        </div>
-                        {showKalmanRisk && item.pred_vol_21d_pct !== null && item.pred_vol_21d_pct !== undefined && (
-                          <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-violet-700/80 dark:text-violet-300/80 border-t border-emerald-500/15 pt-1">
-                            <span>Vol 21d {item.pred_vol_21d_pct.toFixed(1)}%</span>
-                            {item.implied_beta !== null && item.implied_beta !== undefined && (
-                              <span>β {item.implied_beta.toFixed(2)}</span>
-                            )}
-                          </div>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-3 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-rose-700 dark:text-rose-300">
-                      Bottom 3 Underweight ({data.horizon.toUpperCase()} / {data.horizon_days}d)
-                    </span>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Short leg / underweight candidates
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {underweight.map((item) => (
-                      <button
-                        key={item.sector}
-                        type="button"
-                        onClick={() => onSelectSector(item.sector, true)}
-                        className={`text-left rounded-lg border p-2.5 transition ${
-                          selectedSector === item.sector
-                            ? "border-sky-500 bg-sky-500/10"
-                            : "border-rose-500/25 bg-white/80 dark:bg-[#0b0f19]/90 hover:border-rose-500/60"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-mono text-xs font-bold text-slate-900 dark:text-slate-100">
-                            #{item.rank} {item.etf_symbol ?? ""}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            {useDispSizing && kRisk && (
-                              <span
-                                title="InvVol × disp_scale (short leg)"
-                                className="rounded bg-rose-500/15 border border-rose-500/30 px-1 py-0.5 font-mono text-[9.5px] font-semibold text-rose-700 dark:text-rose-300"
-                              >
-                                {fmtSigned(item.target_weight_pct ?? -kRisk.scaled_leg_weight_pct, 1, "%")}
-                              </span>
-                            )}
-                            <span className="font-mono text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-                              {fmtSigned(item.expected_excess_pct, 2, "%")}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">
-                          {item.sector}
-                        </div>
-                        <div className="mt-1.5 flex items-center justify-between text-[10px] font-mono text-slate-500">
-                          <span>Flow {fmtSigned(item.flow_score, 1)}</span>
-                          <span>Px {fmtSigned(item.price_score, 1)}</span>
-                        </div>
-                        {showKalmanRisk && item.pred_vol_21d_pct !== null && item.pred_vol_21d_pct !== undefined && (
-                          <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-violet-700/80 dark:text-violet-300/80 border-t border-rose-500/15 pt-1">
-                            <span>Vol 21d {item.pred_vol_21d_pct.toFixed(1)}%</span>
-                            {item.implied_beta !== null && item.implied_beta !== undefined && (
-                              <span>β {item.implied_beta.toFixed(2)}</span>
-                            )}
-                          </div>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
               {/* Historic 21d Dispersion Oscillator (below Top/Bottom cards, above ranking table) */}

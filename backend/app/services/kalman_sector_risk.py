@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 import pandas as pd
 
+from app.services.kalman_cone import _causal_ewma_var_1d, _clamp, _sigmoid
+
 if TYPE_CHECKING:
     from app.models import SectorRotationKalmanRisk
 
@@ -128,22 +130,6 @@ def load_multi_dcc_oos_diag() -> dict[str, Any] | None:
         "vol_by_date": vol_by_date,
         "scale_by_date": scale_by_date,
     }
-
-
-def _causal_ewma_var_1d(r: np.ndarray, halflife: float, floor: float = 1e-10) -> np.ndarray:
-    n = len(r)
-    out = np.full(n, np.nan, dtype=np.float64)
-    lam = 0.5 ** (1.0 / halflife)
-    alpha = 1.0 - lam
-    state = math.nan
-    for t in range(n):
-        val = float(r[t])
-        if math.isfinite(val):
-            r2 = val * val
-            state = max(r2, floor) if not math.isfinite(state) else (lam * state + alpha * r2)
-        if math.isfinite(state):
-            out[t] = max(state, floor)
-    return out
 
 
 def _causal_ewma_var_2d(r_mat: np.ndarray, halflife: float, floor: float = 1e-10) -> np.ndarray:
@@ -322,15 +308,6 @@ def _build_multivariate_features_np(
         "ewma_var_f_corr": ewma_var_f_corr,
         "idio_var_corr": idio_var_corr,
     }
-
-
-def _sigmoid(x: np.ndarray) -> np.ndarray:
-    xc = np.minimum(np.maximum(x, -40.0), 40.0)
-    return 1.0 / (1.0 + np.exp(-xc))
-
-
-def _clamp(v: float, lo: float, hi: float) -> float:
-    return min(max(v, lo), hi)
 
 
 def _build_corr_from_raw_np(raw_rho: np.ndarray, K: int) -> np.ndarray:

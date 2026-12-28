@@ -22,7 +22,7 @@ import type {
   Sp500StockMetric,
   Sp500StreamPoint,
 } from "../types";
-import { formatCompactUsd, formatPrice } from "../utils/format";
+import { formatCompactUsd, formatPrice, formatSignedPct as fmtSignedPct } from "../utils/format";
 import {
   divergingColor,
   returnToColorScore,
@@ -34,7 +34,7 @@ import CandlestickIchimokuPanel, { type PeriodOption } from "./CandlestickIchimo
 import ChartGuideCard from "./ChartGuideCard";
 import { LoadingOverlay, LoadingSpinner } from "./LoadingState";
 import SectorRotationPredictor from "./SectorRotationPredictor";
-import SegmentedControl from "./SegmentedControl";
+import SegmentedControl, { MaWindowSlider } from "./SegmentedControl";
 import Sp500Treemap from "./Sp500Treemap";
 import Streamgraph, { type StreamgraphSeries } from "./Streamgraph";
 
@@ -74,10 +74,6 @@ type TableSortKey =
 type ChartTarget =
   | { kind: "stock"; symbol: string }
   | { kind: "sector"; sector: string };
-
-function fmtSignedPct(val: number, digits = 2): string {
-  return `${val >= 0 ? "+" : ""}${val.toFixed(digits)}%`;
-}
 
 export default function Sp500Tab() {
   const isDark = usePrefersDark();
@@ -429,22 +425,11 @@ export default function Sp500Tab() {
             <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Timeframe
             </div>
-            <div className="inline-flex max-w-full overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] p-0.5">
-              {TIMEFRAME_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setTimeframe(opt.value)}
-                  className={`shrink-0 whitespace-nowrap px-2 sm:px-2.5 py-1 text-xs font-medium rounded-md transition ${
-                    timeframe === opt.value
-                      ? "bg-sky-600 text-white"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              value={timeframe}
+              onChange={setTimeframe}
+              options={TIMEFRAME_OPTIONS.map((opt) => ({ id: opt.value, label: opt.label }))}
+            />
           </div>
 
           {/* View Mode */}
@@ -793,27 +778,11 @@ export default function Sp500Tab() {
               options={streamTimeframeOptions}
             />
 
-            <div
+            <MaWindowSlider
+              value={windowDays}
+              onChange={setWindowDays}
               title="Moving average window in trading days"
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0b0f19] px-2.5 py-1 text-xs"
-            >
-              <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                MA Window
-              </span>
-              <input
-                type="range"
-                min={1}
-                max={30}
-                step={1}
-                aria-label="Moving average window in days"
-                value={windowDays}
-                onChange={(e) => setWindowDays(Number(e.target.value))}
-                className="w-24 sm:w-28 accent-sky-600 dark:accent-sky-500 cursor-pointer"
-              />
-              <span className="font-mono text-sky-600 dark:text-sky-400 font-semibold w-7 text-right">
-                {windowDays}d
-              </span>
-            </div>
+            />
 
             <SegmentedControl
               value={historyMode}

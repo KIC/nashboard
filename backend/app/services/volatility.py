@@ -2,7 +2,6 @@ import asyncio
 import csv
 import io
 import logging
-import math
 import re
 import time
 from datetime import date, timedelta
@@ -23,31 +22,25 @@ from app.models import (
     VvixPoint,
 )
 from app.services.market_store import (
-    VALID_PERIODS,
+    _safe_float,
     compute_period_start_date,
     get_incremental_bars,
+    get_loop_lock,
     needs_recent_delta_sync,
     normalize_period,
 )
 
 logger = logging.getLogger("nashboard.volatility")
 
-VALID_VOL_PERIODS = VALID_PERIODS
 VX_HISTORY_START_DATE = "2004-05-01"
 CBOE_VX_CSV_TEMPLATE = (
     "https://cdn.cboe.com/data/us/futures/market_statistics/historical_data/VX/VX_{expiry}.csv"
 )
 _LABEL_PAREN_RE = re.compile(r"\(([^)]+)\)")
-_VX_SYNC_LOCKS: dict[int, asyncio.Lock] = {}
 
 
 def _get_vx_lock() -> asyncio.Lock:
-    loop_id = id(asyncio.get_running_loop())
-    lock = _VX_SYNC_LOCKS.get(loop_id)
-    if lock is None:
-        lock = asyncio.Lock()
-        _VX_SYNC_LOCKS[loop_id] = lock
-    return lock
+    return get_loop_lock("vx_sync")
 
 
 def _third_friday(year: int, month: int) -> date:
@@ -80,18 +73,6 @@ def _clean_contract_label(raw: str, expiry_iso: str) -> str:
         return dt.strftime("%b %Y")
     except ValueError:
         return expiry_iso
-
-
-def _parse_optional_float(val: Any) -> float | None:
-    if val is None or val == "":
-        return None
-    try:
-        f = float(val)
-        if math.isnan(f) or math.isinf(f):
-            return None
-        return f
-    except (TypeError, ValueError):
-        return None
 
 
 def compute_spy_vix_correlation(
@@ -156,7 +137,7 @@ def parse_vx_csv(csv_text: str, expiry_iso: str) -> list[dict[str, Any]]:
         trade_date = (item.get("Trade Date") or "").strip()
         if not trade_date:
             continue
-        settle = _parse_optional_float(item.get("Settle"))
+        settle = _safe_float(item.get("Settle"))
         if settle is None or settle <= 0:
             continue
         rows.append(
@@ -164,13 +145,13 @@ def parse_vx_csv(csv_text: str, expiry_iso: str) -> list[dict[str, Any]]:
                 "expiry_date": expiry_iso,
                 "trade_date": trade_date,
                 "contract_label": _clean_contract_label(item.get("Futures", ""), expiry_iso),
-                "open": _parse_optional_float(item.get("Open")),
-                "high": _parse_optional_float(item.get("High")),
-                "low": _parse_optional_float(item.get("Low")),
-                "close": _parse_optional_float(item.get("Close")),
+                "open": _safe_float(item.get("Open")),
+                "high": _safe_float(item.get("High")),
+                "low": _safe_float(item.get("Low")),
+                "close": _safe_float(item.get("Close")),
                 "settle": round(settle, 4),
-                "volume": _parse_optional_float(item.get("Total Volume")) or 0.0,
-                "open_interest": _parse_optional_float(item.get("Open Interest")) or 0.0,
+                "volume": _safe_float(item.get("Total Volume")) or 0.0,
+                "open_interest": _safe_float(item.get("Open Interest")) or 0.0,
             }
         )
     return rows
@@ -508,7 +489,7 @@ def compute_vvix_series(
         (
             (str(b["time"]), float(b["close"]))
             for b in vvix_bars
-            if b.get("time") and _parse_optional_float(b.get("close")) is not None
+            if b.get("time") and _safe_float(b.get("close")) is not None
         ),
         key=lambda item: item[0],
     )

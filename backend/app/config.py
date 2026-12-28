@@ -1,6 +1,7 @@
 import logging
 import re
 import threading
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -225,24 +226,25 @@ class Settings(BaseSettings):
     def resolved_db_path(self) -> Path:
         return Path(self.db_path).expanduser().resolve()
 
-    @property
-    def resolved_news_prompt_path(self) -> Path:
-        p = Path(self.news_prompt_path)
+    @staticmethod
+    def _resolve_prompt_path(raw_path: str, filename: str) -> Path:
+        p = Path(raw_path)
         if p.exists():
             return p.resolve()
         root = Path(__file__).resolve().parents[2]
-        prompts_candidate = root / "prompts" / "news.prompt"
-        if prompts_candidate.exists():
-            return prompts_candidate
-        return root / "news.prompt"
+        prompts_candidate = root / "prompts" / filename
+        return prompts_candidate if prompts_candidate.exists() else root / filename
+
+    @property
+    def resolved_news_prompt_path(self) -> Path:
+        return self._resolve_prompt_path(self.news_prompt_path, "news.prompt")
 
     @staticmethod
     def _resolve_config_path(raw_path: str, filename: str) -> Path:
         p = Path(raw_path)
         if p.exists():
             return p.resolve()
-        root = Path(__file__).resolve().parents[2]
-        return root / "config" / filename
+        return Path(__file__).resolve().parents[2] / "config" / filename
 
     @property
     def resolved_news_config_path(self) -> Path:
@@ -250,14 +252,7 @@ class Settings(BaseSettings):
 
     @property
     def resolved_conspiracy_prompt_path(self) -> Path:
-        p = Path(self.conspiracy_prompt_path)
-        if p.exists():
-            return p.resolve()
-        root = Path(__file__).resolve().parents[2]
-        prompts_candidate = root / "prompts" / "conspiracy.prompt"
-        if prompts_candidate.exists():
-            return prompts_candidate
-        return root / "conspiracy.prompt"
+        return self._resolve_prompt_path(self.conspiracy_prompt_path, "conspiracy.prompt")
 
     @property
     def resolved_conspiracy_config_path(self) -> Path:
@@ -311,9 +306,55 @@ def _load_yaml_raw(path: Path) -> Any:
 def _load_yaml_mapping(path: Path) -> dict[str, Any] | None:
     """Parse a YAML config file and return its top-level mapping, or None if empty."""
     raw = _load_yaml_raw(path)
-    if isinstance(raw, dict):
-        return raw
-    return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _load_yaml_config[T](
+    cfg_path: Path,
+    fallback: T,
+    builder: Callable[[Any], T],
+    *,
+    raw_loader: Callable[[Path], Any] = _load_yaml_mapping,
+    allow_none: bool = False,
+) -> T:
+    """Load a YAML config fresh from disk, falling back on missing, empty, or invalid files."""
+    if not cfg_path.is_file():
+        return fallback
+    try:
+        raw = raw_loader(cfg_path)
+        if raw is None and not allow_none:
+            return fallback
+        return builder(raw)
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
+        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
+        return fallback
+
+
+def _dedupe_id(base_id: str, seen_ids: dict[str, int]) -> str:
+    count = seen_ids.get(base_id, 0) + 1
+    seen_ids[base_id] = count
+    return base_id if count == 1 else f"{base_id}-{count}"
+
+
+def _opt_int(
+    raw_val: Any,
+    fallback: int,
+    *,
+    min_val: int | None = None,
+    max_val: int | None = None,
+) -> int:
+    if raw_val is None:
+        return fallback
+    val = int(raw_val)
+    if min_val is not None:
+        val = max(min_val, val)
+    if max_val is not None:
+        val = min(max_val, val)
+    return val
+
+
+def _str_field(raw: dict[str, Any], key: str, fallback: str) -> str:
+    return str(raw.get(key) or fallback).strip()
 
 
 def _normalize_reference_time(raw_val: object, fallback: str) -> str:
@@ -354,9 +395,7 @@ def _parse_heatmap_outlets(raw_outlets: Any, cfg_path: Path) -> list[OutletInfo]
 
         raw_id = str(entry.get("id") or "").strip()
         base_id = raw_id or (re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "outlet")
-        count = seen_ids.get(base_id, 0) + 1
-        seen_ids[base_id] = count
-        outlet_id = base_id if count == 1 else f"{base_id}-{count}"
+        outlet_id = _dedupe_id(base_id, seen_ids)
 
         country = str(entry.get("country") or "").strip()
         homepage_url = str(entry.get("homepage_url") or "").strip()
@@ -389,60 +428,33 @@ def load_heatmap_config(settings: Settings) -> HeatmapConfig:
         max_headlines_per_run=max(0, int(settings.heatmap_max_headlines_per_run)),
         outlets=list(DEFAULT_OUTLETS),
     )
-    if not cfg_path.is_file():
-        return fallback
-    try:
-        raw = _load_yaml_mapping(cfg_path)
-        if raw is None:
-            return fallback
-        raw_max_topics = raw.get("history_max_topics")
-        history_max_topics = (
-            fallback.history_max_topics
-            if raw_max_topics is None
-            else max(0, int(raw_max_topics))
-        )
-        raw_max_per_outlet = raw.get("max_items_per_outlet")
-        max_items_per_outlet = (
-            fallback.max_items_per_outlet
-            if raw_max_per_outlet is None
-            else max(1, int(raw_max_per_outlet))
-        )
-        raw_max_headlines = raw.get("max_headlines_per_run")
-        max_headlines_per_run = (
-            fallback.max_headlines_per_run
-            if raw_max_headlines is None
-            else max(0, int(raw_max_headlines))
-        )
-        outlets = (
-            _parse_heatmap_outlets(raw.get("outlets"), cfg_path)
-            if "outlets" in raw
-            else list(DEFAULT_OUTLETS)
-        )
+
+    def _build(raw: dict[str, Any]) -> HeatmapConfig:
         return HeatmapConfig(
-            model=str(raw.get("model") or fallback.model).strip(),
+            model=_str_field(raw, "model", fallback.model),
             refresh_hours=int(raw.get("refresh_hours", fallback.refresh_hours)),
             schedule_reference_time=_normalize_reference_time(
                 raw.get("schedule_reference_time"), fallback.schedule_reference_time
             ),
-            schedule_timezone=str(
-                raw.get("schedule_timezone") or fallback.schedule_timezone
-            ).strip(),
+            schedule_timezone=_str_field(raw, "schedule_timezone", fallback.schedule_timezone),
             max_article_age_hours=int(
                 raw.get("max_article_age_hours", fallback.max_article_age_hours)
             ),
-            history_max_topics=history_max_topics,
-            max_items_per_outlet=max_items_per_outlet,
-            max_headlines_per_run=max_headlines_per_run,
-            outlets=outlets,
+            history_max_topics=_opt_int(raw.get("history_max_topics"), fallback.history_max_topics, min_val=0),
+            max_items_per_outlet=_opt_int(raw.get("max_items_per_outlet"), fallback.max_items_per_outlet, min_val=1),
+            max_headlines_per_run=_opt_int(raw.get("max_headlines_per_run"), fallback.max_headlines_per_run, min_val=0),
+            outlets=(
+                _parse_heatmap_outlets(raw.get("outlets"), cfg_path)
+                if "outlets" in raw
+                else list(DEFAULT_OUTLETS)
+            ),
         )
-    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
-        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
-        return fallback
+
+    return _load_yaml_config(cfg_path, fallback, _build)
 
 
 def load_news_config(settings: Settings) -> NewsConfig:
     """Read daily news briefing config from disk on demand so host edits apply immediately."""
-    cfg_path = settings.resolved_news_config_path
     fallback = NewsConfig(
         model=settings.or_model,
         refresh_hours=settings.news_refresh_hours,
@@ -452,37 +464,29 @@ def load_news_config(settings: Settings) -> NewsConfig:
         web_search_max_results=settings.or_web_search_max_results,
         web_search_max_total_results=settings.or_web_search_max_total_results,
     )
-    if not cfg_path.is_file():
-        return fallback
-    try:
-        raw = _load_yaml_mapping(cfg_path)
-        if raw is None:
-            return fallback
-        return NewsConfig(
-            model=str(raw.get("model") or fallback.model).strip(),
+    return _load_yaml_config(
+        settings.resolved_news_config_path,
+        fallback,
+        lambda raw: NewsConfig(
+            model=_str_field(raw, "model", fallback.model),
             refresh_hours=int(raw.get("refresh_hours", fallback.refresh_hours)),
             lookback_days=max(0, int(raw.get("lookback_days", fallback.lookback_days))),
             schedule_reference_time=_normalize_reference_time(
                 raw.get("schedule_reference_time"), fallback.schedule_reference_time
             ),
-            schedule_timezone=str(
-                raw.get("schedule_timezone") or fallback.schedule_timezone
-            ).strip(),
+            schedule_timezone=_str_field(raw, "schedule_timezone", fallback.schedule_timezone),
             web_search_max_results=int(
                 raw.get("web_search_max_results", fallback.web_search_max_results)
             ),
             web_search_max_total_results=int(
                 raw.get("web_search_max_total_results", fallback.web_search_max_total_results)
             ),
-        )
-    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
-        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
-        return fallback
+        ),
+    )
 
 
 def load_conspiracy_config(settings: Settings) -> ConspiracyConfig:
     """Read weekly macro-synthesis config from disk on demand so host edits apply immediately."""
-    cfg_path = settings.resolved_conspiracy_config_path
     fallback = ConspiracyConfig(
         model=settings.or_model,
         refresh_hours=max(0, int(settings.conspiracy_refresh_hours)),
@@ -491,41 +495,32 @@ def load_conspiracy_config(settings: Settings) -> ConspiracyConfig:
         web_search_max_results=settings.or_web_search_max_results,
         web_search_max_total_results=60,
     )
-    if not cfg_path.is_file():
-        return fallback
-    try:
-        raw = _load_yaml_mapping(cfg_path)
-        if raw is None:
-            return fallback
-        raw_max_theories = raw.get("max_tracked_theories")
-        max_tracked_theories = (
-            fallback.max_tracked_theories
-            if raw_max_theories is None
-            else max(1, min(10, int(raw_max_theories)))
-        )
-        raw_dow = str(raw.get("schedule_day_of_week") or fallback.schedule_day_of_week).strip().lower()
-        return ConspiracyConfig(
-            model=str(raw.get("model") or fallback.model).strip(),
+    return _load_yaml_config(
+        settings.resolved_conspiracy_config_path,
+        fallback,
+        lambda raw: ConspiracyConfig(
+            model=_str_field(raw, "model", fallback.model),
             refresh_hours=max(0, int(raw.get("refresh_hours", fallback.refresh_hours))),
             lookback_days=max(0, int(raw.get("lookback_days", fallback.lookback_days))),
-            schedule_day_of_week=raw_dow or fallback.schedule_day_of_week,
+            schedule_day_of_week=(
+                _str_field(raw, "schedule_day_of_week", fallback.schedule_day_of_week).lower()
+                or fallback.schedule_day_of_week
+            ),
             schedule_reference_time=_normalize_reference_time(
                 raw.get("schedule_reference_time"), fallback.schedule_reference_time
             ),
-            schedule_timezone=str(
-                raw.get("schedule_timezone") or fallback.schedule_timezone
-            ).strip(),
-            max_tracked_theories=max_tracked_theories,
+            schedule_timezone=_str_field(raw, "schedule_timezone", fallback.schedule_timezone),
+            max_tracked_theories=_opt_int(
+                raw.get("max_tracked_theories"), fallback.max_tracked_theories, min_val=1, max_val=10
+            ),
             web_search_max_results=int(
                 raw.get("web_search_max_results", fallback.web_search_max_results)
             ),
             web_search_max_total_results=int(
                 raw.get("web_search_max_total_results", fallback.web_search_max_total_results)
             ),
-        )
-    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
-        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
-        return fallback
+        ),
+    )
 
 
 def _parse_ratio_expression(expr: str) -> tuple[str, str] | None:
@@ -539,10 +534,8 @@ def load_ratios_config(settings: Settings) -> RatiosConfig:
     """Read ratios config from disk on demand so host edits apply immediately."""
     cfg_path = settings.resolved_ratios_config_path
     fallback = RatiosConfig(ratios=list(DEFAULT_RATIOS))
-    if not cfg_path.is_file():
-        return fallback
-    try:
-        raw = _load_yaml_raw(cfg_path)
+
+    def _build(raw: Any) -> RatiosConfig:
         if raw is None:
             return RatiosConfig(ratios=[])
         if isinstance(raw, dict):
@@ -562,10 +555,7 @@ def load_ratios_config(settings: Settings) -> RatiosConfig:
         items: list[RatioItem] = []
         seen_ids: dict[str, int] = {}
         for entry in raw_list:
-            numerator = ""
-            denominator = ""
-            name = ""
-            description = ""
+            numerator = denominator = name = description = ""
             explicit_id: str | None = None
 
             if isinstance(entry, str):
@@ -576,11 +566,9 @@ def load_ratios_config(settings: Settings) -> RatiosConfig:
                 numerator, denominator = parsed
                 name = f"{numerator}/{denominator}"
             elif isinstance(entry, dict):
-                raw_num = entry.get("numerator")
-                raw_den = entry.get("denominator")
+                raw_num, raw_den = entry.get("numerator"), entry.get("denominator")
                 if raw_num is not None and raw_den is not None:
-                    numerator = str(raw_num).strip()
-                    denominator = str(raw_den).strip()
+                    numerator, denominator = str(raw_num).strip(), str(raw_den).strip()
                 elif entry.get("expression") is not None:
                     parsed = _parse_ratio_expression(str(entry.get("expression")))
                     if parsed:
@@ -590,22 +578,17 @@ def load_ratios_config(settings: Settings) -> RatiosConfig:
                     logger.warning("Skipping malformed ratio entry %r in %s", entry, cfg_path)
                     continue
 
-                raw_name = entry.get("name")
-                name = str(raw_name).strip() if raw_name is not None and str(raw_name).strip() else f"{numerator}/{denominator}"
+                raw_name = str(entry.get("name") or "").strip() if entry.get("name") is not None else ""
+                name = raw_name or f"{numerator}/{denominator}"
                 raw_desc = entry.get("description")
                 description = str(raw_desc).strip() if raw_desc is not None else ""
-                raw_id = entry.get("id")
-                if raw_id is not None and str(raw_id).strip():
-                    explicit_id = str(raw_id).strip()
+                raw_id = str(entry.get("id") or "").strip() if entry.get("id") is not None else ""
+                explicit_id = raw_id or None
             else:
                 logger.warning("Skipping unsupported ratio entry %r in %s", entry, cfg_path)
                 continue
 
-            base_id = explicit_id or make_ratio_id(numerator, denominator)
-            count = seen_ids.get(base_id, 0) + 1
-            seen_ids[base_id] = count
-            ratio_id = base_id if count == 1 else f"{base_id}-{count}"
-
+            ratio_id = _dedupe_id(explicit_id or make_ratio_id(numerator, denominator), seen_ids)
             items.append(
                 RatioItem(
                     id=ratio_id,
@@ -615,11 +598,9 @@ def load_ratios_config(settings: Settings) -> RatiosConfig:
                     description=description,
                 )
             )
-
         return RatiosConfig(ratios=items)
-    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
-        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
-        return fallback
+
+    return _load_yaml_config(cfg_path, fallback, _build, raw_loader=_load_yaml_raw, allow_none=True)
 
 
 def _parse_sector_etfs(raw_map: Any, cfg_path: Path) -> dict[str, str]:
@@ -636,8 +617,7 @@ def _parse_sector_etfs(raw_map: Any, cfg_path: Path) -> dict[str, str]:
         ticker = str(v or "").strip()
         if not sec or not ticker:
             continue
-        canonical = case_map.get(sec.lower(), sec)
-        merged[canonical] = ticker.upper()
+        merged[case_map.get(sec.lower(), sec)] = ticker.upper()
     return merged
 
 
@@ -645,105 +625,63 @@ def load_sp500_config(settings: Settings) -> Sp500Config:
     """Read S&P 500 flow config from disk on demand so host edits apply immediately."""
     cfg_path = settings.resolved_sp500_config_path
     fallback = Sp500Config()
-    if not cfg_path.is_file():
-        return fallback
-    try:
-        raw = _load_yaml_mapping(cfg_path)
-        if raw is None:
-            return fallback
-        raw_stream_years = raw.get("stream_max_years")
-        if raw_stream_years is None:
-            raw_stream_years = raw.get("stream.max.years")
-        if raw_stream_years is None:
-            raw_stream_years = raw.get("steam.max.years")
-        stream_max_years = (
-            fallback.stream_max_years
-            if raw_stream_years is None
-            else max(0, int(raw_stream_years))
-        )
-        raw_max_tickers = raw.get("history_max_tickers")
-        history_max_tickers = (
-            fallback.history_max_tickers
-            if raw_max_tickers is None
-            else max(0, int(raw_max_tickers))
+
+    def _build(raw: dict[str, Any]) -> Sp500Config:
+        raw_stream_years = next(
+            (v for k in ("stream_max_years", "stream.max.years", "steam.max.years") if (v := raw.get(k)) is not None),
+            None,
         )
         raw_sat = raw.get("color_saturation_pct")
-        color_saturation_pct = (
-            fallback.color_saturation_pct
-            if raw_sat is None
-            else max(0.1, float(raw_sat))
-        )
         return Sp500Config(
             refresh_hours=max(0, int(raw.get("refresh_hours", fallback.refresh_hours))),
             schedule_reference_time=_normalize_reference_time(
                 raw.get("schedule_reference_time"), fallback.schedule_reference_time
             ),
-            schedule_timezone=str(
-                raw.get("schedule_timezone") or fallback.schedule_timezone
-            ).strip(),
-            stream_max_years=stream_max_years,
-            history_max_tickers=history_max_tickers,
+            schedule_timezone=_str_field(raw, "schedule_timezone", fallback.schedule_timezone),
+            stream_max_years=_opt_int(raw_stream_years, fallback.stream_max_years, min_val=0),
+            history_max_tickers=_opt_int(raw.get("history_max_tickers"), fallback.history_max_tickers, min_val=0),
             metadata_refresh_hours=max(
                 1, int(raw.get("metadata_refresh_hours", fallback.metadata_refresh_hours))
             ),
-            color_saturation_pct=color_saturation_pct,
+            color_saturation_pct=fallback.color_saturation_pct if raw_sat is None else max(0.1, float(raw_sat)),
             sector_etfs=_parse_sector_etfs(raw.get("sector_etfs"), cfg_path),
         )
-    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
-        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
-        return fallback
+
+    return _load_yaml_config(cfg_path, fallback, _build)
 
 
 def load_analytics_config(settings: Settings) -> AnalyticsConfig:
     """Read analytics & cookie consent config from disk on demand so host edits apply immediately."""
-    cfg_path = settings.resolved_analytics_config_path
     fallback = AnalyticsConfig(
         enabled=True,
         ga_measurement_id=sanitize_ga_measurement_id(settings.ga_measurement_id),
     )
-    if not cfg_path.is_file():
-        return fallback
-    try:
-        raw = _load_yaml_mapping(cfg_path)
-        if raw is None:
-            return fallback
-        enabled = raw.get("enabled") is not False
-        if not enabled:
+
+    def _build(raw: dict[str, Any]) -> AnalyticsConfig:
+        if raw.get("enabled") is False:
             return AnalyticsConfig(enabled=False, ga_measurement_id="")
         raw_id = str(raw.get("ga_measurement_id") or "").strip()
-        measurement_id = (
-            sanitize_ga_measurement_id(raw_id) if raw_id else fallback.ga_measurement_id
+        return AnalyticsConfig(
+            enabled=True,
+            ga_measurement_id=sanitize_ga_measurement_id(raw_id) if raw_id else fallback.ga_measurement_id,
         )
-        return AnalyticsConfig(enabled=True, ga_measurement_id=measurement_id)
-    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
-        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
-        return fallback
+
+    return _load_yaml_config(settings.resolved_analytics_config_path, fallback, _build)
 
 
 def load_legal_config(settings: Settings) -> LegalConfig:
     """Read Impressum & Privacy config from disk on demand so host edits apply immediately."""
-    cfg_path = settings.resolved_legal_config_path
     fallback = LegalConfig()
-    if not cfg_path.is_file():
-        return fallback
-    try:
-        raw = _load_yaml_mapping(cfg_path)
-        if raw is None:
-            return fallback
-        enabled = raw.get("enabled") is not False
-        operator_name = str(raw.get("operator_name") or "").strip()
-        raw_location = str(raw.get("location") or "").strip()
-        location = raw_location or fallback.location
-        contact_email = str(raw.get("contact_email") or "").strip()
-        return LegalConfig(
-            enabled=enabled,
-            operator_name=operator_name,
-            location=location,
-            contact_email=contact_email,
-        )
-    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
-        logger.warning("Failed to parse %s (%s); using fallback config", cfg_path, exc)
-        return fallback
+    return _load_yaml_config(
+        settings.resolved_legal_config_path,
+        fallback,
+        lambda raw: LegalConfig(
+            enabled=raw.get("enabled") is not False,
+            operator_name=str(raw.get("operator_name") or "").strip(),
+            location=_str_field(raw, "location", fallback.location),
+            contact_email=str(raw.get("contact_email") or "").strip(),
+        ),
+    )
 
 
 @lru_cache

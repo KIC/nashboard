@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CandlestickSeries,
-  ColorType,
-  CrosshairMode,
   HistogramSeries,
   LineSeries,
   LineStyle,
@@ -39,44 +37,9 @@ function getConeThemeOptions(isDark: boolean): Partial<KalmanConeOptions> {
       };
 }
 
-function getChartThemeOptions(isDark: boolean) {
-  return {
-    layout: {
-      background: { type: ColorType.Solid, color: isDark ? "#0f1420" : "#ffffff" },
-      textColor: isDark ? "#94a3b8" : "#475569",
-      fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
-    },
-    grid: {
-      vertLines: { color: isDark ? "rgba(30, 41, 59, 0.7)" : "rgba(226, 232, 240, 0.9)" },
-      horzLines: { color: isDark ? "rgba(30, 41, 59, 0.7)" : "rgba(226, 232, 240, 0.9)" },
-    },
-    crosshair: {
-      mode: CrosshairMode.Normal,
-      vertLine: {
-        visible: true,
-        color: isDark ? "rgba(148, 163, 184, 0.75)" : "rgba(100, 116, 139, 0.7)",
-        width: 1 as const,
-        style: LineStyle.Dashed,
-        labelVisible: true,
-        labelBackgroundColor: "#0284c7",
-      },
-      horzLine: {
-        visible: true,
-        color: isDark ? "rgba(148, 163, 184, 0.75)" : "rgba(100, 116, 139, 0.7)",
-        width: 1 as const,
-        style: LineStyle.Dashed,
-        labelVisible: true,
-        labelBackgroundColor: "#0284c7",
-      },
-    },
-    rightPriceScale: {
-      borderColor: isDark ? "#1e293b" : "#e2e8f0",
-    },
-    timeScale: {
-      borderColor: isDark ? "#1e293b" : "#e2e8f0",
-    },
-  };
-}
+import { getBaseChartThemeOptions } from "./chartTheme";
+
+const getChartThemeOptions = (isDark: boolean) => getBaseChartThemeOptions(isDark, 0.7);
 
 interface TradingChartProps {
   symbol: string;
