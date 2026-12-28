@@ -29,10 +29,11 @@ import { LoadingSpinner } from "./LoadingState";
 import PeRegimeBadge from "./PeRegimeBadge";
 import SegmentedControl from "./SegmentedControl";
 
-type RangeId = "1Y" | "3Y" | "5Y" | "10Y" | "MAX";
+type RangeId = "YTD" | "1Y" | "3Y" | "5Y" | "10Y" | "MAX";
 type EventFilterId = "all" | ModelPortfolioEventCategory;
 
 const RANGE_OPTIONS: Array<{ id: RangeId; label: string }> = [
+  { id: "YTD", label: "YTD" },
   { id: "1Y", label: "1Y" },
   { id: "3Y", label: "3Y" },
   { id: "5Y", label: "5Y" },
@@ -46,6 +47,7 @@ const SCALE_OPTIONS = [
 ] as const;
 
 const RANGE_DAYS: Record<RangeId, number> = {
+  YTD: 252,
   "1Y": 252,
   "3Y": 756,
   "5Y": 1260,
@@ -1183,11 +1185,18 @@ export default function ModelPortfolioTab() {
   }, []);
 
   const visibleHistory = useMemo(() => {
-    if (!data) return [];
+    if (!data || data.history.length === 0) return [];
+    if (range === "YTD") {
+      const yearPrefix = data.history[data.history.length - 1].day.slice(0, 4);
+      const ytd = data.history.filter((p) => p.day.startsWith(yearPrefix));
+      return ytd.length >= 2 ? ytd : data.history.slice(-2);
+    }
     const n = RANGE_DAYS[range];
     if (n >= data.history.length) return data.history;
     return data.history.slice(data.history.length - n);
   }, [data, range]);
+
+  const coneAllowed = range === "YTD" || range === "1Y" || range === "3Y";
 
   const eventsByDay = useMemo(() => {
     const map = new Map<string, ModelPortfolioEvent[]>();
@@ -1926,7 +1935,7 @@ export default function ModelPortfolioTab() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {data.forward_cone && (range === "1Y" || range === "3Y") && (
+            {data.forward_cone && coneAllowed && (
               <button
                 type="button"
                 onClick={() => setShowCone((prev) => !prev)}
@@ -1979,11 +1988,11 @@ export default function ModelPortfolioTab() {
           showBenchmarks={showBenchmarks}
           showMarkers={showMarkers}
           forwardCone={data.forward_cone}
-          showCone={showCone && (range === "1Y" || range === "3Y")}
+          showCone={showCone && coneAllowed}
           isDark={isDark}
         />
 
-        {data.forward_cone && showCone && (range === "1Y" || range === "3Y") && (
+        {data.forward_cone && showCone && coneAllowed && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] px-3 py-1.5 text-slate-600 dark:text-slate-300">
             <span className="font-semibold text-slate-800 dark:text-slate-100">
               21d Cone (EWMA-126 cov · T-bill drift):
@@ -1999,9 +2008,9 @@ export default function ModelPortfolioTab() {
             )}
           </div>
         )}
-        {data.forward_cone && (range !== "1Y" && range !== "3Y") && (
+        {data.forward_cone && !coneAllowed && (
           <div className="text-[11px] text-slate-400 dark:text-slate-500">
-            Switch to <strong>1Y</strong> or <strong>3Y</strong> to view the bottom-up 21d forward portfolio cone.
+            Switch to <strong>YTD</strong>, <strong>1Y</strong>, or <strong>3Y</strong> to view the bottom-up 21d forward portfolio cone.
           </div>
         )}
 
