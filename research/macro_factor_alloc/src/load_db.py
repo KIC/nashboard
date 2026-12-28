@@ -11,7 +11,9 @@ Extracts:
 
 from __future__ import annotations
 
+import argparse
 import math
+import os
 import pickle
 import sqlite3
 from pathlib import Path
@@ -21,9 +23,11 @@ import numpy as np
 import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DB_PATH = REPO_ROOT / "data" / "nashboard.db"
+DB_PATH = Path(os.environ.get("DB_PATH", str(REPO_ROOT / "data" / "nashboard.db")))
 KF_CACHE = REPO_ROOT / "research" / "kalman_net" / "cache"
-VX_DIR = Path(__file__).resolve().parents[1] / "data" / "vx_futures"
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+VX_DIR = DATA_DIR / "vx_futures"
+YF_DIR = DATA_DIR / "yf"
 
 CYCLICAL_SECTORS = ["Information Technology", "Consumer Discretionary", "Industrials", "Financials"]
 DEFENSIVE_SECTORS = ["Consumer Staples", "Utilities", "Health Care"]
@@ -276,12 +280,35 @@ def load_vx_term_structure(db_path: Path = DB_PATH) -> pd.DataFrame:
     return vx
 
 
-def load_kalman_oos_features() -> pd.DataFrame:
-    """Load strictly purged expanding-window OOS Kalman-Net features (2008-2026)."""
+def _load_spy_ohlc() -> pd.DataFrame | None:
+    spy_path = YF_DIR / "tr_SPY.csv"
+    if not spy_path.exists():
+        return None
+    df = pd.read_csv(spy_path, index_col=0, parse_dates=True)
+    return df if len(df) > 100 else None
+
+
+def load_kalman_oos_features(sec_ret: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Load strictly purged expanding-window OOS Kalman-Net features (2008-2026).
+
+    When `research/kalman_net/cache/` is absent (or `FORCE_KALMAN_NP=1`), falls back to
+    pure-NumPy inference using the committed `backend/app/assets/kalman_*.npz` weights.
+    """
+    force_np = os.environ.get("FORCE_KALMAN_NP", "").strip() in ("1", "true", "yes")
+    multi_path = KF_CACHE / "multivariate_dcc_oos_bundle.pkl"
+    if force_np or not multi_path.exists():
+        from kalman_np import compute_kalman_features_from_weights
+
+        if sec_ret is None or sec_ret.empty:
+            raise ValueError("sector_returns are required for pure-NumPy Kalman-Net fallback")
+        print("[KF] Using pure-NumPy inference from backend/app/assets/kalman_*.npz")
+        df_np = compute_kalman_features_from_weights(sec_ret, spy_ohlc=_load_spy_ohlc())
+        print(f"[KF] Computed Kalman-Net features: {df_np.dropna(how='all').shape}")
+        return df_np
+
     parts: list[pd.DataFrame] = []
 
     # 1. Multivariate DCC Kalman-Net (11 GICS sectors)
-    multi_path = KF_CACHE / "multivariate_dcc_oos_bundle.pkl"
     if multi_path.exists():
         with open(multi_path, "rb") as f:
             b = pickle.load(f)
@@ -370,17 +397,21 @@ def load_kalman_oos_features() -> pd.DataFrame:
     return pd.concat(parts, axis=1)
 
 
-def load_all_db_bundle() -> dict[str, pd.DataFrame]:
-    flow, sec_ret = _load_sp500_flow_and_sectors()
-    vx = load_vx_term_structure()
-    kf = load_kalman_oos_features()
+def load_all_db_bundle(db_path: Path = DB_PATH) -> dict[str, pd.DataFrame]:
+    flow, sec_ret = _load_sp500_flow_and_sectors(db_path=db_path)
+    vx = load_vx_term_structure(db_path=db_path)
+    kf = load_kalman_oos_features(sec_ret=sec_ret)
     return {"flow": flow, "sector_returns": sec_ret, "vx": vx, "kalman": kf}
 
 
 if __name__ == "__main__":
-    out_dir = Path(__file__).resolve().parents[1] / "data" / "db_cache"
+    parser = argparse.ArgumentParser(description="Build db_cache/*.pkl from Nashboard SQLite DB and Kalman-Net.")
+    parser.add_argument("--db-path", type=Path, default=DB_PATH, help="Path to nashboard.db")
+    args = parser.parse_args()
+
+    out_dir = DATA_DIR / "db_cache"
     out_dir.mkdir(parents=True, exist_ok=True)
-    bundle = load_all_db_bundle()
+    bundle = load_all_db_bundle(db_path=args.db_path)
     for k, df in bundle.items():
         df.to_pickle(out_dir / f"{k}.pkl")
         print(f"Saved {k}.pkl: {df.shape}")

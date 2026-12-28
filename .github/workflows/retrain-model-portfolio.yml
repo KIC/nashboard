@@ -1,0 +1,185 @@
+name: Retrain Model Portfolio
+
+on:
+  schedule:
+    # Weekly Sunday 06:00 UTC — early-exit guard enforces ~63 trading-day quarterly cadence
+    - cron: '0 6 * * 0'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Run even if fewer than 63 trading days have elapsed or as_of_date did not advance'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: retrain-model-portfolio
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check quarterly retrain cadence (~63 trading days)
+        id: cadence
+        env:
+          FORCE_RUN: ${{ github.event.inputs.force == 'true' }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt
+          import gzip
+          import json
+          import os
+          from pathlib import Path
+
+          bundle_path = Path("backend/app/assets/model_portfolio_bundle.json.gz")
+          with gzip.open(bundle_path, "rb") as fh:
+              as_of = dt.date.fromisoformat(json.loads(fh.read().decode("utf-8"))["as_of_date"])
+
+          today = dt.datetime.now(dt.UTC).date()
+          bdays = 0
+          cur = as_of + dt.timedelta(days=1)
+          while cur <= today:
+              if cur.weekday() < 5:
+                  bdays += 1
+              cur += dt.timedelta(days=1)
+
+          force = os.environ.get("FORCE_RUN", "false").lower() == "true"
+          should_run = force or bdays >= 63
+          print(f"as_of={as_of}, today={today}, weekdays_elapsed={bdays}, force={force}, should_run={should_run}")
+
+          gh_out = os.environ["GITHUB_OUTPUT"]
+          with open(gh_out, "a", encoding="utf-8") as fh:
+              fh.write(f"should_run={'true' if should_run else 'false'}\n")
+              fh.write(f"weekdays_elapsed={bdays}\n")
+              fh.write(f"prev_as_of={as_of.isoformat()}\n")
+
+          if not should_run:
+              summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as fh:
+                      fh.write(
+                          f"### Model Portfolio Retrain Skipped\n\n"
+                          f"Only **{bdays}** weekdays have elapsed since `{as_of}` (threshold: `63`). "
+                          f"Use **Run workflow** with `force=true` to override.\n"
+                      )
+          PY
+
+      - name: Install age and zstd
+        if: steps.cadence.outputs.should_run == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends age zstd
+
+      - name: Download and decrypt daily SQLite backup
+        if: steps.cadence.outputs.should_run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DB_BACKUP_AGE_IDENTITY: ${{ secrets.DB_BACKUP_AGE_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DB_BACKUP_AGE_IDENTITY}" ]; then
+            echo "::error::Repository secret DB_BACKUP_AGE_IDENTITY is not set."
+            exit 1
+          fi
+          gh release download db-backup-latest \
+            --repo "${{ github.repository }}" \
+            -p nashboard_latest.db.zst.age \
+            -O /tmp/nashboard_latest.db.zst.age
+          mkdir -p data
+          umask 077
+          printf '%s\n' "${DB_BACKUP_AGE_IDENTITY}" > /tmp/age.key
+          age -d -i /tmp/age.key /tmp/nashboard_latest.db.zst.age | zstd -d -o data/nashboard.db
+          rm -f /tmp/age.key /tmp/nashboard_latest.db.zst.age
+          test -s data/nashboard.db
+          python3 -c "import sqlite3; c=sqlite3.connect('file:data/nashboard.db?mode=ro', uri=True); r=c.execute('PRAGMA integrity_check').fetchone(); print('SQLite integrity:', r); assert r[0]=='ok'"
+
+      - name: Set up uv
+        if: steps.cadence.outputs.should_run == 'true'
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            research/macro_factor_alloc/uv.lock
+            backend/uv.lock
+
+      - name: Restore cached raw research feeds
+        if: steps.cadence.outputs.should_run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            research/macro_factor_alloc/data/fred
+            research/macro_factor_alloc/data/cboe
+            research/macro_factor_alloc/data/yf
+            research/macro_factor_alloc/data/misc
+            research/macro_factor_alloc/data/vx_futures
+          key: macro-factor-feeds-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            macro-factor-feeds-${{ runner.os }}-
+
+      - name: Install research dependencies (CPU-only PyTorch)
+        if: steps.cadence.outputs.should_run == 'true'
+        working-directory: research/macro_factor_alloc
+        run: uv sync --frozen
+
+      - name: Fetch data, build features, retrain Stage 13, and export bundle
+        if: steps.cadence.outputs.should_run == 'true'
+        working-directory: research/macro_factor_alloc
+        env:
+          MPLCONFIGDIR: /tmp/matplotlib-nashboard
+        run: |
+          set -euo pipefail
+          uv run python src/fetch_data.py --refresh
+          uv run python src/load_db.py --db-path "${{ github.workspace }}/data/nashboard.db"
+          uv run python src/features.py
+          uv run python src/retrain_production.py
+          uv run python src/export_model_portfolio.py
+
+      - name: Validate exported bundle and build PR summary
+        if: steps.cadence.outputs.should_run == 'true'
+        id: validate
+        working-directory: research/macro_factor_alloc
+        env:
+          FORCE_RUN: ${{ github.event.inputs.force == 'true' }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=""
+          if [ "${FORCE_RUN}" = "true" ]; then
+            EXTRA_ARGS="--force"
+          fi
+          uv run python src/validate_bundle.py \
+            --summary-out /tmp/retrain_pr_body.md \
+            ${EXTRA_ARGS}
+          AS_OF=$(uv run python -c "import gzip,json; print(json.loads(gzip.open('../../backend/app/assets/model_portfolio_bundle.json.gz','rb').read().decode())['as_of_date'])")
+          echo "new_as_of=${AS_OF}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run backend lint and tests against new bundle
+        if: steps.cadence.outputs.should_run == 'true'
+        working-directory: backend
+        run: |
+          uv sync --frozen
+          uv run ruff check app tests
+          uv run pytest -v
+
+      - name: Clean up decrypted database and temporary keys
+        if: always()
+        run: rm -rf data/nashboard.db data/nashboard.db-* /tmp/age.key /tmp/nashboard_latest.db.zst.age
+
+      - name: Open Pull Request with retrained model bundle
+        if: steps.cadence.outputs.should_run == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: bot/model-portfolio-retrain
+          delete-branch: true
+          add-paths: backend/app/assets/model_portfolio_bundle.json.gz
+          commit-message: "chore(model-portfolio): quarterly retrain (${{ steps.validate.outputs.new_as_of }})"
+          title: "chore(model-portfolio): quarterly retrain (${{ steps.validate.outputs.new_as_of }})"
+          body-path: /tmp/retrain_pr_body.md

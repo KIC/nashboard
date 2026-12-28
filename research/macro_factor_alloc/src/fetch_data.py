@@ -6,6 +6,7 @@ modeling runs 100% offline and reproducibly. Never touches .env or nashboard.db.
 
 from __future__ import annotations
 
+import argparse
 import calendar
 import datetime as dt
 import io
@@ -159,17 +160,19 @@ def _fetch_bytes(client: httpx.Client, url: str, timeout: float = 30.0) -> bytes
     return None
 
 
-def fetch_fred(client: httpx.Client) -> dict[str, Any]:
+def fetch_fred(client: httpx.Client, refresh: bool = False) -> dict[str, Any]:
     results: dict[str, Any] = {}
     def _one(series_id: str) -> tuple[str, str]:
         out = FRED_DIR / f"{series_id}.csv"
-        if out.exists() and out.stat().st_size > 100:
+        if not refresh and out.exists() and out.stat().st_size > 100:
             return series_id, "cached"
         url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
         txt = _fetch_text(client, url, timeout=25.0)
         if txt and ("," in txt.splitlines()[0]):
             out.write_text(txt)
             return series_id, "ok"
+        if out.exists() and out.stat().st_size > 100:
+            return series_id, "cached"
         return series_id, "fail"
 
     with ThreadPoolExecutor(max_workers=8) as ex:
@@ -200,11 +203,11 @@ def fetch_fred(client: httpx.Client) -> dict[str, Any]:
     return results
 
 
-def fetch_cboe_indices(client: httpx.Client) -> dict[str, Any]:
+def fetch_cboe_indices(client: httpx.Client, refresh: bool = False) -> dict[str, Any]:
     results: dict[str, Any] = {}
     for name in CBOE_INDICES:
         out = CBOE_DIR / f"{name}_History.csv"
-        if out.exists() and out.stat().st_size > 100:
+        if not refresh and out.exists() and out.stat().st_size > 100:
             st = "cached"
         else:
             url = f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{name}_History.csv"
@@ -212,6 +215,8 @@ def fetch_cboe_indices(client: httpx.Client) -> dict[str, Any]:
             if txt and "," in txt.splitlines()[0]:
                 out.write_text(txt)
                 st = "ok"
+            elif out.exists() and out.stat().st_size > 100:
+                st = "cached"
             else:
                 st = "fail"
         if st in ("ok", "cached"):
@@ -282,13 +287,16 @@ def fetch_cboe_vx_history(client: httpx.Client) -> dict[str, Any]:
     return {"new": ok, "cached": cached, "missing": fails, "total": len(months)}
 
 
-def fetch_yfinance() -> dict[str, Any]:
+def fetch_yfinance(refresh: bool = False) -> dict[str, Any]:
     results: dict[str, Any] = {}
     def _dl_group(tickers: list[str], auto_adjust: bool, prefix: str) -> None:
         batch_size = 15
         for i in range(0, len(tickers), batch_size):
             batch = tickers[i : i + batch_size]
-            todo = [t for t in batch if not (YF_DIR / f"{prefix}_{t.replace('^','_').replace('=','_').replace('-','_')}.csv").exists()]
+            if refresh:
+                todo = list(batch)
+            else:
+                todo = [t for t in batch if not (YF_DIR / f"{prefix}_{t.replace('^','_').replace('=','_').replace('-','_')}.csv").exists()]
             if not todo:
                 for t in batch:
                     results[f"{prefix}:{t}"] = {"status": "cached"}
@@ -338,20 +346,26 @@ def fetch_yfinance() -> dict[str, Any]:
     return results
 
 
-def fetch_misc(client: httpx.Client) -> dict[str, Any]:
+def fetch_misc(client: httpx.Client, refresh: bool = False) -> dict[str, Any]:
     results: dict[str, Any] = {}
 
     # 1. SqueezeMetrics public DIX & GEX CSV
     dix_path = MISC_DIR / "DIX.csv"
-    if dix_path.exists() and dix_path.stat().st_size > 1000:
+    if not refresh and dix_path.exists() and dix_path.stat().st_size > 1000:
         results["dix_gex"] = {"status": "cached"}
     else:
         txt = _fetch_text(client, "https://squeezemetrics.com/monitor/static/DIX.csv", timeout=25.0)
         if txt and "dix" in txt.splitlines()[0].lower() and "gex" in txt.splitlines()[0].lower():
             dix_path.write_text(txt)
+            st = "ok"
+        elif dix_path.exists() and dix_path.stat().st_size > 1000:
+            st = "cached"
+        else:
+            st = "fail"
+        if st in ("ok", "cached"):
             df = pd.read_csv(dix_path)
             results["dix_gex"] = {
-                "status": "ok",
+                "status": st,
                 "rows": len(df),
                 "cols": list(df.columns),
                 "start": str(df.iloc[0, 0]),
@@ -362,7 +376,7 @@ def fetch_misc(client: httpx.Client) -> dict[str, Any]:
 
     # 2. Shiller S&P 500 data (DataHub CSV mirror first, then Yale xls)
     shiller_csv = MISC_DIR / "shiller_sp500.csv"
-    if not shiller_csv.exists():
+    if refresh or not shiller_csv.exists():
         for url in [
             "https://datahub.io/core/s-and-p-500/_r/-/data/data.csv",
             "https://raw.githubusercontent.com/datasets/s-and-p-500/main/data/data.csv",
@@ -380,9 +394,24 @@ def fetch_misc(client: httpx.Client) -> dict[str, Any]:
                 }
                 break
         else:
-            results["shiller_csv"] = {"status": "fail"}
+            if shiller_csv.exists():
+                df = pd.read_csv(shiller_csv)
+                results["shiller_csv"] = {
+                    "status": "cached",
+                    "rows": len(df),
+                    "start": str(df.iloc[0, 0]),
+                    "end": str(df.iloc[-1, 0]),
+                }
+            else:
+                results["shiller_csv"] = {"status": "fail"}
     else:
-        results["shiller_csv"] = {"status": "cached"}
+        df = pd.read_csv(shiller_csv)
+        results["shiller_csv"] = {
+            "status": "cached",
+            "rows": len(df),
+            "start": str(df.iloc[0, 0]),
+            "end": str(df.iloc[-1, 0]),
+        }
 
     # 3. Multpl S&P 500 monthly earnings table (recent through 2026)
     multpl_eps = MISC_DIR / "multpl_earnings.html"
@@ -459,16 +488,24 @@ def fetch_misc(client: httpx.Client) -> dict[str, Any]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Fetch macro, vol, and market feeds for macro_factor_alloc.")
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Re-download mutable feeds (FRED, CBOE indices, DIX/GEX, Shiller, Yahoo Finance) while keeping immutable 2004-2021 VX CSVs cached.",
+    )
+    args = parser.parse_args()
+
     _ensure_dirs()
     manifest: dict[str, Any] = {"fetched_at": dt.datetime.now(dt.UTC).isoformat()}
     with httpx.Client() as client:
-        manifest["fred"] = fetch_fred(client)
-        manifest["cboe_indices"] = fetch_cboe_indices(client)
+        manifest["fred"] = fetch_fred(client, refresh=args.refresh)
+        manifest["cboe_indices"] = fetch_cboe_indices(client, refresh=args.refresh)
         manifest["vx_history"] = fetch_cboe_vx_history(client)
-        manifest["misc"] = fetch_misc(client)
-    manifest["yf"] = fetch_yfinance()
+        manifest["misc"] = fetch_misc(client, refresh=args.refresh)
+    manifest["yf"] = fetch_yfinance(refresh=args.refresh)
     (DATA_DIR / "manifest.json").write_text(json.dumps(manifest, indent=2))
-    print(f"[DONE] Saved manifest to {DATA_DIR / 'manifest.json'}")
+    print(f"[DONE] Saved manifest to {DATA_DIR / 'manifest.json'} (refresh={args.refresh})")
     return 0
 
 
