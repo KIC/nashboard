@@ -1958,6 +1958,108 @@ def _recompute_portfolio_and_persist(
     bdays_until = max(1, base_interval - bdays_since)
     next_sched_iso = _next_business_day_offset(as_of_date, bdays_until)
 
+    # Bottom-up 21d forward portfolio cone (EWMA-126 realized asset covariance, neutral T-bill drift)
+    cone_horizon = 21
+    eq_0 = float(eq_hist[last_i])
+    ref_peak_now = max(float(np.max(eq_hist[max(0, last_i - dd_window) : last_i + 1])), 1e-12)
+    dd_stop_eq = round(ref_peak_now * (1.0 - dd_budget * dd_stop_frac), 4)
+    dd_rel_eq = round(ref_peak_now * (1.0 - dd_budget * dd_release_frac), 4)
+
+    cov_d = ew_vals[last_i]
+    if not np.all(np.isfinite(cov_d)):
+        cov_d = cov_np[last_i] / 252.0
+    r_cash_d = float(cash_r[last_i])
+    port_var_d = max(float(cur_w @ cov_d @ cur_w), 0.0)
+    ann_vol_pct = round(math.sqrt(port_var_d * 252.0) * 100.0, 2)
+    mu_d = r_cash_d - max(gross_lev - 1.0, 0.0) * d_spread
+    drift_ann_pct = round(mu_d * 252.0 * 100.0, 2)
+
+    if gross_lev >= 0.05:
+        cone_basis = "active_weights"
+        cone_basis_label = f"Active: {active_asset}"
+    elif in_dd_brake:
+        cone_basis = "cash_dd_brake"
+        cone_basis_label = "Cash (DD Brake active)"
+    elif int(np.max(stop_cd)) > 0:
+        cone_basis = "cash_cooldown"
+        cone_basis_label = f"Cash (Stop cooldown {int(np.max(stop_cd))}d)"
+    else:
+        cone_basis = "cash_neutral"
+        cone_basis_label = "Cash (No signal > +0.08)"
+
+    unbraked_w: np.ndarray | None = None
+    unbraked_label: str | None = None
+    unbraked_ann_vol_pct: float | None = None
+    unbraked_weights_pct: dict[str, float] | None = None
+    unbraked_var_d = 0.0
+    unbraked_mu_d = r_cash_d
+    if gross_lev < 0.05 and (in_dd_brake or int(np.max(stop_cd)) > 0):
+        saved_cd = stop_cd.copy()
+        stop_cd = np.zeros(nc, dtype=int)
+        w_raw_u, _, _ = _desired(last_i)
+        stop_cd = saved_cd
+        w_u = np.clip(w_raw_u * pe_m_np[last_i], 0.0, max_gross)
+        for j in range(n_core, nc):
+            w_u[j] = min(w_u[j], extra_cap)
+        tot_u = float(np.sum(w_u))
+        if tot_u > max_gross:
+            w_u *= max_gross / tot_u
+        if tot_u >= 0.05:
+            unbraked_w = w_u
+            unbraked_var_d = max(float(w_u @ cov_d @ w_u), 0.0)
+            unbraked_mu_d = r_cash_d - max(float(np.sum(w_u)) - 1.0, 0.0) * d_spread
+            unbraked_ann_vol_pct = round(math.sqrt(unbraked_var_d * 252.0) * 100.0, 2)
+            unbraked_weights_pct = {cols[j]: round(float(w_u[j]) * 100.0, 1) for j in range(nc)}
+            unbraked_weights_pct["Cash"] = round((1.0 - float(np.sum(w_u))) * 100.0, 1)
+            unbraked_label = _fmt_held(w_u)
+
+    cone_points: list[dict[str, Any]] = [
+        {
+            "day": as_of_date,
+            "median": round(eq_0, 4),
+            "lower_1s": round(eq_0, 4),
+            "upper_1s": round(eq_0, 4),
+            "lower_2s": round(eq_0, 4),
+            "upper_2s": round(eq_0, 4),
+            "unbraked_lower_1s": round(eq_0, 4) if unbraked_w is not None else None,
+            "unbraked_upper_1s": round(eq_0, 4) if unbraked_w is not None else None,
+        }
+    ]
+    for k in range(1, cone_horizon + 1):
+        dt_k = _next_business_day_offset(as_of_date, k)
+        med_k = eq_0 * math.exp(mu_d * k)
+        sig_k = math.sqrt(port_var_d * k)
+        pt: dict[str, Any] = {
+            "day": dt_k,
+            "median": round(med_k, 4),
+            "lower_1s": round(eq_0 * math.exp(mu_d * k - sig_k), 4),
+            "upper_1s": round(eq_0 * math.exp(mu_d * k + sig_k), 4),
+            "lower_2s": round(eq_0 * math.exp(mu_d * k - 2.0 * sig_k), 4),
+            "upper_2s": round(eq_0 * math.exp(mu_d * k + 2.0 * sig_k), 4),
+            "unbraked_lower_1s": None,
+            "unbraked_upper_1s": None,
+        }
+        if unbraked_w is not None:
+            sig_uk = math.sqrt(unbraked_var_d * k)
+            pt["unbraked_lower_1s"] = round(eq_0 * math.exp(unbraked_mu_d * k - sig_uk), 4)
+            pt["unbraked_upper_1s"] = round(eq_0 * math.exp(unbraked_mu_d * k + sig_uk), 4)
+        cone_points.append(pt)
+
+    forward_cone = {
+        "horizon_days": cone_horizon,
+        "as_of_date": as_of_date,
+        "basis": cone_basis,
+        "basis_label": cone_basis_label,
+        "ann_vol_pct": ann_vol_pct,
+        "daily_drift_ann_pct": drift_ann_pct,
+        "unbraked_label": unbraked_label,
+        "unbraked_ann_vol_pct": unbraked_ann_vol_pct,
+        "unbraked_weights_pct": unbraked_weights_pct,
+        "dd_brake_stop_equity": dd_stop_eq,
+        "dd_brake_release_equity": dd_rel_eq,
+        "points": cone_points,
+    }
+
     rf_ser = cash_ret.reindex(idx).fillna(0.0)
     m_08_26 = _compute_metrics_dict(eq_ser, rf_ser, ann_turn)
     benchmarks = dict(existing_overview.get("benchmarks_2008_2026") or {})
@@ -2010,6 +2112,7 @@ def _recompute_portfolio_and_persist(
         "dd_brake_events_count": sum(1 for e in events_clean if e["category"] == "dd_brake"),
         "active_trailing_stops": active_trailing_stops,
         "stop_exits": stop_exits,
+        "forward_cone": forward_cone,
     })
 
     now_iso = datetime.now(UTC).isoformat()

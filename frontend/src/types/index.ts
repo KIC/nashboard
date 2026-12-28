@@ -941,6 +941,32 @@ export interface ModelPortfolioDriftMonitor {
   series: ModelPortfolioDriftPoint[];
 }
 
+export interface ModelPortfolioConePoint {
+  day: string;
+  median: number;
+  lower_1s: number;
+  upper_1s: number;
+  lower_2s: number;
+  upper_2s: number;
+  unbraked_lower_1s: number | null;
+  unbraked_upper_1s: number | null;
+}
+
+export interface ModelPortfolioForwardCone {
+  horizon_days: number;
+  as_of_date: string;
+  basis: "active_weights" | "cash_dd_brake" | "cash_cooldown" | "cash_neutral";
+  basis_label: string;
+  ann_vol_pct: number;
+  daily_drift_ann_pct: number;
+  unbraked_label: string | null;
+  unbraked_ann_vol_pct: number | null;
+  unbraked_weights_pct: Record<string, number> | null;
+  dd_brake_stop_equity: number;
+  dd_brake_release_equity: number;
+  points: ModelPortfolioConePoint[];
+}
+
 export interface ModelPortfolioResponse {
   model_name: string;
   model_version: string;
@@ -972,6 +998,7 @@ export interface ModelPortfolioResponse {
   active_trailing_stops: ModelPortfolioActiveTrailingStops | null;
   stop_exits: ModelPortfolioStopExit[];
   drift_monitor?: ModelPortfolioDriftMonitor | null;
+  forward_cone?: ModelPortfolioForwardCone | null;
   has_stale_data: boolean;
   stale_count: number;
   staleness_severity: "fresh" | "warning" | "critical";

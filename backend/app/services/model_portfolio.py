@@ -349,6 +349,7 @@ def build_model_portfolio_response(
         active_trailing_stops=raw.get("active_trailing_stops"),
         stop_exits=raw.get("stop_exits", []),
         drift_monitor=raw.get("drift_monitor"),
+        forward_cone=raw.get("forward_cone"),
         has_stale_data=has_stale,
         stale_count=len(stale_sources),
         staleness_severity=severity,

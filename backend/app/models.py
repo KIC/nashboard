@@ -943,6 +943,32 @@ class ModelPortfolioDriftMonitor(BaseModel):
     series: list[ModelPortfolioDriftPoint]
 
 
+class ModelPortfolioConePoint(BaseModel):
+    day: str
+    median: float
+    lower_1s: float
+    upper_1s: float
+    lower_2s: float
+    upper_2s: float
+    unbraked_lower_1s: float | None = None
+    unbraked_upper_1s: float | None = None
+
+
+class ModelPortfolioForwardCone(BaseModel):
+    horizon_days: int = 21
+    as_of_date: str
+    basis: Literal["active_weights", "cash_dd_brake", "cash_cooldown", "cash_neutral"]
+    basis_label: str
+    ann_vol_pct: float
+    daily_drift_ann_pct: float
+    unbraked_label: str | None = None
+    unbraked_ann_vol_pct: float | None = None
+    unbraked_weights_pct: dict[str, float] | None = None
+    dd_brake_stop_equity: float
+    dd_brake_release_equity: float
+    points: list[ModelPortfolioConePoint]
+
+
 class ModelPortfolioResponse(BaseModel):
     model_name: str
     model_version: str
@@ -974,6 +1000,7 @@ class ModelPortfolioResponse(BaseModel):
     active_trailing_stops: ModelPortfolioActiveTrailingStops | None = None
     stop_exits: list[ModelPortfolioStopExit] = []
     drift_monitor: ModelPortfolioDriftMonitor | None = None
+    forward_cone: ModelPortfolioForwardCone | None = None
     has_stale_data: bool
     stale_count: int
     staleness_severity: Literal["fresh", "warning", "critical"]
