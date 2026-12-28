@@ -1460,8 +1460,16 @@ def _compute_metrics_dict(
     return out
 
 
-def _simulate_strategy_variant(
+def _format_held(w_vec: np.ndarray, cols: list[str]) -> str:
+    held = [cols[j] for j in range(len(cols)) if float(w_vec[j]) > 0.05]
+    return "+".join(sorted(held, key=lambda s: float(w_vec[cols.index(s)]), reverse=True)) if held else "Cash"
+
+
+def _run_stage13_sim(
     *,
+    cols: list[str],
+    idx: pd.DatetimeIndex,
+    px_df: pd.DataFrame | None = None,
     sc_np: np.ndarray,
     sv_np: np.ndarray,
     risk_r: np.ndarray,
@@ -1496,12 +1504,13 @@ def _simulate_strategy_variant(
     d_spread: float = (100.0 * 1e-4) / 252.0,
     tx_rate: float = 5.0 * 1e-4,
     always_single: bool = False,
-    use_dd_brake: bool = True,
-) -> tuple[np.ndarray, np.ndarray, float]:
-    """Run a fast pure-NumPy strategy variant (Stage 10 single or Monthly no-stop)."""
+    record_details: bool = False,
+) -> dict[str, Any]:
+    """Run the stateful Stage 13 simulator (also used for Stage 10 & no-stop variants)."""
     n, nc = sc_np.shape
     weights = np.zeros((n, nc), dtype=np.float64)
     eq_hist = np.ones(n, dtype=np.float64)
+    dd_hist = np.zeros(n, dtype=np.float64)
     eq = 1.0
     cur_w = np.zeros(nc, dtype=np.float64)
     asset_px = np.ones(nc, dtype=np.float64)
@@ -1510,6 +1519,11 @@ def _simulate_strategy_variant(
     active_w_raw = np.zeros(nc, dtype=np.float64)
     dd_cd = 0
     in_dd_brake = False
+    forced_single_days = 0
+    two_cand_days = 0
+    events_clean: list[dict[str, Any]] = []
+    stop_exits: list[dict[str, Any]] = []
+    last_sched_idx = 0
 
     def _raw(t: int, j: int, bs: float) -> float:
         if bs <= entry_thr:
@@ -1530,27 +1544,28 @@ def _simulate_strategy_variant(
         cap_w = max_gross if j < n_core else extra_cap
         return float(np.clip((target_dvol / float(sv_np[t, j])) * conv * rm, 0.0, cap_w))
 
-    def _des(t: int) -> np.ndarray:
+    def _des(t: int, ignore_cd: bool = False) -> tuple[np.ndarray, bool, bool]:
         out = np.zeros(nc, dtype=np.float64)
         row = sc_np[t]
         if not np.any(np.isfinite(row)):
-            return out
-        avail = stop_cd == 0
+            return out, False, True
+        avail = np.ones(nc, dtype=bool) if ignore_cd else (stop_cd == 0)
         cand = [j for j in range(n_core) if avail[j] and np.isfinite(row[j]) and row[j] > entry_thr]
         if not cand:
             cand = [j for j in range(n_core, nc) if avail[j] and np.isfinite(row[j]) and row[j] > entry_thr]
         if not cand:
-            return out
+            return out, False, True
         cand.sort(key=lambda j: float(row[j]), reverse=True)
         j0 = cand[0]
         w0 = _raw(t, j0, float(row[j0]))
-        if always_single or len(cand) < 2:
+        has_two = len(cand) >= 2
+        if always_single or not has_two:
             out[j0] = w0
-            return out
+            return out, has_two, True
         j1 = cand[1]
         if bool(cpi_gate[t]) or float(corr_np[t, j0, j1]) > pair_corr_thr:
             out[j0] = w0
-            return out
+            return out, True, True
         use = [j0, j1]
         ex = np.array([
             max(float(row[j0]) - entry_thr, 1e-4) ** score_power,
@@ -1565,7 +1580,7 @@ def _simulate_strategy_variant(
         tot = float(out.sum())
         if tot > max_gross:
             out *= max_gross / tot
-        return out
+        return out, True, False
 
     for t in range(n):
         asset_px *= np.maximum(1.0 + risk_r[t], 0.1)
@@ -1576,6 +1591,7 @@ def _simulate_strategy_variant(
         eq_hist[t] = eq
         ref_peak = max(float(np.max(eq_hist[max(0, t - dd_window) : t + 1])), 1e-12)
         cur_dd = 1.0 - eq / ref_peak
+        dd_hist[t] = -cur_dd * 100.0
         stop_cd = np.maximum(stop_cd - 1, 0)
         if dd_cd > 0:
             dd_cd -= 1
@@ -1583,8 +1599,15 @@ def _simulate_strategy_variant(
             if cur_w[j] > 0.05 and asset_px[j] > entry_peak_px[j]:
                 entry_peak_px[j] = float(asset_px[j])
 
-        trigger = (t == 0) or (t % base_interval == 0)
+        is_sched = (t == 0) or (t % base_interval == 0)
+        if is_sched:
+            last_sched_idx = t
+        trigger_label: str | None = "Initial" if t == 0 else ("Scheduled" if is_sched else None)
+        trigger = trigger_label is not None
+
         stopped_any = False
+        stopped_syms: list[str] = []
+        stopped_msgs: list[str] = []
         if stop_loss_pct is not None:
             for j in range(nc):
                 if cur_w[j] > 0.05 and stop_cd[j] == 0:
@@ -1593,17 +1616,28 @@ def _simulate_strategy_variant(
                         active_w_raw[j] = 0.0
                         stop_cd[j] = max(1, stop_cooldown)
                         stopped_any = True
+                        stopped_syms.append(cols[j])
+                        stopped_msgs.append(f"TrailStop(-{pos_dd * 100:.1f}%)")
+        if stopped_any:
+            trigger_label = stopped_msgs[0]
+
         if stopped_any:
             active_w_raw[:] = 0.0
         elif trigger and not np.any(stop_cd > 0):
-            active_w_raw = _des(t)
+            active_w_raw, h2, fs = _des(t)
+            if h2:
+                two_cand_days += 1
+                if fs:
+                    forced_single_days += 1
 
         w_new = np.zeros(nc, dtype=np.float64)
-        if use_dd_brake and cur_dd >= dd_stop_frac * dd_budget:
+        if cur_dd >= dd_stop_frac * dd_budget:
             in_dd_brake = True
             dd_cd = dd_cooldown
             dd_scale = 0.0
-        elif use_dd_brake and in_dd_brake:
+            if trigger_label is None:
+                trigger_label = "DDBrakeStop"
+        elif in_dd_brake:
             if cur_dd >= dd_release_frac * dd_budget:
                 dd_scale = 0.0
             else:
@@ -1612,9 +1646,9 @@ def _simulate_strategy_variant(
                     0.20 if dd_cd > 0
                     else (float(np.clip(((max(dd_budget - cur_dd, 0.0) / dd_budget) / 0.70) ** 1.15, 0.05, 1.0)) if cur_dd > 0.30 * dd_budget else 1.0)
                 )
-        elif use_dd_brake and dd_cd > 0:
+        elif dd_cd > 0:
             dd_scale = 0.20
-        elif use_dd_brake and cur_dd > 0.30 * dd_budget:
+        elif cur_dd > 0.30 * dd_budget:
             dd_scale = float(np.clip(((max(dd_budget - cur_dd, 0.0) / dd_budget) / 0.70) ** 1.15, 0.05, 1.0))
         else:
             dd_scale = 1.0
@@ -1624,7 +1658,7 @@ def _simulate_strategy_variant(
                 if stop_cd[j] == 0 and active_w_raw[j] > 0.0:
                     v_sh = float(rv_shock[t, j])
                     wt = min(float(active_w_raw[j]), gap_vol_cap / max(v_sh, 0.05))
-                    if use_dd_brake and cur_dd > 0.30 * dd_budget and dd_cd == 0 and not in_dd_brake:
+                    if cur_dd > 0.30 * dd_budget and dd_cd == 0 and not in_dd_brake:
                         wt = min(wt * dd_scale, max((dd_budget - cur_dd) * 3.2, 0.05) / max(v_sh, 0.05))
                     else:
                         wt *= dd_scale
@@ -1638,6 +1672,38 @@ def _simulate_strategy_variant(
             w_new = cur_w.copy()
 
         trade_l1 = float(np.sum(np.abs(w_new - cur_w)))
+        if record_details and trade_l1 >= 0.04:
+            prev_map = {cols[j]: round(float(cur_w[j]) * 100.0, 1) for j in range(nc)}
+            prev_map["Cash"] = round((1.0 - float(np.sum(cur_w))) * 100.0, 1)
+            next_map = {cols[j]: round(float(w_new[j]) * 100.0, 1) for j in range(nc)}
+            next_map["Cash"] = round((1.0 - float(np.sum(w_new))) * 100.0, 1)
+            prev_lbl = "+".join(stopped_syms) if stopped_any else _format_held(cur_w, cols)
+            next_lbl = _format_held(w_new, cols)
+            trig = trigger_label or "RiskAdj"
+            cat = _categorize_trigger(trig)
+            events_clean.append({
+                "date": idx[t].strftime("%Y-%m-%d"),
+                "trigger": trig,
+                "category": cat,
+                "prev_asset": prev_lbl,
+                "next_asset": next_lbl,
+                "prev_w": prev_map,
+                "next_w": next_map,
+                "turnover_pct": round(trade_l1 * 100.0, 1),
+            })
+            if cat == "stop_loss":
+                s_asset = stopped_syms[0] if stopped_syms else prev_lbl
+                s_px = float(px_df.loc[idx[t], s_asset]) if (px_df is not None and s_asset in px_df and pd.notna(px_df.loc[idx[t], s_asset])) else None
+                stop_exits.append({
+                    "date": idx[t].strftime("%Y-%m-%d"),
+                    "asset": s_asset,
+                    "trigger": trig,
+                    "exit_price": round(s_px, 2) if s_px is not None else None,
+                    "prev_weight_pct": prev_map.get(s_asset, 0.0),
+                    "equity_at_exit": round(float(eq), 2),
+                    "drawdown_pct_at_exit": round(float(dd_hist[t]), 2),
+                })
+
         for j in range(nc):
             if w_new[j] > 0.05 and cur_w[j] <= 0.05:
                 entry_peak_px[j] = float(asset_px[j])
@@ -1648,7 +1714,21 @@ def _simulate_strategy_variant(
         weights[t] = cur_w
 
     ann_turn = float(np.sum(np.abs(np.diff(weights, axis=0))) / max(n / 252.0, 1e-6))
-    return eq_hist, weights, ann_turn
+    return {
+        "eq_hist": eq_hist,
+        "dd_hist": dd_hist,
+        "weights": weights,
+        "ann_turn": ann_turn,
+        "cur_w": cur_w,
+        "stop_cd": stop_cd,
+        "in_dd_brake": in_dd_brake,
+        "last_sched_idx": last_sched_idx,
+        "forced_single_days": forced_single_days,
+        "two_cand_days": two_cand_days,
+        "events_clean": events_clean,
+        "stop_exits": stop_exits,
+        "unbraked_last_raw": _des(n - 1, ignore_cd=True)[0] if record_details else None,
+    }
 
 
 def _compute_drift_monitor(
@@ -1997,260 +2077,68 @@ def _recompute_portfolio_and_persist(
     cpi_acc_arr = feats["cpi_accel_6m"].reindex(idx).fillna(0.0).to_numpy(dtype=np.float64)
     cpi_gate = (cpi_yoy_arr > cpi_yoy_thr) & (cpi_acc_arr > 0.0)
 
-    def _fmt_held(w_vec: np.ndarray) -> str:
-        held = [cols[j] for j in range(nc) if float(w_vec[j]) > 0.05]
-        return "+".join(sorted(held, key=lambda s: float(w_vec[cols.index(s)]), reverse=True)) if held else "Cash"
-
-    def _raw_w(t: int, j: int, bs: float) -> float:
-        if bs <= entry_thr:
-            return 0.0
-        frac = float(np.clip((bs - entry_thr) / max(high_thr - entry_thr, 0.10), 0.0, 1.8))
-        conv = float(np.clip(0.45 + 1.55 * (frac ** 1.35), 0.35, 2.25))
-        rm = 1.0
-        if j == 0:
-            vt = vx_c[t] if np.isfinite(vx_c[t]) else vix_t[t]
-            if np.isfinite(vt):
-                rm *= 0.35 if vt < -0.02 else (1.20 if vt > 0.05 else 1.0)
-            if np.isfinite(kn_vp[t]):
-                rm *= 0.60 if kn_vp[t] > 0.85 else (1.15 if kn_vp[t] < 0.35 else 1.0)
-            if np.isfinite(fl_br[t]) and fl_br[t] > 0.60:
-                rm *= 1.12
-            if np.isfinite(vix_l[t]) and vix_l[t] > 32.0:
-                rm *= 0.55
-        cap_w = max_gross if j < n_core else extra_cap
-        return float(np.clip((target_dvol / float(sv_np[t, j])) * conv * rm, 0.0, cap_w))
-
-    def _desired(t: int) -> tuple[np.ndarray, bool, bool]:
-        out = np.zeros(nc, dtype=np.float64)
-        row = sc_np[t]
-        if not np.any(np.isfinite(row)):
-            return out, False, True
-        avail = stop_cd == 0
-        cand = [j for j in range(n_core) if avail[j] and np.isfinite(row[j]) and row[j] > entry_thr]
-        if not cand:
-            cand = [j for j in range(n_core, nc) if avail[j] and np.isfinite(row[j]) and row[j] > entry_thr]
-        if not cand:
-            return out, False, True
-        cand.sort(key=lambda j: float(row[j]), reverse=True)
-        j0 = cand[0]
-        w0 = _raw_w(t, j0, float(row[j0]))
-        has_two = len(cand) >= 2
-        if not has_two:
-            out[j0] = w0
-            return out, False, True
-        j1 = cand[1]
-        s2 = 0.0 if (bool(cpi_gate[t]) or float(corr_np[t, j0, j1]) > pair_corr_thr) else 1.0
-        if s2 <= 1e-6:
-            out[j0] = w0
-            return out, True, True
-        use = [j0, j1]
-        ex = np.array([
-            max(float(row[j0]) - entry_thr, 1e-4) ** score_power,
-            s2 * (max(float(row[j1]) - entry_thr, 1e-4) ** score_power),
-        ])
-        shares = ex / ex.sum()
-        raw_unit = np.array([shares[k] / sv_np[t, j] for k, j in enumerate(use)])
-        pv_u = math.sqrt(max(float(raw_unit @ cov_np[t][np.ix_(use, use)] @ raw_unit), 1e-8))
-        w_sub = raw_unit * ((w0 * sv_np[t, j0]) / pv_u)
-        for k, j in enumerate(use):
-            out[j] = min(float(w_sub[k]), max_gross if j < n_core else extra_cap)
-        tot = float(out.sum())
-        if tot > max_gross:
-            out *= max_gross / tot
-        return out, True, False
-
-    # Full stateful simulation loop (2008-01-02 .. as_of_dt)
-    weights = np.zeros((n, nc), dtype=np.float64)
-    eq_hist = np.ones(n, dtype=np.float64)
-    dd_hist = np.zeros(n, dtype=np.float64)
-    eq = 1.0
-    cur_w = np.zeros(nc, dtype=np.float64)
-    asset_px = np.ones(nc, dtype=np.float64)
-    entry_peak_px = np.ones(nc, dtype=np.float64)
-    stop_cd = np.zeros(nc, dtype=int)
-    active_w_raw = np.zeros(nc, dtype=np.float64)
-    dd_cd = 0
-    in_dd_brake = False
-    forced_single_days = 0
-    two_cand_days = 0
-    events_clean: list[dict[str, Any]] = []
-    stop_exits: list[dict[str, Any]] = []
-    last_sched_idx = 0
-
-    for t in range(n):
-        asset_px *= np.maximum(1.0 + risk_r[t], 0.1)
-        if t > 0:
-            cw = 1.0 - float(np.sum(cur_w))
-            pr = float(np.dot(cur_w, risk_r[t])) + cw * float(cash_r[t]) - max(-cw, 0.0) * d_spread
-            eq *= max(1.0 + pr, 0.01)
-        eq_hist[t] = eq
-        ref_peak = max(float(np.max(eq_hist[max(0, t - dd_window) : t + 1])), 1e-12)
-        cur_dd = 1.0 - eq / ref_peak
-        dd_hist[t] = -cur_dd * 100.0
-        stop_cd = np.maximum(stop_cd - 1, 0)
-        if dd_cd > 0:
-            dd_cd -= 1
-        for j in range(nc):
-            if cur_w[j] > 0.05 and asset_px[j] > entry_peak_px[j]:
-                entry_peak_px[j] = float(asset_px[j])
-
-        is_sched = (t == 0) or (t % base_interval == 0)
-        if is_sched:
-            last_sched_idx = t
-        trigger_label: str | None = "Initial" if t == 0 else ("Scheduled" if is_sched else None)
-        trigger = trigger_label is not None
-
-        stopped_any = False
-        stopped_syms: list[str] = []
-        stopped_msgs: list[str] = []
-        for j in range(nc):
-            if cur_w[j] > 0.05 and stop_cd[j] == 0:
-                pos_dd = 1.0 - float(asset_px[j]) / max(entry_peak_px[j], 1e-12)
-                if pos_dd >= stop_loss_pct:
-                    active_w_raw[j] = 0.0
-                    stop_cd[j] = max(1, stop_cooldown)
-                    stopped_any = True
-                    stopped_syms.append(cols[j])
-                    stopped_msgs.append(f"TrailStop(-{pos_dd * 100:.1f}%)")
-        if stopped_any:
-            trigger_label = stopped_msgs[0]
-
-        if stopped_any:
-            active_w_raw[:] = 0.0
-        elif trigger and not np.any(stop_cd > 0):
-            active_w_raw, h2, fs = _desired(t)
-            if h2:
-                two_cand_days += 1
-                if fs:
-                    forced_single_days += 1
-
-        w_new = np.zeros(nc, dtype=np.float64)
-        if cur_dd >= dd_stop_frac * dd_budget:
-            in_dd_brake = True
-            dd_cd = dd_cooldown
-            dd_scale = 0.0
-            if trigger_label is None:
-                trigger_label = "DDBrakeStop"
-        elif in_dd_brake:
-            if cur_dd >= dd_release_frac * dd_budget:
-                dd_scale = 0.0
-            else:
-                in_dd_brake = False
-                dd_scale = (
-                    0.20 if dd_cd > 0
-                    else (float(np.clip(((max(dd_budget - cur_dd, 0.0) / dd_budget) / 0.70) ** 1.15, 0.05, 1.0)) if cur_dd > 0.30 * dd_budget else 1.0)
-                )
-        elif dd_cd > 0:
-            dd_scale = 0.20
-        elif cur_dd > 0.30 * dd_budget:
-            dd_scale = float(np.clip(((max(dd_budget - cur_dd, 0.0) / dd_budget) / 0.70) ** 1.15, 0.05, 1.0))
-        else:
-            dd_scale = 1.0
-
-        if dd_scale > 0.0:
-            for j in range(nc):
-                if stop_cd[j] == 0 and active_w_raw[j] > 0.0:
-                    v_sh = float(rv_shock[t, j])
-                    wt = min(float(active_w_raw[j]), gap_vol_cap / max(v_sh, 0.05))
-                    if cur_dd > 0.30 * dd_budget and dd_cd == 0 and not in_dd_brake:
-                        wt = min(wt * dd_scale, max((dd_budget - cur_dd) * 3.2, 0.05) / max(v_sh, 0.05))
-                    else:
-                        wt *= dd_scale
-                    wt *= pe_m_np[t, j]
-                    w_new[j] = float(np.clip(wt, 0.0, max_gross if j < n_core else extra_cap))
-            tot_w = float(w_new.sum())
-            if tot_w > max_gross:
-                w_new *= max_gross / tot_w
-
-        if (not trigger) and (not stopped_any) and float(np.sum(np.abs(w_new - cur_w))) < 0.08 and float(np.sum(w_new)) > 0.0:
-            w_new = cur_w.copy()
-
-        trade_l1 = float(np.sum(np.abs(w_new - cur_w)))
-        if trade_l1 >= 0.04:
-            prev_map = {cols[j]: round(float(cur_w[j]) * 100.0, 1) for j in range(nc)}
-            prev_map["Cash"] = round((1.0 - float(np.sum(cur_w))) * 100.0, 1)
-            next_map = {cols[j]: round(float(w_new[j]) * 100.0, 1) for j in range(nc)}
-            next_map["Cash"] = round((1.0 - float(np.sum(w_new))) * 100.0, 1)
-            prev_lbl = "+".join(stopped_syms) if stopped_any else _fmt_held(cur_w)
-            next_lbl = _fmt_held(w_new)
-            trig = trigger_label or "RiskAdj"
-            cat = _categorize_trigger(trig)
-            evt_obj = {
-                "date": idx[t].strftime("%Y-%m-%d"),
-                "trigger": trig,
-                "category": cat,
-                "prev_asset": prev_lbl,
-                "next_asset": next_lbl,
-                "prev_w": prev_map,
-                "next_w": next_map,
-                "turnover_pct": round(trade_l1 * 100.0, 1),
-            }
-            events_clean.append(evt_obj)
-            if cat == "stop_loss":
-                s_asset = stopped_syms[0] if stopped_syms else prev_lbl
-                s_px = float(px_df.loc[idx[t], s_asset]) if (s_asset in px_df and pd.notna(px_df.loc[idx[t], s_asset])) else None
-                prev_wt = prev_map.get(s_asset, 0.0)
-                stop_exits.append({
-                    "date": idx[t].strftime("%Y-%m-%d"),
-                    "asset": s_asset,
-                    "trigger": trig,
-                    "exit_price": round(s_px, 2) if s_px is not None else None,
-                    "prev_weight_pct": prev_wt,
-                    "equity_at_exit": round(float(eq), 2),
-                    "drawdown_pct_at_exit": round(float(dd_hist[t]), 2),
-                })
-
-        for j in range(nc):
-            if w_new[j] > 0.05 and cur_w[j] <= 0.05:
-                entry_peak_px[j] = float(asset_px[j])
-        if t > 0 and trade_l1 > 0:
-            eq *= max(1.0 - trade_l1 * tx_rate, 0.01)
-            eq_hist[t] = eq
-        cur_w = w_new
-        weights[t] = cur_w
-
-    # Benchmarks (exact cumulative return series + live Stage 10 / Monthly no-stop simulations)
-    dsv_raw_np = np.maximum(dsv_raw.reindex(idx).fillna(0.15).to_numpy(dtype=np.float64), 0.035)
-    eq_s10_np, w_s10_np, turn_s10 = _simulate_strategy_variant(
-        sc_np=sc_np,
-        sv_np=dsv_raw_np,
-        risk_r=risk_r,
-        cash_r=cash_r,
-        rv_shock=rv_shock,
-        pe_m_np=pe_m_np,
-        cov_np=cov_np,
-        corr_np=corr_np,
-        vix_t=vix_t,
-        vx_c=vx_c,
-        vix_l=vix_l,
-        kn_vp=kn_vp,
-        fl_br=fl_br,
-        cpi_gate=cpi_gate,
-        always_single=True,
-        stop_loss_pct=stop_loss_pct,
-        use_dd_brake=True,
-    )
-    eq_ns_np, w_ns_np, turn_ns = _simulate_strategy_variant(
-        sc_np=sc_np,
+    sim_common: dict[str, Any] = {
+        "cols": cols,
+        "idx": idx,
+        "sc_np": sc_np,
+        "risk_r": risk_r,
+        "cash_r": cash_r,
+        "rv_shock": rv_shock,
+        "pe_m_np": pe_m_np,
+        "cov_np": cov_np,
+        "corr_np": corr_np,
+        "vix_t": vix_t,
+        "vx_c": vx_c,
+        "vix_l": vix_l,
+        "kn_vp": kn_vp,
+        "fl_br": fl_br,
+        "cpi_gate": cpi_gate,
+        "n_core": n_core,
+        "dd_window": dd_window,
+        "dd_budget": dd_budget,
+        "dd_stop_frac": dd_stop_frac,
+        "dd_release_frac": dd_release_frac,
+        "dd_cooldown": dd_cooldown,
+        "base_interval": base_interval,
+        "stop_cooldown": stop_cooldown,
+        "entry_thr": entry_thr,
+        "high_thr": high_thr,
+        "target_dvol": target_dvol,
+        "gap_vol_cap": gap_vol_cap,
+        "max_gross": max_gross,
+        "extra_cap": extra_cap,
+        "pair_corr_thr": pair_corr_thr,
+        "score_power": score_power,
+        "d_spread": d_spread,
+        "tx_rate": tx_rate,
+    }
+    sim_main = _run_stage13_sim(
+        **sim_common,
+        px_df=px_df,
         sv_np=sv_np,
-        risk_r=risk_r,
-        cash_r=cash_r,
-        rv_shock=rv_shock,
-        pe_m_np=pe_m_np,
-        cov_np=cov_np,
-        corr_np=corr_np,
-        vix_t=vix_t,
-        vx_c=vx_c,
-        vix_l=vix_l,
-        kn_vp=kn_vp,
-        fl_br=fl_br,
-        cpi_gate=cpi_gate,
-        always_single=False,
-        stop_loss_pct=None,
-        use_dd_brake=True,
+        stop_loss_pct=stop_loss_pct,
+        record_details=True,
     )
-    eq_s10 = pd.Series(eq_s10_np, index=idx)
-    eq_ns = pd.Series(eq_ns_np, index=idx)
+    eq_hist = sim_main["eq_hist"]
+    dd_hist = sim_main["dd_hist"]
+    weights = sim_main["weights"]
+    cur_w = sim_main["cur_w"]
+    stop_cd = sim_main["stop_cd"]
+    in_dd_brake = sim_main["in_dd_brake"]
+    last_sched_idx = sim_main["last_sched_idx"]
+    forced_single_days = sim_main["forced_single_days"]
+    two_cand_days = sim_main["two_cand_days"]
+    events_clean = sim_main["events_clean"]
+    stop_exits = sim_main["stop_exits"]
+
+    # Live Stage 10 single (raw DSV) and Monthly no-stop variants via the same loop
+    dsv_raw_np = np.maximum(dsv_raw.reindex(idx).fillna(0.15).to_numpy(dtype=np.float64), 0.035)
+    sim_s10 = _run_stage13_sim(**sim_common, sv_np=dsv_raw_np, stop_loss_pct=stop_loss_pct, always_single=True)
+    sim_ns = _run_stage13_sim(**sim_common, sv_np=sv_np, stop_loss_pct=None)
+    eq_s10 = pd.Series(sim_s10["eq_hist"], index=idx)
+    eq_ns = pd.Series(sim_ns["eq_hist"], index=idx)
+    w_s10_np, turn_s10 = sim_s10["weights"], sim_s10["ann_turn"]
+    w_ns_np, turn_ns = sim_ns["weights"], sim_ns["ann_turn"]
 
     rsp_bh = (1.0 + ret_df["RSP"].reindex(idx).fillna(0.0)).cumprod()
     spy_bh = (1.0 + ret_df["SPY"].reindex(idx).fillna(0.0)).cumprod()
@@ -2259,7 +2147,7 @@ def _recompute_portfolio_and_persist(
     eq_ser = pd.Series(eq_hist, index=idx)
     cum_peak = eq_ser.cummax()
     cum_dd_pct = (eq_ser / cum_peak - 1.0) * 100.0
-    ann_turn = float(np.sum(np.abs(np.diff(weights, axis=0))) / max(n / 252.0, 1e-6))
+    ann_turn = sim_main["ann_turn"]
 
     pe_rsp_pct = (pe50_map["RSP"].rolling(504, min_periods=63).rank(pct=True) * 100.0).reindex(idx)
     hist_rows = []
@@ -2457,10 +2345,7 @@ def _recompute_portfolio_and_persist(
     unbraked_var_d = 0.0
     unbraked_mu_d = r_cash_d
     if gross_lev < 0.05 and (in_dd_brake or int(np.max(stop_cd)) > 0):
-        saved_cd = stop_cd.copy()
-        stop_cd = np.zeros(nc, dtype=int)
-        w_raw_u, _, _ = _desired(last_i)
-        stop_cd = saved_cd
+        w_raw_u = sim_main["unbraked_last_raw"]
         w_u = np.clip(w_raw_u * pe_m_np[last_i], 0.0, max_gross)
         for j in range(n_core, nc):
             w_u[j] = min(w_u[j], extra_cap)
@@ -2474,7 +2359,7 @@ def _recompute_portfolio_and_persist(
             unbraked_ann_vol_pct = round(math.sqrt(unbraked_var_d * 252.0) * 100.0, 2)
             unbraked_weights_pct = {cols[j]: round(float(w_u[j]) * 100.0, 1) for j in range(nc)}
             unbraked_weights_pct["Cash"] = round((1.0 - float(np.sum(w_u))) * 100.0, 1)
-            unbraked_label = _fmt_held(w_u)
+            unbraked_label = _format_held(w_u, cols)
 
     cone_points: list[dict[str, Any]] = [
         {

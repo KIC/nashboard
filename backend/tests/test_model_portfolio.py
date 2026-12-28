@@ -402,7 +402,7 @@ def test_model_portfolio_live_drift_monitor_and_benchmarks(tmp_path: Path):
     from app.services.model_portfolio_daily import (
         _compute_drift_monitor,
         _compute_metrics_dict,
-        _simulate_strategy_variant,
+        _run_stage13_sim,
         _spearman_corr_np,
     )
 
@@ -445,20 +445,22 @@ def test_model_portfolio_live_drift_monitor_and_benchmarks(tmp_path: Path):
     corr_np = np.repeat(np.eye(4)[None, :, :], n, axis=0)
     ones = np.ones(n, dtype=np.float64)
     zeros = np.zeros(n, dtype=np.float64)
-    eq_s10_np, w_s10, turn_s10 = _simulate_strategy_variant(
-        sc_np=sc_np, sv_np=sv_np, risk_r=risk_r, cash_r=cash_r, rv_shock=sv_np,
+    sim_s10 = _run_stage13_sim(
+        cols=cols, idx=idx, sc_np=sc_np, sv_np=sv_np, risk_r=risk_r, cash_r=cash_r, rv_shock=sv_np,
         pe_m_np=np.ones((n, 4)), cov_np=cov_np, corr_np=corr_np,
         vix_t=ones * 0.06, vx_c=np.full(n, np.nan), vix_l=ones * 18.0,
         kn_vp=ones * 0.5, fl_br=ones * 0.5, cpi_gate=zeros.astype(bool),
-        always_single=True, stop_loss_pct=0.10, use_dd_brake=True,
+        always_single=True, stop_loss_pct=0.10,
     )
-    eq_ns_np, w_ns, turn_ns = _simulate_strategy_variant(
-        sc_np=sc_np, sv_np=sv_np, risk_r=risk_r, cash_r=cash_r, rv_shock=sv_np,
+    sim_ns = _run_stage13_sim(
+        cols=cols, idx=idx, sc_np=sc_np, sv_np=sv_np, risk_r=risk_r, cash_r=cash_r, rv_shock=sv_np,
         pe_m_np=np.ones((n, 4)), cov_np=cov_np, corr_np=corr_np,
         vix_t=ones * 0.06, vx_c=np.full(n, np.nan), vix_l=ones * 18.0,
         kn_vp=ones * 0.5, fl_br=ones * 0.5, cpi_gate=zeros.astype(bool),
-        always_single=False, stop_loss_pct=None, use_dd_brake=True,
+        always_single=False, stop_loss_pct=None,
     )
+    eq_s10_np, w_s10, turn_s10 = sim_s10["eq_hist"], sim_s10["weights"], sim_s10["ann_turn"]
+    eq_ns_np, w_ns, turn_ns = sim_ns["eq_hist"], sim_ns["weights"], sim_ns["ann_turn"]
     assert len(eq_s10_np) == n and len(eq_ns_np) == n
     assert np.all(np.isfinite(eq_s10_np)) and np.all(np.isfinite(eq_ns_np))
     assert turn_s10 >= 0.0 and turn_ns >= 0.0
