@@ -717,6 +717,9 @@ def main() -> int:
             .sort_values("SRt_08_26", ascending=False)
             .to_dict(orient="records")
         )
+    elif OUT_PATH.exists():
+        with gzip.open(OUT_PATH, "rb") as f_prev:
+            stage8_summary = json.loads(f_prev.read().decode("utf-8")).get("stage8_event_study", [])
     else:
         stage8_summary = []
 
@@ -741,7 +744,7 @@ def main() -> int:
     w_sig_c = rb_champ["weights_df"]
     rb_c_15 = run_custom_backtest(w_sig_c.loc["2015-01-02":], rets_all[risk_cols], cash_ret, rets["SPY"], 5.0, 100.0)
     rb_c_0816 = run_custom_backtest(w_sig_c.loc["2008-01-02":"2016-12-31"], rets_all[risk_cols], cash_ret, rets["SPY"], 5.0, 100.0)
-    rb_c_1726 = run_custom_backtest(w_sig_c.loc["2017-01-01":"2026-12-23"], rets_all[risk_cols], cash_ret, rets["SPY"], 5.0, 100.0)
+    rb_c_1726 = run_custom_backtest(w_sig_c.loc["2017-01-01":], rets_all[risk_cols], cash_ret, rets["SPY"], 5.0, 100.0)
 
     drift_monitor = _build_drift_monitor(
         scores_all, dsv_all, rets_all, cash_ret, X_full,

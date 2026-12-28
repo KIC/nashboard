@@ -13,7 +13,6 @@ import math
 import warnings
 from typing import Any
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
 import torch
@@ -232,6 +231,8 @@ def walk_forward_predict(
                     rm = Ridge(alpha=max(400.0, 0.8 * len(y_ok))).fit(Zj[:, sel], y_ok)
                     mdl = ("screened_ridge", sel, rm)
                 elif model_name == "lgbm":
+                    import lightgbm as lgb
+
                     mdl = lgb.LGBMRegressor(
                         n_estimators=90,
                         learning_rate=0.03,
@@ -262,6 +263,8 @@ def walk_forward_predict(
                     yc = y_crash_np[tr_idx, j]
                     okc = np.isfinite(yc)
                     if okc.sum() >= 150 and len(np.unique(yc[okc])) == 2:
+                        import lightgbm as lgb
+
                         cmdl = lgb.LGBMClassifier(
                             n_estimators=60,
                             learning_rate=0.04,

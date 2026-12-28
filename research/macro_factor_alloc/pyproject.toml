@@ -1,0 +1,25 @@
+[project]
+name = "nashboard-macro-factor-alloc"
+version = "0.1.0"
+description = "Quarterly retrain pipeline for the Nashboard Stage 13 Model Portfolio (CPU-only PyTorch)"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28.0",
+    "matplotlib>=3.9.0",
+    "numpy>=2.1.0",
+    "pandas>=2.2.0",
+    "scikit-learn>=1.5.0",
+    "scipy>=1.14.0",
+    "torch>=2.5.0",
+    "yfinance>=0.2.50",
+]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
