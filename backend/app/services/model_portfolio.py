@@ -34,10 +34,6 @@ def clear_model_portfolio_cache() -> None:
         _HTTP_CACHE.clear()
 
 
-# Backwards-compatible alias
-clear_bundle_cache = clear_model_portfolio_cache
-
-
 def _parse_iso_date(value: str | None) -> date | None:
     if not value:
         return None
@@ -259,7 +255,7 @@ def build_model_portfolio_response(
             age_days=age_days,
             max_age_days=max_age,
             is_stale=is_stale,
-            source_origin="db_live" if live_db_date else "bundle_snapshot",
+            source_origin="db_live" if live_db_date else "feed_sync",
             status="stale" if is_stale else "fresh",
         )
         sources_out.append(entry)

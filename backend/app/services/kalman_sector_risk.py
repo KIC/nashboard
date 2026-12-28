@@ -10,12 +10,13 @@ import math
 import threading
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import pandas as pd
 
-from app.models import SectorRotationDispersionPoint, SectorRotationKalmanRisk
+if TYPE_CHECKING:
+    from app.models import SectorRotationKalmanRisk
 
 _WEIGHTS_PATH = Path(__file__).resolve().parents[1] / "assets" / "kalman_multi_dcc_weights.npz"
 _OOS_DIAG_PATH = Path(__file__).resolve().parents[1] / "assets" / "kalman_multi_dcc_oos_diag.npz"
@@ -557,6 +558,56 @@ def _run_multi_kf_np(
     }
 
 
+def _run_multi_ensemble_np(
+    Y_rel: np.ndarray,
+    r_mat: np.ndarray,
+    bundle: dict[str, Any],
+    *,
+    full_outputs: bool = False,
+) -> dict[str, np.ndarray]:
+    """Run multi-seed pure-NumPy Multivariate DCC Kalman-Net ensemble."""
+    K, W, M, L = bundle["K"], bundle["W"], bundle["M"], bundle["L"]
+    mf = _build_multivariate_features_np(r_mat, K=K, W=W, M=M)
+    T, N = Y_rel.shape
+    n_s = float(len(bundle["models"]))
+    acc_sig = np.zeros((T, N, N) if full_outputs else (N, N), dtype=np.float64)
+    acc_log_disp = np.zeros(T, dtype=np.float64)
+    acc_zh = np.zeros((T, K), dtype=np.float64) if full_outputs else None
+    acc_tz = np.zeros((T, K), dtype=np.float64) if full_outputs else None
+
+    for m in bundle["models"]:
+        f_sc = np.clip((mf["pooled_feats"] - m["scaler_mean"]) / m["scaler_std"], -6.0, 6.0)
+        out = _run_multi_kf_np(
+            Y_rel=Y_rel,
+            feats_sc=f_sc,
+            lam_seq=mf["lam_seq"],
+            refresh_mask=mf["refresh_mask"],
+            evf=mf["ewma_var_f_corr"],
+            ivb=mf["idio_var_corr"],
+            vol_base=mf["asset_vol_base"],
+            em_params=bundle["em_params"],
+            params=m,
+            L=L,
+        )
+        acc_sig += out["Sigma_hat"] if full_outputs else out["Sigma_hat"][-1]
+        acc_log_disp += np.log(np.maximum(out["disp_hat"], 1e-8))
+        if acc_zh is not None and acc_tz is not None:
+            acc_zh += out["z_hat"]
+            acc_tz += out["trend_z"]
+
+    disp_series = np.exp(acc_log_disp / n_s)
+    if not full_outputs:
+        sig_last = 0.5 * (acc_sig / n_s + (acc_sig / n_s).T)
+        return {"sigma_last": sig_last, "disp_series": disp_series}
+    assert acc_zh is not None and acc_tz is not None
+    return {
+        "Sigma_hat": acc_sig / n_s,
+        "disp_series": disp_series,
+        "z_hat": acc_zh / n_s,
+        "trend_z": acc_tz / n_s,
+    }
+
+
 def _compute_cached_ensemble_state(sec_close: pd.DataFrame, bundle: dict[str, Any], as_of_date: str) -> dict[str, Any] | None:
     sectors = bundle["sectors"]
     if any(s not in sec_close.columns for s in sectors):
@@ -577,7 +628,6 @@ def _compute_cached_ensemble_state(sec_close: pd.DataFrame, bundle: dict[str, An
     # Zero-anchored log prices & log returns (matching research data.py)
     with np.errstate(invalid="ignore", divide="ignore"):
         log_px = np.where(close_mat > 0.0, np.log(close_mat), np.nan)
-    # Forward fill rare gaps if any exist
     for c_i in range(log_px.shape[1]):
         col = log_px[:, c_i]
         fin = np.where(np.isfinite(col))[0]
@@ -595,40 +645,12 @@ def _compute_cached_ensemble_state(sec_close: pd.DataFrame, bundle: dict[str, An
     r_mat = np.zeros_like(log_px)
     r_mat[1:] = log_px[1:] - log_px[:-1]
 
-    K, W, M, L = bundle["K"], bundle["W"], bundle["M"], bundle["L"]
-    mf = _build_multivariate_features_np(r_mat, K=K, W=W, M=M)
-    T = len(df)
-    N = len(sectors)
-    acc_sig_last = np.zeros((N, N), dtype=np.float64)
-    acc_log_disp = np.zeros(T, dtype=np.float64)
-
-    n_s = float(len(bundle["models"]))
-    for m in bundle["models"]:
-        f_sc = np.clip((mf["pooled_feats"] - m["scaler_mean"]) / m["scaler_std"], -6.0, 6.0)
-        out = _run_multi_kf_np(
-            Y_rel=Y_rel,
-            feats_sc=f_sc,
-            lam_seq=mf["lam_seq"],
-            refresh_mask=mf["refresh_mask"],
-            evf=mf["ewma_var_f_corr"],
-            ivb=mf["idio_var_corr"],
-            vol_base=mf["asset_vol_base"],
-            em_params=bundle["em_params"],
-            params=m,
-            L=L,
-        )
-        acc_sig_last += out["Sigma_hat"][-1]
-        acc_log_disp += np.log(np.maximum(out["disp_hat"], 1e-8))
-
-    sig_last = 0.5 * (acc_sig_last / n_s + (acc_sig_last / n_s).T)
-    disp_series = np.exp(acc_log_disp / n_s)
-
-    dates_iso = [pd.Timestamp(dt).strftime("%Y-%m-%d") for dt in df.index]
+    ens = _run_multi_ensemble_np(Y_rel, r_mat, bundle, full_outputs=False)
     state = {
         "sectors": sectors,
-        "dates": dates_iso,
-        "sigma_last": sig_last,
-        "disp_series": disp_series,
+        "dates": [pd.Timestamp(dt).strftime("%Y-%m-%d") for dt in df.index],
+        "sigma_last": ens["sigma_last"],
+        "disp_series": ens["disp_series"],
     }
     with _STATE_CACHE_LOCK:
         if len(_MULTI_STATE_CACHE) >= _MULTI_STATE_CACHE_MAX:
@@ -645,6 +667,8 @@ def compute_sector_kalman_risk(
     as_of_date: str,
 ) -> SectorRotationKalmanRisk | None:
     """Compute Path A risk & dispersion telemetry overlay using pure-NumPy KalmanNet_Multi_DCC."""
+    from app.models import SectorRotationDispersionPoint, SectorRotationKalmanRisk
+
     bundle = _load_multi_bundle()
     if bundle is None or sec_close.empty:
         return None
@@ -801,11 +825,7 @@ def compute_multi_dcc_kalman_features(
     *,
     multi_eval_start: str = "2008-01-02",
 ) -> pd.DataFrame | None:
-    """Compute the 13 Multi-DCC `kn_*` feature columns via pure-NumPy ensemble inference.
-
-    Reuses `_load_multi_bundle`, `_build_multivariate_features_np`, and `_run_multi_kf_np`
-    directly so Model Portfolio and Sector Rotation share the exact same Kalman engine.
-    """
+    """Compute the 13 Multi-DCC `kn_*` feature columns via the shared pure-NumPy ensemble."""
     bundle = _load_multi_bundle()
     if bundle is None or sec_ret.empty:
         return None
@@ -820,39 +840,10 @@ def compute_multi_dcc_kalman_features(
     r_mat = np.log1p(sr.to_numpy(dtype=np.float64))
     log_px = np.cumsum(r_mat, axis=0)
     Y_rel = log_px - log_px[0:1, :]
+    ens = _run_multi_ensemble_np(Y_rel, r_mat, bundle, full_outputs=True)
+    sig_ens, disp_ens, zh_ens, tz_ens = ens["Sigma_hat"], ens["disp_series"], ens["z_hat"], ens["trend_z"]
 
-    K, W, M, L = bundle["K"], bundle["W"], bundle["M"], bundle["L"]
-    mf = _build_multivariate_features_np(r_mat, K=K, W=W, M=M)
     T, N = Y_rel.shape
-    acc_sig = np.zeros((T, N, N), dtype=np.float64)
-    acc_log_disp = np.zeros(T, dtype=np.float64)
-    acc_zh = np.zeros((T, K), dtype=np.float64)
-    acc_tz = np.zeros((T, K), dtype=np.float64)
-    n_s = float(len(bundle["models"]))
-    for m in bundle["models"]:
-        f_sc = np.clip((mf["pooled_feats"] - m["scaler_mean"]) / m["scaler_std"], -6.0, 6.0)
-        out = _run_multi_kf_np(
-            Y_rel=Y_rel,
-            feats_sc=f_sc,
-            lam_seq=mf["lam_seq"],
-            refresh_mask=mf["refresh_mask"],
-            evf=mf["ewma_var_f_corr"],
-            ivb=mf["idio_var_corr"],
-            vol_base=mf["asset_vol_base"],
-            em_params=bundle["em_params"],
-            params=m,
-            L=L,
-        )
-        acc_sig += out["Sigma_hat"]
-        acc_log_disp += np.log(np.maximum(out["disp_hat"], 1e-8))
-        acc_zh += out["z_hat"]
-        acc_tz += out["trend_z"]
-
-    sig_ens = acc_sig / n_s
-    disp_ens = np.exp(acc_log_disp / n_s)
-    zh_ens = acc_zh / n_s
-    tz_ens = acc_tz / n_s
-
     mask = np.asarray(dates >= pd.Timestamp(multi_eval_start), dtype=bool)
     w_ew = np.full(N, 1.0 / N, dtype=np.float64)
     cyc_idx = [i for i, s in enumerate(sectors) if s in CYCLICAL_SECTORS]
@@ -896,3 +887,68 @@ def compute_multi_dcc_kalman_features(
     df_m["kn_ew_vol_chg_5d"] = df_m["kn_ew_vol_hat"].pct_change(5, fill_method=None)
     df_m["kn_corr_chg_21d"] = df_m["kn_avg_corr"].diff(21)
     return df_m
+
+
+def compute_kalman_features_df(
+    sec_ret: pd.DataFrame,
+    spy_close: pd.Series | None = None,
+    spy_high: pd.Series | None = None,
+    spy_low: pd.Series | None = None,
+    *,
+    multi_eval_start: str = "2008-01-02",
+    single_eval_start: str = "2021-01-04",
+) -> pd.DataFrame | None:
+    """Compute the full 19-column `kalman.pkl` feature table using the shared pure-NumPy engines.
+
+    Used by both `backend/app/services/model_portfolio_daily.py` and
+    `research/macro_factor_alloc/src/kalman_np.py` (single source of truth).
+    """
+    from app.services.kalman_cone import compute_single_kalman_h21_features
+
+    df_m = compute_multi_dcc_kalman_features(sec_ret, multi_eval_start=multi_eval_start)
+    if df_m is None:
+        return None
+    bundle = _load_multi_bundle()
+    assert bundle is not None
+
+    dates = df_m.index
+    ann = math.sqrt(252.0)
+    eval_s = np.asarray(dates >= pd.Timestamp(single_eval_start), dtype=bool)
+    s_cols: dict[str, Any] = {}
+
+    if spy_close is not None and not spy_close.empty:
+        sp_c = pd.to_numeric(spy_close, errors="coerce").reindex(dates).ffill().bfill()
+        sp_h = (
+            pd.to_numeric(spy_high, errors="coerce").reindex(dates).fillna(sp_c)
+            if spy_high is not None and not spy_high.empty
+            else sp_c
+        )
+        sp_l = (
+            pd.to_numeric(spy_low, errors="coerce").reindex(dates).fillna(sp_c)
+            if spy_low is not None and not spy_low.empty
+            else sp_c
+        )
+        spy_out = compute_single_kalman_h21_features(
+            sp_c.to_numpy(dtype=np.float64),
+            sp_h.to_numpy(dtype=np.float64),
+            sp_l.to_numpy(dtype=np.float64),
+        )
+        if spy_out is not None:
+            # Matches load_db.py / kalman_oos_history.csv.gz convention: sqrt(s2_hat) * sqrt(252)
+            s_cols["kn_spy_vol_hat"] = np.where(
+                eval_s, np.sqrt(np.maximum(spy_out["s2_hat"], 1e-12)) * ann, np.nan
+            )
+            s_cols["kn_spy_trend_z"] = np.where(eval_s, spy_out["trend_z"], np.nan)
+            s_cols["kn_spy_z_hat"] = np.where(eval_s, spy_out["z_hat"], np.nan)
+
+    r_mat = np.log1p(sec_ret[bundle["sectors"]].reindex(dates).fillna(0.0).clip(-0.95, 2.0).to_numpy(dtype=np.float64))
+    ew_close = np.exp(np.cumsum(np.mean(r_mat, axis=1)))
+    ew_out = compute_single_kalman_h21_features(ew_close, ew_close, ew_close)
+    if ew_out is not None:
+        s_cols["kn_mkt_ew_vol_hat"] = np.where(
+            eval_s, np.sqrt(np.maximum(ew_out["s2_hat"], 1e-12)) * ann, np.nan
+        )
+        s_cols["kn_mkt_ew_trend_z"] = np.where(eval_s, ew_out["trend_z"], np.nan)
+        s_cols["kn_mkt_ew_z_hat"] = np.where(eval_s, ew_out["z_hat"], np.nan)
+
+    return pd.concat([df_m, pd.DataFrame(s_cols, index=dates)], axis=1) if s_cols else df_m

@@ -814,7 +814,7 @@ class ModelPortfolioDataSourceStatus(BaseModel):
     age_days: int
     max_age_days: int
     is_stale: bool
-    source_origin: Literal["bundle_snapshot", "db_live"] = "bundle_snapshot"
+    source_origin: Literal["feed_sync", "db_live"] = "feed_sync"
     status: Literal["fresh", "stale"] = "fresh"
 
 

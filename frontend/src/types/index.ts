@@ -793,7 +793,7 @@ export interface ModelPortfolioDataSourceStatus {
   age_days: number;
   max_age_days: number;
   is_stale: boolean;
-  source_origin: "bundle_snapshot" | "db_live";
+  source_origin: "feed_sync" | "db_live";
   status: "fresh" | "stale";
 }
 
