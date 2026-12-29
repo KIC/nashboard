@@ -88,7 +88,7 @@ DEFAULT_FEED_CATALOG: tuple[tuple[str, str, str, int, str | None], ...] = (
     ("fred_SOFR", "SOFR Overnight Rate (FRED)", "Macro (FRED)", 6, None),
     ("fred_T10Y2Y", "Yield Curve 10Y-2Y (FRED)", "Macro (FRED)", 5, None),
     ("fred_WALCL", "Fed Balance Sheet H.4.1 (FRED)", "Macro (FRED)", 14, None),
-    ("shiller_eps", "Shiller S&P 500 CAPE (eco3min) & Earnings", "Macro (FRED)", 90, None),
+    ("shiller_eps", "S&P 500 CAPE & Shiller Earnings", "eco3min / Shiller", 90, None),
     ("squeezemetrics_gex", "SqueezeMetrics DIX & GEX", "Options / GEX", 6, None),
     ("yf_GLD", "Gold ETF (GLD)", "Market ETFs", 5, "GLD"),
     ("yf_RSP", "Equal-Weight S&P 500 (RSP)", "Market ETFs", 5, None),
@@ -2627,8 +2627,8 @@ def _seed_defaults_if_empty(db_path: Path, *, force: bool = False) -> None:
                 [(sid, lbl, grp, mad, lsym, now_iso) for sid, lbl, grp, mad, lsym in DEFAULT_FEED_CATALOG],
             )
         conn.execute(
-            "UPDATE model_portfolio_feeds SET label = ? WHERE source_id = 'shiller_eps'",
-            ("Shiller S&P 500 CAPE (eco3min) & Earnings",),
+            "UPDATE model_portfolio_feeds SET label = ?, group_name = ? WHERE source_id = 'shiller_eps'",
+            ("S&P 500 CAPE & Shiller Earnings", "eco3min / Shiller"),
         )
         pred_cnt = int(conn.execute("SELECT COUNT(*) FROM model_portfolio_daily_preds").fetchone()[0])
         if (force or pred_cnt == 0) and OOS_PREDS_SEED_PATH.exists():
