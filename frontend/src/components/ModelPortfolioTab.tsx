@@ -2026,7 +2026,7 @@ export default function ModelPortfolioTab() {
         {data.stop_exits && data.stop_exits.length > 0 && (
           <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-300">
-              All {data.stop_exits.length} Historical -10% Trailing Stop Exits (2008–2026)
+              All Historical OOS -10% Trailing Stop Exits ({data.stop_exits.length})
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
               {[...data.stop_exits]
