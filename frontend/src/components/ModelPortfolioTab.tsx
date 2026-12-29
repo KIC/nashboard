@@ -1795,65 +1795,70 @@ export default function ModelPortfolioTab() {
       })()}
 
       {/* KPI Summary Cards */}
-      <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-3.5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-medium">
-            OOS Sortino (08–26)
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-4 space-y-3">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+          Out of Sample Metrics since 2008
+        </h2>
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] p-3.5">
+            <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-medium">
+              Sortino Ratio
+            </div>
+            <div className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-1">
+              {mAll.sortino.toFixed(3)}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
+              15+: {m15.sortino.toFixed(2)} · 08–16: {m08.sortino.toFixed(2)} · 17+: {m17.sortino.toFixed(2)}
+            </div>
           </div>
-          <div className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-1">
-            {mAll.sortino.toFixed(3)}
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
-            15–26: {m15.sortino.toFixed(2)} · 08–16: {m08.sortino.toFixed(2)} · 17–26: {m17.sortino.toFixed(2)}
-          </div>
-        </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-3.5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-medium">
-            Sharpe Ratio
+          <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] p-3.5">
+            <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-medium">
+              Sharpe Ratio
+            </div>
+            <div className="text-2xl font-bold font-mono text-slate-900 dark:text-slate-100 mt-1">
+              {mAll.sharpe.toFixed(3)}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
+              No-stop: {bNoStop.sharpe.toFixed(2)} · SPY: {bSpy.sharpe.toFixed(2)}
+            </div>
           </div>
-          <div className="text-2xl font-bold font-mono text-slate-900 dark:text-slate-100 mt-1">
-            {mAll.sharpe.toFixed(3)}
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
-            No-stop: {bNoStop.sharpe.toFixed(2)} · SPY: {bSpy.sharpe.toFixed(2)}
-          </div>
-        </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-3.5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-medium">
-            CAGR (Net Costs)
+          <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] p-3.5">
+            <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-medium">
+              CAGR (Net Costs)
+            </div>
+            <div className="text-2xl font-bold font-mono text-sky-600 dark:text-sky-400 mt-1">
+              {fmtSignedPct(mAll.cagr_pct, 1)}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
+              RSP: {bRsp.cagr_pct.toFixed(1)}% · SPY: {bSpy.cagr_pct.toFixed(1)}%
+            </div>
           </div>
-          <div className="text-2xl font-bold font-mono text-sky-600 dark:text-sky-400 mt-1">
-            {fmtSignedPct(mAll.cagr_pct, 1)}
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
-            RSP: {bRsp.cagr_pct.toFixed(1)}% · SPY: {bSpy.cagr_pct.toFixed(1)}%
-          </div>
-        </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-3.5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-medium flex items-center gap-1">
-            <TrendingDown className="h-3.5 w-3.5 text-rose-500" />
-            Max Drawdown
+          <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] p-3.5">
+            <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-medium flex items-center gap-1">
+              <TrendingDown className="h-3.5 w-3.5 text-rose-500" />
+              Max Drawdown
+            </div>
+            <div className="text-2xl font-bold font-mono text-rose-600 dark:text-rose-400 mt-1">
+              {mAll.max_dd_pct.toFixed(1)}%
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
+              RSP: {bRsp.max_dd_pct.toFixed(1)}% · SPY: {bSpy.max_dd_pct.toFixed(1)}%
+            </div>
           </div>
-          <div className="text-2xl font-bold font-mono text-rose-600 dark:text-rose-400 mt-1">
-            {mAll.max_dd_pct.toFixed(1)}%
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
-            RSP: {bRsp.max_dd_pct.toFixed(1)}% · SPY: {bSpy.max_dd_pct.toFixed(1)}%
-          </div>
-        </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131722] p-3.5 col-span-2 lg:col-span-1">
-          <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-medium">
-            Turnover &amp; Stops
-          </div>
-          <div className="text-2xl font-bold font-mono text-slate-900 dark:text-slate-100 mt-1">
-            {mAll.ann_turnover.toFixed(1)}×
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
-            {data.stop_loss_events_count} stops / {data.total_rebalance_events} trades
+          <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0f1420] p-3.5 col-span-2 lg:col-span-1">
+            <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-medium">
+              Turnover &amp; Stops
+            </div>
+            <div className="text-2xl font-bold font-mono text-slate-900 dark:text-slate-100 mt-1">
+              {mAll.ann_turnover.toFixed(1)}×
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 font-mono">
+              {data.stop_loss_events_count} stops / {data.total_rebalance_events} trades
+            </div>
           </div>
         </div>
       </section>
