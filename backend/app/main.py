@@ -242,9 +242,9 @@ async def lifespan(_app: FastAPI):
         settings.resolved_db_path
     )
     mp_stale = mp_needs_bootstrap or is_run_stale_for_schedule(
-        f"{mp_as_of}T22:15:00+00:00",
-        refresh_hours=24,
-        reference_time="22:15",
+        f"{mp_as_of}T02:00:00+00:00",
+        refresh_hours=12,
+        reference_time="02:00",
         timezone_name="UTC",
     )
     _register_scheduled_job(
@@ -252,8 +252,8 @@ async def lifespan(_app: FastAPI):
         job_id="model_portfolio_daily_sync",
         label="Model Portfolio",
         func=_scheduled_model_portfolio_sync,
-        refresh_hours=24,
-        reference_time="22:15",
+        refresh_hours=12,
+        reference_time="02:00",
         timezone_name="UTC",
         model="stage13-numpy",
         is_stale=mp_stale and not os.environ.get("PYTEST_CURRENT_TEST"),

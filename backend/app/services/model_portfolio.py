@@ -147,7 +147,7 @@ def latest_model_portfolio_as_of(db_path: Path) -> str | None:
 
 
 def model_portfolio_needs_monitor_backfill(db_path: Path) -> bool:
-    """Return True when stored state lacks live `drift_monitor` or real strategy benchmarks."""
+    """Return True when stored state lacks live `drift_monitor`, benchmarks, or had missing features."""
     if not db_path.exists():
         return True
     try:
@@ -161,7 +161,19 @@ def model_portfolio_needs_monitor_backfill(db_path: Path) -> bool:
             if not ov.get("drift_monitor"):
                 return True
             bms = ov.get("benchmarks_2008_2026") or {}
-            return "monthly_no_stop" not in bms or "stage10_single" not in bms
+            if "monthly_no_stop" not in bms or "stage10_single" not in bms:
+                return True
+            has_logs = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_portfolio_sync_logs'"
+            ).fetchone()
+            if has_logs:
+                log_row = conn.execute(
+                    "SELECT status, missing_features_count FROM model_portfolio_sync_logs "
+                    "ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                if log_row and int(log_row["missing_features_count"] or 0) > 0:
+                    return True
+            return False
     except (sqlite3.Error, ValueError, TypeError):
         return True
 
