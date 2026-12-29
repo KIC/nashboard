@@ -493,3 +493,40 @@ def test_model_portfolio_live_drift_monitor_and_benchmarks(tmp_path: Path):
         )
         conn.execute("UPDATE model_portfolio_state SET overview_json = ? WHERE id = 1", (json.dumps(ov),))
     assert model_portfolio_needs_monitor_backfill(db_path) is False
+
+
+def test_fetch_shiller_prefers_eco3min_cape():
+    from app.services.model_portfolio_daily import _fetch_shiller_delta
+
+    class _FakeResp:
+        def __init__(self, text: str, status_code: int = 200):
+            self.text = text
+            self.status_code = status_code
+
+    class _FakeClient:
+        def __init__(self, eco_ok: bool):
+            self.eco_ok = eco_ok
+
+        def get(self, url: str, timeout: float = 25.0):
+            if "eco3min.fr" in url:
+                if not self.eco_ok:
+                    return _FakeResp("", status_code=503)
+                return _FakeResp("date,cape_ratio\n2026-11-01,38.371663\n2026-12-01,38.331392\n")
+            return _FakeResp(
+                "Date,SP500,Dividend,Earnings,Consumer Price Index,Long Interest Rate,Real Price,Real Dividend,Real Earnings,PE10\n"
+                "2026-09-01,7669.4,81.99,295.52,336.94,4.99,7692.16,82.23,296.39,40.34\n"
+                "2026-12-01,7405.98,,,337.94,5.07,7405.98,,,38.33\n"
+            )
+
+    err, rows = _fetch_shiller_delta(_FakeClient(eco_ok=True), full_history=True)
+    assert err is None
+    pe10 = [(d, v) for sid, d, v in rows if sid == "misc:shiller_pe10"]
+    eps = [(d, v) for sid, d, v in rows if sid == "misc:shiller_earnings"]
+    assert pe10 == [("2026-11-01", 38.371663), ("2026-12-01", 38.331392)]
+    assert eps == [("2026-09-01", 295.52)]
+
+    # Falls back to Shiller mirror PE10 when eco3min is unavailable
+    err_fb, rows_fb = _fetch_shiller_delta(_FakeClient(eco_ok=False), full_history=True)
+    assert err_fb is None
+    pe10_fb = [(d, v) for sid, d, v in rows_fb if sid == "misc:shiller_pe10"]
+    assert ("2026-12-01", 38.33) in pe10_fb

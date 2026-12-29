@@ -88,7 +88,7 @@ DEFAULT_FEED_CATALOG: tuple[tuple[str, str, str, int, str | None], ...] = (
     ("fred_SOFR", "SOFR Overnight Rate (FRED)", "Macro (FRED)", 6, None),
     ("fred_T10Y2Y", "Yield Curve 10Y-2Y (FRED)", "Macro (FRED)", 5, None),
     ("fred_WALCL", "Fed Balance Sheet H.4.1 (FRED)", "Macro (FRED)", 14, None),
-    ("shiller_eps", "Shiller S&P 500 Earnings & CAPE", "Macro (FRED)", 90, None),
+    ("shiller_eps", "Shiller S&P 500 CAPE (eco3min) & Earnings", "Macro (FRED)", 90, None),
     ("squeezemetrics_gex", "SqueezeMetrics DIX & GEX", "Options / GEX", 6, None),
     ("yf_GLD", "Gold ETF (GLD)", "Market ETFs", 5, "GLD"),
     ("yf_RSP", "Equal-Weight S&P 500 (RSP)", "Market ETFs", 5, None),
@@ -266,11 +266,29 @@ def _fetch_dix_delta(
         return f"misc:DIX ({str(exc)[:80]})", []
 
 
+def _fetch_eco3min_cape_delta(
+    client: httpx.Client,
+    *,
+    full_history: bool = False,
+) -> tuple[str | None, list[tuple[str, str, float]]]:
+    """Fetch S&P 500 Shiller CAPE (PE10) from the eco3min.fr mirror."""
+    return _fetch_csv_series_delta(
+        client,
+        "https://eco3min.fr/dataset/sp500-cape-ratio.csv",
+        "misc:shiller_pe10",
+        full_history=full_history,
+        delta_days=730,
+        match_col="cape_ratio",
+    )
+
+
 def _fetch_shiller_delta(
     client: httpx.Client,
     *,
     full_history: bool = False,
 ) -> tuple[str | None, list[tuple[str, str, float]]]:
+    cape_err, cape_rows = _fetch_eco3min_cape_delta(client, full_history=full_history)
+    have_cape = bool(cape_rows)
     urls = [
         "https://raw.githubusercontent.com/datasets/s-and-p-500/main/data/data.csv",
         "https://datahub.io/core/s-and-p-500/_r/-/data/data.csv",
@@ -285,13 +303,15 @@ def _fetch_shiller_delta(
             df = pd.read_csv(io.StringIO(r.text))
             dates = pd.to_datetime(df["Date"], errors="coerce")
             cutoff = pd.Timestamp("1990-01-01") if full_history else pd.Timestamp.now() - pd.Timedelta(days=730)
-            rows: list[tuple[str, str, float]] = []
-            for col, sid in [
+            rows: list[tuple[str, str, float]] = list(cape_rows)
+            col_specs = [
                 ("Earnings", "misc:shiller_earnings"),
                 ("Dividend", "misc:shiller_dividend"),
-                ("PE10", "misc:shiller_pe10"),
                 ("Real Earnings", "misc:shiller_real_earnings"),
-            ]:
+            ]
+            if not have_cape:
+                col_specs.append(("PE10", "misc:shiller_pe10"))
+            for col, sid in col_specs:
                 if col not in df.columns:
                     continue
                 vals = pd.to_numeric(df[col], errors="coerce")
@@ -301,7 +321,10 @@ def _fetch_shiller_delta(
             return None, rows
         except Exception as exc:  # noqa: BLE001
             last_err = str(exc)[:80]
-    return f"misc:shiller ({last_err})", []
+    if have_cape:
+        logger.debug("Shiller EPS mirror failed (%s); keeping eco3min CAPE", last_err)
+        return None, cape_rows
+    return f"misc:shiller ({cape_err or last_err})", []
 
 
 def _fetch_yf_delta_batch(
@@ -396,7 +419,7 @@ def refresh_raw_feeds_in_db(db_path: Path, *, full_history: bool = False) -> tup
             elif fid == "squeezemetrics_gex":
                 raw_key = "misc:GEX"
             elif fid == "shiller_eps":
-                raw_key = "misc:shiller_earnings"
+                raw_key = "misc:shiller_pe10" if "misc:shiller_pe10" in max_map else "misc:shiller_earnings"
             if raw_key and raw_key in max_map:
                 feed_updates.append((max_map[raw_key], now_iso, fid))
         if feed_updates:
@@ -592,11 +615,17 @@ def _load_live_kalman_features(
                         stitched["kn_avg_corr"].diff(21).loc[new_mask]
                     )
                     kf_df = stitched
+                    live_kf_end = df_tail.index.max().strftime("%Y-%m-%d")
+                    with get_conn(db_path) as conn:
+                        conn.execute(
+                            "UPDATE model_portfolio_feeds SET last_date = ?, updated_at = ? WHERE source_id = 'db_kalman_multi'",
+                            (live_kf_end, datetime.now(UTC).isoformat()),
+                        )
                     logger.info(
                         "Appended %d live Kalman-Net row(s) after OOS history %s (through %s)",
                         int(df_tail.shape[0]),
                         last_oos_dt.strftime("%Y-%m-%d"),
-                        df_tail.index.max().strftime("%Y-%m-%d"),
+                        live_kf_end,
                     )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Live Kalman-Net tail-append failed, falling back to ffill: %s", exc)
@@ -1304,11 +1333,17 @@ def _infer_and_store_new_days(
     with get_conn(db_path) as conn:
         row = conn.execute("SELECT MAX(day) AS max_d FROM model_portfolio_daily_preds").fetchone()
         last_pred_day = str(row["max_d"]) if row and row["max_d"] else None
+        live_rows = conn.execute(
+            "SELECT day FROM model_portfolio_daily_preds WHERE source = 'live_inference' "
+            "ORDER BY day DESC LIMIT 3"
+        ).fetchall()
+        heal_days = {str(r["day"]) for r in live_rows}
 
     if last_pred_day:
         new_positions = [
             i for i, d in enumerate(grid)
-            if d.strftime("%Y-%m-%d") > last_pred_day and i >= seq_len
+            if (d.strftime("%Y-%m-%d") > last_pred_day or d.strftime("%Y-%m-%d") in heal_days)
+            and i >= seq_len
         ]
     else:
         new_positions = [i for i, d in enumerate(grid) if d >= pd.Timestamp("2008-01-02") and i >= seq_len]
@@ -2591,6 +2626,10 @@ def _seed_defaults_if_empty(db_path: Path, *, force: bool = False) -> None:
                 """,
                 [(sid, lbl, grp, mad, lsym, now_iso) for sid, lbl, grp, mad, lsym in DEFAULT_FEED_CATALOG],
             )
+        conn.execute(
+            "UPDATE model_portfolio_feeds SET label = ? WHERE source_id = 'shiller_eps'",
+            ("Shiller S&P 500 CAPE (eco3min) & Earnings",),
+        )
         pred_cnt = int(conn.execute("SELECT COUNT(*) FROM model_portfolio_daily_preds").fetchone()[0])
         if (force or pred_cnt == 0) and OOS_PREDS_SEED_PATH.exists():
             with gzip.open(OOS_PREDS_SEED_PATH, "rt", encoding="utf-8") as fh:
