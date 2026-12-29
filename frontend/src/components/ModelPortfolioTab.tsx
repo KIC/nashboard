@@ -1289,9 +1289,6 @@ export default function ModelPortfolioTab() {
           <span className="rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
             Trail -10% Stop Active
           </span>
-          <span className="rounded-full border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 px-2.5 py-0.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
-            {data.model_version}
-          </span>
         </div>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
           {data.rebalance_rule}. Equal-weight S&amp;P 500 (RSP) version for simple 3-ETF execution.
