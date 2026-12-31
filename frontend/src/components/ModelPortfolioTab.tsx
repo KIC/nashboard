@@ -1419,8 +1419,7 @@ export default function ModelPortfolioTab() {
                 <tr className="text-left opacity-75 border-b border-current/10">
                   <th className="py-1.5 pr-3 font-medium">Group</th>
                   <th className="py-1.5 pr-3 font-medium">Data Source</th>
-                  <th className="py-1.5 pr-3 font-medium">Snapshot Date</th>
-                  <th className="py-1.5 pr-3 font-medium">Live DB Date</th>
+                  <th className="py-1.5 pr-3 font-medium">Model Feed Date</th>
                   <th className="py-1.5 pr-3 font-medium text-right">Age / Max</th>
                   <th className="py-1.5 font-medium text-right">Status</th>
                 </tr>
@@ -1431,13 +1430,6 @@ export default function ModelPortfolioTab() {
                     <td className="py-1.5 pr-3 opacity-80 whitespace-nowrap">{s.group}</td>
                     <td className="py-1.5 pr-3 font-medium">{s.label}</td>
                     <td className="py-1.5 pr-3 font-mono whitespace-nowrap">{s.last_date}</td>
-                    <td className="py-1.5 pr-3 font-mono whitespace-nowrap">
-                      {s.live_db_date ? (
-                        <span className="text-sky-700 dark:text-sky-300">{s.live_db_date}</span>
-                      ) : (
-                        <span className="opacity-50">—</span>
-                      )}
-                    </td>
                     <td className="py-1.5 pr-3 font-mono text-right whitespace-nowrap">
                       {s.age_days}d / {s.max_age_days}d
                     </td>
